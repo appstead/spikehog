@@ -340,6 +340,57 @@ func TestLoginLockout(t *testing.T) {
 	expectStatus(t, resp, http.StatusTooManyRequests)
 }
 
+func TestChangePassword(t *testing.T) {
+	h := newHarness(t)
+	resp, _ := h.do(http.MethodPost, "/api/setup", `{"password":"correct horse battery"}`)
+	expectStatus(t, resp, http.StatusCreated)
+
+	resp, body := h.do(http.MethodPost, "/api/password", `{"current":"correct horse battery","next":"short"}`)
+	expectStatus(t, resp, http.StatusUnprocessableEntity)
+	if body["error"] != "weak_password" {
+		t.Fatalf("weak new password: %v", body)
+	}
+
+	resp, body = h.do(http.MethodPost, "/api/password", `{"current":"wrong password","next":"a new long password"}`)
+	expectStatus(t, resp, http.StatusUnauthorized)
+	if body["error"] != "wrong_password" || body["attemptsLeft"] != float64(loginMaxFailures-1) {
+		t.Fatalf("wrong current password: %v", body)
+	}
+
+	resp, _ = h.do(http.MethodPost, "/api/password", `{"current":"correct horse battery","next":"a new long password"}`)
+	expectStatus(t, resp, http.StatusOK)
+
+	// the old password no longer logs in, the new one does
+	resp, _ = h.do(http.MethodPost, "/api/login", `{"password":"correct horse battery"}`)
+	expectStatus(t, resp, http.StatusUnauthorized)
+	resp, _ = h.do(http.MethodPost, "/api/login", `{"password":"a new long password"}`)
+	expectStatus(t, resp, http.StatusOK)
+}
+
+func TestChangePasswordLockout(t *testing.T) {
+	h := newHarness(t)
+	resp, _ := h.do(http.MethodPost, "/api/setup", `{"password":"correct horse battery"}`)
+	expectStatus(t, resp, http.StatusCreated)
+
+	wrong := `{"current":"wrong password","next":"a new long password"}`
+	for range loginMaxFailures - 1 {
+		resp, _ = h.do(http.MethodPost, "/api/password", wrong)
+		expectStatus(t, resp, http.StatusUnauthorized)
+	}
+
+	resp, body := h.do(http.MethodPost, "/api/password", wrong)
+	expectStatus(t, resp, http.StatusTooManyRequests)
+	if body["error"] != "locked" || resp.header.Get("Retry-After") != "60" {
+		t.Fatalf("lockout answer: %v", body)
+	}
+
+	// the right password is refused too, here and at login: the limit is shared
+	resp, _ = h.do(http.MethodPost, "/api/password", `{"current":"correct horse battery","next":"a new long password"}`)
+	expectStatus(t, resp, http.StatusTooManyRequests)
+	resp, _ = h.do(http.MethodPost, "/api/login", `{"password":"correct horse battery"}`)
+	expectStatus(t, resp, http.StatusTooManyRequests)
+}
+
 func TestPauseResumeAndStats(t *testing.T) {
 	h := newHarness(t)
 	h.do(http.MethodPost, "/api/setup", `{"password":"correct horse battery"}`)

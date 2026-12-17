@@ -248,7 +248,17 @@ type changePasswordBody struct {
 	Next    string `json:"next"`
 }
 
+// handlePassword serves POST /api/password. A wrong current password counts against the same limit as a
+// wrong login, so a stolen session cannot be used to guess the password.
 func (s *Server) handlePassword(w http.ResponseWriter, r *http.Request) {
+	addr := clientAddr(r)
+
+	if wait := s.limiter.Locked(addr); wait > 0 {
+		writeLocked(w, wait)
+
+		return
+	}
+
 	var body changePasswordBody
 	if !readJSON(w, r, &body) {
 		return
@@ -256,7 +266,18 @@ func (s *Server) handlePassword(w http.ResponseWriter, r *http.Request) {
 
 	switch err := s.auth.Change(body.Current, body.Next); {
 	case errors.Is(err, errWrongPassword):
-		writeError(w, http.StatusUnauthorized, "wrong_password", "current password is wrong")
+		left := s.limiter.Fail(addr)
+		s.log.Warn("panel password change: wrong current password", "client", addr, "attemptsLeft", left)
+
+		if left == 0 {
+			writeLocked(w, loginLockout)
+
+			return
+		}
+
+		writeJSON(w, http.StatusUnauthorized, loginError{
+			Error: "wrong_password", Message: "current password is wrong", AttemptsLeft: &left,
+		})
 
 		return
 	case errors.Is(err, ErrWeakPassword):
@@ -269,6 +290,7 @@ func (s *Server) handlePassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	s.limiter.Succeed(addr)
 	s.log.Info("panel password changed, all sessions ended")
 	s.sessions.DeleteAll()
 	s.startSession(w, r, http.StatusOK)

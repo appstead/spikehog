@@ -2,13 +2,14 @@ import type { ComponentChildren } from 'preact';
 import { Router as RouterIcon } from 'lucide-preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
 
-import { ApiError } from '../../api/client';
+import { ApiError, optionalNumber } from '../../api/client';
 import type { ErrorCode } from '../../api/client';
 import { changePassword, getSession } from '../../api/session';
 import { changeSettings, getSettings, maxCustomServers } from '../../api/settings';
 import type { ApplyState, Provider, Settings as SettingsData, SettingsChange } from '../../api/settings';
 import { getSystem } from '../../api/system';
 import { fileSize } from '../../lib/format';
+import { plural } from '../../lib/plural';
 import { navigate } from '../../lib/router';
 import { useLoad } from '../../lib/useLoad';
 import { AddressBox } from '../../ui/AddressBox';
@@ -370,7 +371,13 @@ function PasswordCard() {
       showToast({ tone: 'success', text: 'Пароль змінено. Інші сесії завершено.' });
     } catch (err) {
       if (err instanceof ApiError && err.code === 'wrong_password') {
-        setProblem('Поточний пароль неправильний.');
+        const left = optionalNumber(err.body, 'attemptsLeft') ?? 0;
+        setProblem(
+          `Поточний пароль неправильний. Ще ${String(left)} ${plural(left, 'спроба', 'спроби', 'спроб')} — потім зміну пароля й вхід буде заблоковано на 1 хвилину.`,
+        );
+      } else if (err instanceof ApiError && err.code === 'locked') {
+        const sec = optionalNumber(err.body, 'retryAfterSec') ?? 60;
+        setProblem(`Забагато неправильних спроб. Спробуйте через ${String(sec)} с.`);
       } else if (err instanceof ApiError && err.code === 'weak_password') {
         setProblem(`Новий пароль — щонайменше ${String(min)} символів.`);
       } else {

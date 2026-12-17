@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, screen, within } from '@testing-library/pre
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { fakeApi, session } from '../../test/fakeApi';
+import type { FakeReply } from '../../test/fakeApi';
 import { fail, ok, settingsBody, systemBody } from '../../test/fixtures';
 import { Toasts } from '../../ui/toast';
 import { Settings } from './Settings';
@@ -99,10 +100,10 @@ describe('Settings', () => {
   });
 
   it('changes the password and explains a wrong current one', async () => {
-    let wrong = true;
+    let answer: FakeReply = { status: 401, body: { error: 'wrong_password', message: 'wrong', attemptsLeft: 4 } };
     const calls = fakeApi({
       ...routes(),
-      'POST /api/password': () => (wrong ? fail(401, 'wrong_password') : ok({ authenticated: true, minPasswordLength: 10 })),
+      'POST /api/password': () => answer,
     });
     page();
 
@@ -121,9 +122,13 @@ describe('Settings', () => {
 
     fireEvent.input(next, { target: { value: 'a much longer password' } });
     fireEvent.click(within(form).getByRole('button', { name: 'Змінити пароль' }));
-    expect(await screen.findByText('Поточний пароль неправильний.')).toBeTruthy();
+    expect(await screen.findByText(/Поточний пароль неправильний. Ще 4 спроби/)).toBeTruthy();
 
-    wrong = false;
+    answer = { status: 429, body: { error: 'locked', message: 'locked', retryAfterSec: 60 } };
+    fireEvent.click(within(form).getByRole('button', { name: 'Змінити пароль' }));
+    expect(await screen.findByText('Забагато неправильних спроб. Спробуйте через 60 с.')).toBeTruthy();
+
+    answer = ok({ authenticated: true, minPasswordLength: 10 });
     fireEvent.click(within(form).getByRole('button', { name: 'Змінити пароль' }));
     expect(await screen.findByText('Пароль змінено. Інші сесії завершено.')).toBeTruthy();
     expect(calls.at(-1)?.body).toEqual({ current: 'old password!', next: 'a much longer password' });
