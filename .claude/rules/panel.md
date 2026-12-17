@@ -1,0 +1,64 @@
+---
+paths:
+  - "spikehog/panel/**"
+  - "spikehog/cmd/**"
+---
+
+# spikehog panel
+
+The panel (`spikehog/panel`, binary `spikehog/cmd/spikehog-panel`) is the only door to Blocky's API: a
+password, sessions, and the endpoints the web UI needs. It runs as its own process next to Blocky.
+
+## API shape
+
+- JSON only, under `/api/`. Errors are `{"error": "<stable_code>", "message": "<English text>"}`; the UI
+  branches on `error`, never on `message`, and shows its own Ukrainian text.
+- Every new endpoint goes inside the `requireSession` group unless it is part of logging in.
+- Writes are `POST` (or `PUT`/`DELETE`) with `Content-Type: application/json`; `sameOriginWrites` relies
+  on that for CSRF protection — never add a write that accepts form data or a `GET` that changes state.
+- Bodies are read with `readJSON` (size limit, unknown fields rejected). Validate ranges at the handler
+  and answer `422` with a code.
+- List endpoints are bounded: a limit with a maximum, a time window, or a cursor.
+
+## Blocky access
+
+- Only through the `Blocky` client (`blocky.go`) with its timeout; one method per Blocky endpoint.
+- Blocky down → `502 blocky_unavailable`, logged once in `blockyError`. The panel itself keeps serving.
+- The query log is read from SQLite read-only; Blocky owns the schema (`querylog/database_writer.go`).
+- Rules: `panel/rules.json` is the source of truth; `Rules.render` writes `/app/data/rules/*.txt` in the
+  `spikehog/rulefile` format, and `spikehog/rulesresolver` (inside Blocky) applies them and writes the
+  version it uses to `.applied` — change the format only in `rulefile`, for both sides. Never reload
+  Blocky's lists for a rule change.
+- Device profiles: `panel/devices.json` is the source of truth; `Rules.SetProfiles` writes
+  `rules/profiles.txt` and joins it to the same version. MAC addresses come from `spikehog/neigh`
+  (`Deps.Neighbours` in tests).
+- `config/` is mounted read-only; the panel never writes it. Settings Blocky reads at start go to
+  `panel/settings.yml` (format and paths: `spikehog/blockyconf`), checked first with Blocky's own loader
+  (`loadBlockyConfig`); `spikehog-dns` restarts Blocky with them. Never make the panel restart Blocky
+  itself (no docker socket). `GET /api/lists` reads its denylist groups;
+  a list refresh (`POST /api/lists/refresh`) runs in the background, one at a time, since Blocky answers
+  only when every download is done.
+
+## Data and secrets
+
+- Panel state lives in `Config.PanelDir()` (`auth.json`, `rules.json`, `devices.json`, `settings.yml`), written with
+  `writeFileAtomic` and mode `0600`.
+- The password is a bcrypt hash; it is never logged, echoed or returned. Session tokens are stored as
+  SHA-256 hashes; cookies are `HttpOnly`, `SameSite=Strict`.
+- Login attempts go through `LoginLimiter`; keep it in front of any new password check.
+
+## Web UI
+
+- Source in `spikehog/panel/web/` (Preact + TypeScript, Vite), built into `spikehog/panel/ui/dist/`
+  (gitignored; the image's `web` stage builds it), which `ui.go` embeds; without it the binary serves
+  `ui/fallback/`. Design: the Penpot file "spikehog"; colours, spacing and radii only from
+  `src/styles/tokens.css`, which mirrors its tokens (light/dark).
+- One parse function per endpoint in `src/api/` turns `unknown` into typed data; screens never read raw
+  JSON. User-facing text is Ukrainian and lives in the components.
+- No external CDNs, fonts or analytics: the CSP is `default-src 'self'`, and the panel must work offline
+  in the LAN.
+
+## Tests
+
+Handler tests run the real router through `httptest` against a fake Blocky (`fakeBlocky` in
+`server_test.go`) — extend that fake rather than mocking the client.
