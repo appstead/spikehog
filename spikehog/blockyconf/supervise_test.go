@@ -89,7 +89,10 @@ func supervise(t *testing.T) *supervised {
 
 	t.Cleanup(func() {
 		cancel()
-		<-s.result
+		// Run ends with nil once cancelled, or with ErrExited in the tests where Blocky exits by itself
+		if err := <-s.result; err != nil && !errors.Is(err, ErrExited) {
+			t.Errorf("Run: %v", err)
+		}
 	})
 
 	return s
