@@ -27,26 +27,15 @@ const (
 		"frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
 )
 
-// Server is the panel's HTTP API plus the static web UI.
+// Server is the panel's HTTP API plus the static web UI: sessions, the password and HTTP on top of Ops.
 type Server struct {
-	cfg       Config
-	auth      *Auth
-	sessions  *Sessions
-	limiter   *LoginLimiter
-	blocky    *Blocky
-	queries   *QueryLog
-	rules     *Rules
-	devices   *Devices
-	activity  *activityCache
-	refresher *listRefresher
-	settings  *settingsStore
-	prefs     *preferencesStore
-	// neighbours maps IP addresses to MAC addresses (the host's neighbour table)
-	neighbours func() (map[string]string, error)
-	// applyWait is how long a rule change waits for Blocky to use it.
-	applyWait time.Duration
-	ui        fs.FS
-	log       *slog.Logger
+	*Ops
+
+	auth     *Auth
+	sessions *Sessions
+	limiter  *LoginLimiter
+	prefs    *preferencesStore
+	ui       fs.FS
 }
 
 // Deps are the parts the server is built from.
@@ -71,22 +60,24 @@ func NewServer(cfg Config, deps Deps) *Server {
 	}
 
 	return &Server{
-		cfg:        cfg,
-		auth:       deps.Auth,
-		sessions:   NewSessions(cfg.SessionTTL),
-		limiter:    NewLoginLimiter(),
-		blocky:     deps.Blocky,
-		queries:    deps.Queries,
-		rules:      deps.Rules,
-		devices:    deps.Devices,
-		activity:   &activityCache{ttl: activityTTL},
-		refresher:  &listRefresher{},
-		settings:   &settingsStore{paths: blockyconf.Paths{ConfigDir: cfg.ConfigDir, DataDir: cfg.DataDir}},
-		prefs:      newPreferencesStore(cfg.PanelDir()),
-		neighbours: neighbours,
-		applyWait:  applyWait,
-		ui:         deps.UI,
-		log:        deps.Log,
+		Ops: &Ops{
+			cfg:        cfg,
+			blocky:     deps.Blocky,
+			queries:    deps.Queries,
+			rules:      deps.Rules,
+			devices:    deps.Devices,
+			activity:   &activityCache{ttl: activityTTL},
+			refresher:  &listRefresher{},
+			settings:   &settingsStore{paths: blockyconf.Paths{ConfigDir: cfg.ConfigDir, DataDir: cfg.DataDir}},
+			neighbours: neighbours,
+			applyWait:  applyWait,
+			log:        deps.Log,
+		},
+		auth:     deps.Auth,
+		sessions: NewSessions(cfg.SessionTTL),
+		limiter:  NewLoginLimiter(),
+		prefs:    newPreferencesStore(cfg.PanelDir()),
+		ui:       deps.UI,
 	}
 }
 
