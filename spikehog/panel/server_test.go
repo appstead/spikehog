@@ -32,6 +32,14 @@ type fakeBlocky struct {
 	restarting bool
 }
 
+// paused is the duration Blocky was last disabled for; empty if never.
+func (f *fakeBlocky) paused() string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	return f.pausedFor
+}
+
 func (f *fakeBlocky) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -86,6 +94,8 @@ type harness struct {
 	client  *http.Client
 	blocky  *fakeBlocky
 	macs    *fakeNeighbours
+	// ops is the server's Ops, for tests that call the operations without HTTP.
+	ops *Ops
 }
 
 // fakeNeighbours stands in for the host's neighbour table.
@@ -170,7 +180,7 @@ func newHarnessWith(t *testing.T, configure func(*Config)) *harness {
 
 	jar, _ := cookiejar.New(nil)
 
-	return &harness{t: t, cfg: cfg, dataDir: cfg.DataDir, srv: srv, client: &http.Client{Jar: jar}, macs: macs, blocky: fb}
+	return &harness{t: t, cfg: cfg, dataDir: cfg.DataDir, srv: srv, client: &http.Client{Jar: jar}, macs: macs, blocky: fb, ops: s.Ops}
 }
 
 // result is a finished response: the body is already read and closed.

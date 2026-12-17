@@ -1,6 +1,8 @@
 package panel
 
 import (
+	"context"
+	"errors"
 	"log/slog"
 	"time"
 )
@@ -21,4 +23,61 @@ type Ops struct {
 	// applyWait is how long a rule change waits for Blocky to use it.
 	applyWait time.Duration
 	log       *slog.Logger
+}
+
+// ErrBadDuration: a pause must last 1 minute to maxPause.
+var ErrBadDuration = errors.New("minutes must be between 1 and 1440")
+
+// BlockyError is a failed call to Blocky's API; Op names the call.
+type BlockyError struct {
+	Op  string
+	Err error
+}
+
+func (e *BlockyError) Error() string { return "blocky " + e.Op + ": " + e.Err.Error() }
+
+func (e *BlockyError) Unwrap() error { return e.Err }
+
+type protectionStatus struct {
+	// Enabled is false while blocking is paused or switched off.
+	Enabled bool `json:"enabled"`
+	// ResumesInSec is set during a timed pause.
+	ResumesInSec int `json:"resumesInSec,omitempty"`
+}
+
+// Status says whether blocking is on, and for how long it stays paused.
+func (o *Ops) Status(ctx context.Context) (protectionStatus, error) {
+	st, err := o.blocky.Status(ctx)
+	if err != nil {
+		return protectionStatus{}, &BlockyError{Op: "status", Err: err}
+	}
+
+	return protectionStatus{Enabled: st.Enabled, ResumesInSec: st.AutoEnableInSec}, nil
+}
+
+// Pause stops blocking for minutes; actor names who asked, for the log.
+func (o *Ops) Pause(ctx context.Context, minutes int, actor string) (protectionStatus, error) {
+	d := time.Duration(minutes) * time.Minute
+	if d <= 0 || d > maxPause {
+		return protectionStatus{}, ErrBadDuration
+	}
+
+	if err := o.blocky.Pause(ctx, d); err != nil {
+		return protectionStatus{}, &BlockyError{Op: "pause", Err: err}
+	}
+
+	o.log.Info("protection paused", "minutes", minutes, "client", actor)
+
+	return o.Status(ctx)
+}
+
+// Resume turns blocking back on.
+func (o *Ops) Resume(ctx context.Context, actor string) (protectionStatus, error) {
+	if err := o.blocky.Resume(ctx); err != nil {
+		return protectionStatus{}, &BlockyError{Op: "resume", Err: err}
+	}
+
+	o.log.Info("protection resumed", "client", actor)
+
+	return o.Status(ctx)
 }
