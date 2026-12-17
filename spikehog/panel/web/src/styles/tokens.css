@@ -35,6 +35,8 @@
   --color-status-warning-text: #93370D;
   --color-status-cached-text: #026AA2;
   --color-brand-text: #5B4CF5;
+  /* a danger button's fill: status-blocked, darkened for white text (WCAG AA); both themes. Not in Penpot yet */
+  --color-danger-fill: #D92D4A;
 
   --font-sans: 'Inter Variable', Inter, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
   --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;

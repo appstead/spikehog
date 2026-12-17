@@ -16,5 +16,7 @@ export default defineConfig({
   test: {
     environment: 'jsdom',
     include: ['src/**/*.test.{ts,tsx}'],
+    // tokens.test.ts reads the colours; other CSS stays out of the tests
+    css: { include: [/tokens\.css/] },
   },
 });
