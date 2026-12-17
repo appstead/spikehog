@@ -82,7 +82,8 @@ spikehog/
   stay conflict-free. Details: `.claude/rules/fork.md`.
 - **Blocky's HTTP API is reached only through the panel.** It has no auth (anyone could switch blocking
   off), so it listens on localhost; every panel endpoint except `/healthz`, `/api/session`, `/api/setup`
-  and `/api/login` requires a session. Reference: `spikehog/panel/server.go`.
+  and `/api/login` requires a session; `/mcp` (for AI assistants) requires an access token instead, and
+  does not exist while no token does. Reference: `spikehog/panel/server.go`, `spikehog/panel/mcp.go`.
 - **DNS keeps working when the panel fails.** The panel is a separate process; nothing in the DNS path
   depends on it.
 - **`install.sh` stays POSIX `sh`.** It runs as `curl … | sh` on Alpine, Debian and NAS systems.

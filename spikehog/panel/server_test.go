@@ -96,6 +96,8 @@ type harness struct {
 	macs    *fakeNeighbours
 	// ops is the server's Ops, for tests that call the operations without HTTP.
 	ops *Ops
+	// tokens is the server's access tokens.
+	tokens *Tokens
 }
 
 // fakeNeighbours stands in for the host's neighbour table.
@@ -186,7 +188,7 @@ func newHarnessWith(t *testing.T, configure func(*Config)) *harness {
 
 	jar, _ := cookiejar.New(nil)
 
-	return &harness{t: t, cfg: cfg, dataDir: cfg.DataDir, srv: srv, client: &http.Client{Jar: jar}, macs: macs, blocky: fb, ops: s.Ops}
+	return &harness{t: t, cfg: cfg, dataDir: cfg.DataDir, srv: srv, client: &http.Client{Jar: jar}, macs: macs, blocky: fb, ops: s.Ops, tokens: tokens}
 }
 
 // result is a finished response: the body is already read and closed.
