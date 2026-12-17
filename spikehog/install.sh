@@ -3,7 +3,7 @@
 # (Raspberry Pi, mini-PC, old laptop, NAS, VPS).
 #
 #   curl -fsSL https://raw.githubusercontent.com/appstead/spikehog/main/spikehog/install.sh | sh
-#   sh install.sh uninstall [--purge]
+#   curl -fsSL https://raw.githubusercontent.com/appstead/spikehog/main/spikehog/install.sh | sh -s uninstall [--purge]
 #
 # Environment overrides:
 #   SPIKEHOG_DIR    install directory              (default /opt/spikehog)
@@ -126,7 +126,7 @@ is_resolved_stub() { # is_resolved_stub "<name> <address>"
 free_port53_from_resolved() {
   info "systemd-resolved holds port 53 with its local stub (127.0.0.53)."
   echo "   spikehog needs that port. The fix: turn the stub off and point this machine's"
-  echo "   own DNS at the upstream servers systemd-resolved already knows (undone by: install.sh uninstall)."
+  echo "   own DNS at the upstream servers systemd-resolved already knows (uninstalling spikehog undoes it)."
   ask "Turn off the systemd-resolved stub listener?" || die "port 53 is busy; free it and rerun"
   need_root "changing systemd-resolved"
   $ROOT mkdir -p "$(dirname "$RESOLVED_DROPIN")"
@@ -272,7 +272,8 @@ ${B}Manage${N} (in ${SPIKEHOG_DIR}):
     config/allowlist.txt, config/denylist.txt, config/config.yml — then: docker compose restart
     docker compose logs -f        live log
     docker compose exec panel /app/spikehog-panel reset-password    forgot the panel password
-    sh install.sh uninstall       remove (keeps config; --purge removes it too)
+    curl -fsSL ${RAW_BASE}/install.sh | sh -s uninstall
+                                  remove (keeps config; add --purge to remove it too)
 EOF
 }
 
