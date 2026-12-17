@@ -47,3 +47,31 @@ func TestStatusReportsBlockyDownAsBlockyError(t *testing.T) {
 		t.Errorf("Status with Blocky down = %v, want a BlockyError for status", err)
 	}
 }
+
+func TestSetRuleReportsWhetherTheRuleIsNew(t *testing.T) {
+	h := newHarness(t)
+
+	change, created, err := h.ops.SetRule(t.Context(), "ads.example.com", ActionBlock, "test")
+	if err != nil || !created || change.Rule == nil || change.Rule.Domain != "ads.example.com" {
+		t.Fatalf("first SetRule = %+v, created %v, %v; want a new block rule", change, created, err)
+	}
+
+	_, created, err = h.ops.SetRule(t.Context(), "ads.example.com", ActionBlock, "test")
+	if err != nil || created {
+		t.Errorf("repeated SetRule: created %v, %v; want the existing rule", created, err)
+	}
+
+	change, _, err = h.ops.SetRule(t.Context(), "ads.example.com", ActionAllow, "test")
+	if err != nil || change.Replaced != ActionBlock {
+		t.Errorf("allowing a blocked domain: replaced %q, %v; want block, for undo", change.Replaced, err)
+	}
+}
+
+func TestRemoveRuleOfAnUnknownDomainIsNotFound(t *testing.T) {
+	h := newHarness(t)
+
+	_, err := h.ops.RemoveRule(t.Context(), "never-set.example.com", ActionAllow, "test")
+	if !errors.Is(err, ErrRuleNotFound) {
+		t.Errorf("RemoveRule of an unknown domain = %v, want ErrRuleNotFound", err)
+	}
+}

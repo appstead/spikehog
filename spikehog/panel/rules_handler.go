@@ -34,7 +34,7 @@ type ruleChange struct {
 }
 
 func (s *Server) handleListRules(w http.ResponseWriter, _ *http.Request) {
-	rules, err := s.rules.List()
+	list, err := s.ListRules()
 	if err != nil {
 		s.log.Error("Server.handleListRules: reading rules failed", "error", err)
 		writeError(w, http.StatusInternalServerError, "internal", "rules cannot be read")
@@ -42,12 +42,7 @@ func (s *Server) handleListRules(w http.ResponseWriter, _ *http.Request) {
 		return
 	}
 
-	applied, err := s.rules.Applied()
-	if err != nil {
-		s.log.Warn("Server.handleListRules: cannot read the applied rules version", "error", err)
-	}
-
-	writeJSON(w, http.StatusOK, rulesList{Rules: rules, Applying: !applied})
+	writeJSON(w, http.StatusOK, list)
 }
 
 // handleSetRule serves POST /api/rules {domain, action}: allow or block a domain.
@@ -57,7 +52,7 @@ func (s *Server) handleSetRule(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	rule, replaced, created, err := s.rules.Set(body.Domain, body.Action)
+	change, created, err := s.SetRule(r.Context(), body.Domain, body.Action, clientAddr(r))
 	if err != nil {
 		s.ruleError(w, "Server.handleSetRule", err)
 
@@ -67,15 +62,9 @@ func (s *Server) handleSetRule(w http.ResponseWriter, r *http.Request) {
 	status := http.StatusOK
 	if created {
 		status = http.StatusCreated
-		s.log.Info("rule set", "action", rule.Action, "replaced", replaced, "client", clientAddr(r))
 	}
 
-	writeJSON(w, status, ruleChange{
-		Rule:               &rule,
-		Replaced:           replaced,
-		Applied:            s.waitApplied(r.Context()),
-		DevicesMayCacheSec: s.devicesMayCacheSec(rule.Action),
-	})
+	writeJSON(w, status, change)
 }
 
 // handleRemoveRule serves DELETE /api/rules {domain, action}.
@@ -85,40 +74,85 @@ func (s *Server) handleRemoveRule(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := s.rules.Remove(body.Domain, body.Action); err != nil {
+	change, err := s.RemoveRule(r.Context(), body.Domain, body.Action, clientAddr(r))
+	if err != nil {
 		s.ruleError(w, "Server.handleRemoveRule", err)
 
 		return
 	}
 
-	s.log.Info("rule removed", "action", body.Action, "client", clientAddr(r))
+	writeJSON(w, http.StatusOK, change)
+}
+
+// ListRules is the panel's own rules, and whether Blocky uses the latest change yet.
+func (o *Ops) ListRules() (rulesList, error) {
+	rules, err := o.rules.List()
+	if err != nil {
+		return rulesList{}, err
+	}
+
+	applied, err := o.rules.Applied()
+	if err != nil {
+		o.log.Warn("Ops.ListRules: cannot read the applied rules version", "error", err)
+	}
+
+	return rulesList{Rules: rules, Applying: !applied}, nil
+}
+
+// SetRule allows or blocks a domain for the whole network and waits a moment for Blocky to use it.
+// created is false when the domain already had that rule.
+func (o *Ops) SetRule(ctx context.Context, domain string, action RuleAction, actor string) (ruleChange, bool, error) {
+	rule, replaced, created, err := o.rules.Set(domain, action)
+	if err != nil {
+		return ruleChange{}, false, err
+	}
+
+	if created {
+		o.log.Info("rule set", "action", rule.Action, "replaced", replaced, "client", actor)
+	}
+
+	return ruleChange{
+		Rule:               &rule,
+		Replaced:           replaced,
+		Applied:            o.waitApplied(ctx),
+		DevicesMayCacheSec: o.devicesMayCacheSec(rule.Action),
+	}, created, nil
+}
+
+// RemoveRule takes a domain's allow or block rule away.
+func (o *Ops) RemoveRule(ctx context.Context, domain string, action RuleAction, actor string) (ruleChange, error) {
+	if err := o.rules.Remove(domain, action); err != nil {
+		return ruleChange{}, err
+	}
+
+	o.log.Info("rule removed", "action", action, "client", actor)
 
 	// removing a block unblocks the domain, removing an allow lets the lists block it again
 	effect := ActionBlock
-	if body.Action == ActionBlock {
+	if action == ActionBlock {
 		effect = ActionAllow
 	}
 
-	writeJSON(w, http.StatusOK, ruleChange{
-		Applied:            s.waitApplied(r.Context()),
-		DevicesMayCacheSec: s.devicesMayCacheSec(effect),
-	})
+	return ruleChange{
+		Applied:            o.waitApplied(ctx),
+		DevicesMayCacheSec: o.devicesMayCacheSec(effect),
+	}, nil
 }
 
-func (s *Server) waitApplied(ctx context.Context) bool {
-	ctx, cancel := context.WithTimeout(ctx, s.applyWait)
+func (o *Ops) waitApplied(ctx context.Context) bool {
+	ctx, cancel := context.WithTimeout(ctx, o.applyWait)
 	defer cancel()
 
-	return s.rules.WaitApplied(ctx)
+	return o.rules.WaitApplied(ctx)
 }
 
 // devicesMayCacheSec is how long devices may keep the answer from before a change whose effect is
 // effect: after an unblock they hold the blocked answer (blockTTL), after a block the real one
 // (capped by caching.maxTime).
-func (s *Server) devicesMayCacheSec(effect RuleAction) int {
-	times, err := ReadCacheTimes(s.rules.paths.BlockyConfig)
+func (o *Ops) devicesMayCacheSec(effect RuleAction) int {
+	times, err := ReadCacheTimes(o.rules.paths.BlockyConfig)
 	if err != nil {
-		s.log.Warn("Server.devicesMayCacheSec: cannot read Blocky's TTLs", "error", err)
+		o.log.Warn("Ops.devicesMayCacheSec: cannot read Blocky's TTLs", "error", err)
 
 		return 0
 	}
