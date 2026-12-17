@@ -4,6 +4,23 @@ Branch names, commit format, default branch, remote and attribution policy come 
 Workflow settings. Procedures with several steps are skills: `switch-branch-commit` (`sbc`),
 `resolve-merge-conflicts` (`rmc`), `delete-merged-branches` (`dmmb`).
 
+## GitHub account
+
+This repository lives in the `appstead` organization and is worked on **only** as the personal account
+`yurii-bondar` ("Yurii Bondar"). The machine also has a work identity and a work `gh` account; neither may
+appear in this repository.
+
+- Commit identity is set in the repository's local config; check it before committing
+  (`git var GIT_AUTHOR_IDENT`):
+  `Yurii Bondar <45495475+yurii-bondar@users.noreply.github.com>`. The global identity is the work one —
+  after a fresh clone set both `user.name` and `user.email` with `git config --local` first.
+- Before any `gh` command or push, switch with the user's `gh-p` alias. Aliases are not loaded in
+  non-interactive shells, so run what it stands for:
+  `gh auth switch --user yurii-bondar && gh auth status`.
+- The switch is global for `gh`. When done, tell the user; `gh-w` returns to the work account.
+- `git push` goes over SSH (`git@github.com:appstead/spikehog.git`); `ssh -T git@github.com` must greet
+  `yurii-bondar`. Never use the work SSH host alias from `~/.ssh/config` here.
+
 ## Commits
 
 - One commit = one logical change. Never mix a refactor and a feature, or unrelated fixes, even small ones.
