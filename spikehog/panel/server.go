@@ -1,0 +1,533 @@
+package panel
+
+import (
+	"encoding/json"
+	"errors"
+	"io/fs"
+	"log/slog"
+	"mime"
+	"net"
+	"net/http"
+	"net/url"
+	"path"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/0xERR0R/blocky/spikehog/blockyconf"
+	"github.com/go-chi/chi/v5"
+)
+
+const (
+	cookieName   = "spikehog_session"
+	maxBodyBytes = 4 << 10
+	maxPause     = 24 * time.Hour
+
+	contentSecurityPolicy = "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; " +
+		"frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+)
+
+// Server is the panel's HTTP API plus the static web UI.
+type Server struct {
+	cfg       Config
+	auth      *Auth
+	sessions  *Sessions
+	limiter   *LoginLimiter
+	blocky    *Blocky
+	queries   *QueryLog
+	rules     *Rules
+	devices   *Devices
+	activity  *activityCache
+	refresher *listRefresher
+	settings  *settingsStore
+	// neighbours maps IP addresses to MAC addresses (the host's neighbour table)
+	neighbours func() (map[string]string, error)
+	// applyWait is how long a rule change waits for Blocky to use it.
+	applyWait time.Duration
+	ui        fs.FS
+	log       *slog.Logger
+}
+
+// Deps are the parts the server is built from.
+type Deps struct {
+	Auth    *Auth
+	Blocky  *Blocky
+	Queries *QueryLog
+	Rules   *Rules
+	Devices *Devices
+	// Neighbours overrides the host's neighbour table (tests).
+	Neighbours func() (map[string]string, error)
+	// UI is the built web UI, index.html at its root.
+	UI  fs.FS
+	Log *slog.Logger
+}
+
+// NewServer wires the panel together.
+func NewServer(cfg Config, deps Deps) *Server {
+	neighbours := deps.Neighbours
+	if neighbours == nil {
+		neighbours = systemNeighbours
+	}
+
+	return &Server{
+		cfg:        cfg,
+		auth:       deps.Auth,
+		sessions:   NewSessions(cfg.SessionTTL),
+		limiter:    NewLoginLimiter(),
+		blocky:     deps.Blocky,
+		queries:    deps.Queries,
+		rules:      deps.Rules,
+		devices:    deps.Devices,
+		activity:   &activityCache{ttl: activityTTL},
+		refresher:  &listRefresher{},
+		settings:   &settingsStore{paths: blockyconf.Paths{ConfigDir: cfg.ConfigDir, DataDir: cfg.DataDir}},
+		neighbours: neighbours,
+		applyWait:  applyWait,
+		ui:         deps.UI,
+		log:        deps.Log,
+	}
+}
+
+// Handler returns the root HTTP handler.
+func (s *Server) Handler() http.Handler {
+	r := chi.NewRouter()
+	r.Use(securityHeaders)
+
+	r.Get("/healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("ok")) })
+
+	r.Route("/api", func(r chi.Router) {
+		r.Use(noStore, sameOriginWrites)
+
+		r.Get("/session", s.handleSession)
+		r.Post("/setup", s.handleSetup)
+		r.Post("/login", s.handleLogin)
+		r.Post("/logout", s.handleLogout)
+
+		r.Group(func(r chi.Router) {
+			r.Use(s.requireSession)
+
+			r.Get("/status", s.handleStatus)
+			r.Post("/pause", s.handlePause)
+			r.Post("/resume", s.handleResume)
+			r.Get("/stats", s.handleStats)
+			r.Post("/password", s.handlePassword)
+			r.Get("/queries", s.handleQueries)
+			r.Get("/queries/counts", s.handleQueryCounts)
+			r.Get("/rules", s.handleListRules)
+			r.Post("/rules", s.handleSetRule)
+			r.Delete("/rules", s.handleRemoveRule)
+			r.Get("/lists", s.handleLists)
+			r.Post("/lists/refresh", s.handleRefreshLists)
+			r.Get("/devices", s.handleDevices)
+			r.Put("/devices", s.handleUpdateDevice)
+			r.Get("/settings", s.handleSettings)
+			r.Put("/settings", s.handleChangeSettings)
+			r.Get("/system", s.handleSystem)
+			r.Get("/check", s.handleCheck)
+		})
+
+		r.NotFound(func(w http.ResponseWriter, _ *http.Request) {
+			writeError(w, http.StatusNotFound, "not_found", "no such endpoint")
+		})
+	})
+
+	r.Handle("/*", s.uiHandler())
+
+	return r
+}
+
+// ---- session & auth
+
+type sessionInfo struct {
+	SetupRequired     bool `json:"setupRequired"`
+	Authenticated     bool `json:"authenticated"`
+	MinPasswordLength int  `json:"minPasswordLength"`
+}
+
+func (s *Server) handleSession(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, sessionInfo{
+		SetupRequired:     !s.auth.IsSetUp(),
+		Authenticated:     s.sessions.Valid(sessionToken(r), s.auth.Version()),
+		MinPasswordLength: MinPasswordLength,
+	})
+}
+
+type passwordBody struct {
+	Password string `json:"password"`
+}
+
+func (s *Server) handleSetup(w http.ResponseWriter, r *http.Request) {
+	var body passwordBody
+	if !readJSON(w, r, &body) {
+		return
+	}
+
+	switch err := s.auth.Setup(body.Password); {
+	case errors.Is(err, ErrAlreadySetUp):
+		writeError(w, http.StatusConflict, "already_set_up", "password is already set")
+
+		return
+	case errors.Is(err, ErrWeakPassword):
+		writeError(w, http.StatusUnprocessableEntity, "weak_password", err.Error())
+
+		return
+	case err != nil:
+		s.serverError(w, "setup", err)
+
+		return
+	}
+
+	s.log.Info("panel password set")
+	s.startSession(w, r, http.StatusCreated)
+}
+
+type loginError struct {
+	Error         string `json:"error"`
+	Message       string `json:"message"`
+	AttemptsLeft  *int   `json:"attemptsLeft,omitempty"`
+	RetryAfterSec int    `json:"retryAfterSec,omitempty"`
+}
+
+func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
+	addr := clientAddr(r)
+
+	if wait := s.limiter.Locked(addr); wait > 0 {
+		writeLocked(w, wait)
+
+		return
+	}
+
+	var body passwordBody
+	if !readJSON(w, r, &body) {
+		return
+	}
+
+	if !s.auth.IsSetUp() {
+		writeError(w, http.StatusConflict, "setup_required", ErrNotSetUp.Error())
+
+		return
+	}
+
+	if !s.auth.Verify(body.Password) {
+		left := s.limiter.Fail(addr)
+		s.log.Warn("panel login failed", "client", addr, "attemptsLeft", left)
+
+		if left == 0 {
+			writeLocked(w, loginLockout)
+
+			return
+		}
+
+		writeJSON(w, http.StatusUnauthorized, loginError{
+			Error: "wrong_password", Message: "wrong password", AttemptsLeft: &left,
+		})
+
+		return
+	}
+
+	s.limiter.Succeed(addr)
+	s.startSession(w, r, http.StatusOK)
+}
+
+func writeLocked(w http.ResponseWriter, wait time.Duration) {
+	secs := int((wait + time.Second - 1) / time.Second)
+	w.Header().Set("Retry-After", strconv.Itoa(secs))
+	writeJSON(w, http.StatusTooManyRequests, loginError{
+		Error: "locked", Message: "too many wrong passwords", RetryAfterSec: secs,
+	})
+}
+
+func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
+	s.sessions.Delete(sessionToken(r))
+	http.SetCookie(w, s.cookie(r, "", -1))
+	w.WriteHeader(http.StatusNoContent)
+}
+
+type changePasswordBody struct {
+	Current string `json:"current"`
+	Next    string `json:"next"`
+}
+
+func (s *Server) handlePassword(w http.ResponseWriter, r *http.Request) {
+	var body changePasswordBody
+	if !readJSON(w, r, &body) {
+		return
+	}
+
+	switch err := s.auth.Change(body.Current, body.Next); {
+	case errors.Is(err, errWrongPassword):
+		writeError(w, http.StatusUnauthorized, "wrong_password", "current password is wrong")
+
+		return
+	case errors.Is(err, ErrWeakPassword):
+		writeError(w, http.StatusUnprocessableEntity, "weak_password", err.Error())
+
+		return
+	case err != nil:
+		s.serverError(w, "change password", err)
+
+		return
+	}
+
+	s.log.Info("panel password changed, all sessions ended")
+	s.sessions.DeleteAll()
+	s.startSession(w, r, http.StatusOK)
+}
+
+func (s *Server) startSession(w http.ResponseWriter, r *http.Request, status int) {
+	token, err := s.sessions.Create(s.auth.Version())
+	if err != nil {
+		s.serverError(w, "create session", err)
+
+		return
+	}
+
+	http.SetCookie(w, s.cookie(r, token, int(s.cfg.SessionTTL/time.Second)))
+	writeJSON(w, status, sessionInfo{Authenticated: true, MinPasswordLength: MinPasswordLength})
+}
+
+func (s *Server) cookie(r *http.Request, value string, maxAge int) *http.Cookie {
+	// Secure follows the connection: the panel is usually opened over plain http inside the LAN, where a
+	// Secure cookie would never be sent back. HttpOnly and SameSite=Strict always apply.
+	return &http.Cookie{ //nolint:gosec // G124: Secure is set whenever the request came over TLS
+
+		Name:     cookieName,
+		Value:    value,
+		Path:     "/",
+		MaxAge:   maxAge,
+		HttpOnly: true,
+		Secure:   r.TLS != nil,
+		SameSite: http.SameSiteStrictMode,
+	}
+}
+
+func (s *Server) requireSession(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !s.sessions.Valid(sessionToken(r), s.auth.Version()) {
+			writeError(w, http.StatusUnauthorized, "unauthorized", "log in first")
+
+			return
+		}
+
+		next.ServeHTTP(w, r)
+	})
+}
+
+func sessionToken(r *http.Request) string {
+	c, err := r.Cookie(cookieName)
+	if err != nil {
+		return ""
+	}
+
+	return c.Value
+}
+
+// ---- protection status & pause
+
+type protectionStatus struct {
+	// Enabled is false while blocking is paused or switched off.
+	Enabled bool `json:"enabled"`
+	// ResumesInSec is set during a timed pause.
+	ResumesInSec int `json:"resumesInSec,omitempty"`
+}
+
+func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
+	s.writeStatus(w, r)
+}
+
+type pauseBody struct {
+	Minutes int `json:"minutes"`
+}
+
+func (s *Server) handlePause(w http.ResponseWriter, r *http.Request) {
+	var body pauseBody
+	if !readJSON(w, r, &body) {
+		return
+	}
+
+	d := time.Duration(body.Minutes) * time.Minute
+	if d <= 0 || d > maxPause {
+		writeError(w, http.StatusUnprocessableEntity, "bad_duration", "minutes must be between 1 and 1440")
+
+		return
+	}
+
+	if err := s.blocky.Pause(r.Context(), d); err != nil {
+		s.blockyError(w, "pause", err)
+
+		return
+	}
+
+	s.log.Info("protection paused", "minutes", body.Minutes, "client", clientAddr(r))
+	s.writeStatus(w, r)
+}
+
+func (s *Server) handleResume(w http.ResponseWriter, r *http.Request) {
+	if err := s.blocky.Resume(r.Context()); err != nil {
+		s.blockyError(w, "resume", err)
+
+		return
+	}
+
+	s.log.Info("protection resumed", "client", clientAddr(r))
+	s.writeStatus(w, r)
+}
+
+func (s *Server) writeStatus(w http.ResponseWriter, r *http.Request) {
+	st, err := s.blocky.Status(r.Context())
+	if err != nil {
+		s.blockyError(w, "status", err)
+
+		return
+	}
+
+	writeJSON(w, http.StatusOK, protectionStatus{Enabled: st.Enabled, ResumesInSec: st.AutoEnableInSec})
+}
+
+func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
+	raw, err := s.blocky.Stats(r.Context())
+	if errors.Is(err, ErrStatsDisabled) {
+		writeError(w, http.StatusServiceUnavailable, "stats_disabled", "enable `statistics` in config.yml")
+
+		return
+	}
+	if err != nil {
+		s.blockyError(w, "stats", err)
+
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	_, _ = w.Write(raw)
+}
+
+// ---- web UI
+
+func (s *Server) uiHandler() http.Handler {
+	files := http.FileServer(http.FS(s.ui))
+
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		name := strings.TrimPrefix(path.Clean(r.URL.Path), "/")
+		if name == "" {
+			name = "index.html"
+		}
+
+		if _, err := fs.Stat(s.ui, name); err != nil {
+			// client-side routes (/journal, /devices, …) all load the app shell
+			r = r.Clone(r.Context())
+			r.URL.Path = "/"
+		}
+
+		if strings.HasPrefix(name, "assets/") {
+			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+		} else {
+			w.Header().Set("Cache-Control", "no-cache")
+		}
+
+		files.ServeHTTP(w, r)
+	})
+}
+
+// ---- middleware & helpers
+
+func securityHeaders(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("X-Frame-Options", "DENY")
+		h.Set("Referrer-Policy", "no-referrer")
+		h.Set("Content-Security-Policy", contentSecurityPolicy)
+		next.ServeHTTP(w, r)
+	})
+}
+
+func noStore(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		next.ServeHTTP(w, r)
+	})
+}
+
+// sameOriginWrites rejects cross-site writes: every state-changing request must be
+// JSON (a cross-site HTML form cannot send that without a CORS preflight, which the
+// panel never grants) and, when the browser sends an Origin, it must be our host.
+func sameOriginWrites(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet || r.Method == http.MethodHead {
+			next.ServeHTTP(w, r)
+
+			return
+		}
+
+		if origin := r.Header.Get("Origin"); origin != "" {
+			u, err := url.Parse(origin)
+			if err != nil || u.Host != r.Host {
+				writeError(w, http.StatusForbidden, "cross_origin", "cross-origin request refused")
+
+				return
+			}
+		}
+
+		if mt, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type")); mt != "application/json" {
+			writeError(w, http.StatusUnsupportedMediaType, "json_required", "send application/json")
+
+			return
+		}
+
+		next.ServeHTTP(w, r)
+	})
+}
+
+func readJSON(w http.ResponseWriter, r *http.Request, out any) bool {
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBodyBytes))
+	dec.DisallowUnknownFields()
+
+	if err := dec.Decode(out); err != nil {
+		writeError(w, http.StatusBadRequest, "bad_request", "invalid JSON body")
+
+		return false
+	}
+
+	return true
+}
+
+type apiError struct {
+	Error   string `json:"error"`
+	Message string `json:"message"`
+}
+
+func writeError(w http.ResponseWriter, status int, code, msg string) {
+	writeJSON(w, status, apiError{Error: code, Message: msg})
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	body, err := json.Marshal(v)
+	if err != nil {
+		http.Error(w, `{"error":"internal","message":"internal error"}`, http.StatusInternalServerError)
+
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_, _ = w.Write(append(body, '\n'))
+}
+
+func (s *Server) serverError(w http.ResponseWriter, what string, err error) {
+	s.log.Error("panel "+what+" failed", "error", err)
+	writeError(w, http.StatusInternalServerError, "internal", "internal error")
+}
+
+func (s *Server) blockyError(w http.ResponseWriter, what string, err error) {
+	s.log.Error("blocky "+what+" failed", "error", err)
+	writeError(w, http.StatusBadGateway, "blocky_unavailable", "the DNS service is not responding")
+}
+
+func clientAddr(r *http.Request) string {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return r.RemoteAddr
+	}
+
+	return host
+}

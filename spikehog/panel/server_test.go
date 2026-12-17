@@ -1,0 +1,443 @@
+package panel
+
+import (
+	"encoding/json"
+	"io"
+	"log/slog"
+	"maps"
+	"net/http"
+	"net/http/cookiejar"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"sync"
+	"testing"
+	"testing/fstest"
+	"time"
+)
+
+// fakeBlocky imitates the parts of Blocky's API the panel calls.
+type fakeBlocky struct {
+	mu        sync.Mutex
+	enabled   bool
+	pausedFor string
+	stats     bool
+	// refreshes counts list refreshes; refreshFails makes them fail.
+	refreshes    int
+	refreshFails bool
+	// restarting answers every request with an error, like a Blocky that is starting up.
+	restarting bool
+}
+
+func (f *fakeBlocky) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	if f.restarting {
+		http.Error(w, "starting", http.StatusServiceUnavailable)
+
+		return
+	}
+
+	switch r.URL.Path {
+	case "/api/blocking/status":
+		st := BlockingStatus{Enabled: f.enabled}
+		if !f.enabled {
+			st.AutoEnableInSec = 300
+		}
+		if err := json.NewEncoder(w).Encode(st); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+		}
+	case "/api/blocking/disable":
+		f.enabled = false
+		f.pausedFor = r.URL.Query().Get("duration")
+	case "/api/blocking/enable":
+		f.enabled = true
+	case "/api/stats":
+		if !f.stats {
+			http.Error(w, "statistics are disabled", http.StatusServiceUnavailable)
+
+			return
+		}
+		_, _ = w.Write([]byte(`{"summary":{"queries":42},"lists":{"denylist":{"ads":236632,"threats":0}}}`))
+	case "/api/lists/refresh":
+		if r.Method != http.MethodPost {
+			http.Error(w, "POST only", http.StatusMethodNotAllowed)
+
+			return
+		}
+		f.refreshes++
+		if f.refreshFails {
+			http.Error(w, "download failed", http.StatusInternalServerError)
+		}
+	default:
+		http.NotFound(w, r)
+	}
+}
+
+type harness struct {
+	t       *testing.T
+	cfg     Config
+	dataDir string
+	srv     *httptest.Server
+	client  *http.Client
+	blocky  *fakeBlocky
+	macs    *fakeNeighbours
+}
+
+// fakeNeighbours stands in for the host's neighbour table.
+type fakeNeighbours struct {
+	mu    sync.Mutex
+	table map[string]string
+}
+
+func (f *fakeNeighbours) set(table map[string]string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	f.table = maps.Clone(table)
+}
+
+func (f *fakeNeighbours) read() (map[string]string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	return maps.Clone(f.table), nil
+}
+
+func newHarness(t *testing.T) *harness {
+	t.Helper()
+
+	return newHarnessWith(t, func(*Config) {})
+}
+
+// newHarnessWith lets a test change the panel's config before the server starts.
+func newHarnessWith(t *testing.T, configure func(*Config)) *harness {
+	t.Helper()
+
+	fb := &fakeBlocky{enabled: true}
+	blockySrv := httptest.NewServer(fb)
+	t.Cleanup(blockySrv.Close)
+
+	cfg := Config{
+		DataDir: t.TempDir(), ConfigDir: t.TempDir(), BlockyURL: blockySrv.URL, SessionTTL: time.Hour,
+		DNSAddr: "127.0.0.1:1", // nothing answers there
+	}
+	configure(&cfg)
+
+	auth, err := LoadAuth(cfg.PanelDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ui := fstest.MapFS{"index.html": {Data: []byte("<html>app</html>")}, "assets/app.js": {Data: []byte("js")}}
+	queries, err := NewQueryLog(cfg.QueryLogPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = queries.Close() })
+
+	devices, err := LoadDevices(cfg.PanelDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	rules, err := LoadRules(RulesPathsFor(cfg), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	macs := &fakeNeighbours{}
+
+	s := NewServer(cfg, Deps{
+		Auth:       auth,
+		Blocky:     NewBlocky(blockySrv.URL),
+		Queries:    queries,
+		Rules:      rules,
+		Devices:    devices,
+		Neighbours: macs.read,
+		UI:         ui,
+		Log:        slog.New(slog.DiscardHandler),
+	})
+	s.applyWait = 300 * time.Millisecond
+	s.activity.ttl = 0 // tests change the query log between requests
+
+	srv := httptest.NewServer(s.Handler())
+	t.Cleanup(srv.Close)
+
+	jar, _ := cookiejar.New(nil)
+
+	return &harness{t: t, cfg: cfg, dataDir: cfg.DataDir, srv: srv, client: &http.Client{Jar: jar}, macs: macs, blocky: fb}
+}
+
+// result is a finished response: the body is already read and closed.
+type result struct {
+	method, path string
+	status       int
+	header       http.Header
+	raw          []byte
+	body         map[string]any
+}
+
+func (h *harness) request(method, path, contentType, body string, header http.Header) result {
+	h.t.Helper()
+
+	req, err := http.NewRequestWithContext(h.t.Context(), method, h.srv.URL+path, strings.NewReader(body))
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	if contentType != "" {
+		req.Header.Set("Content-Type", contentType)
+	}
+	maps.Copy(req.Header, header)
+
+	resp, err := h.client.Do(req)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	defer resp.Body.Close()
+
+	raw, err := io.ReadAll(resp.Body)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+
+	res := result{method: method, path: path, status: resp.StatusCode, header: resp.Header, raw: raw}
+	_ = json.Unmarshal(raw, &res.body) // non-JSON bodies (the UI) leave body nil
+
+	return res
+}
+
+// do sends a JSON request (or a bodyless GET).
+func (h *harness) do(method, path, body string) (result, map[string]any) {
+	h.t.Helper()
+
+	contentType := ""
+	if body != "" {
+		contentType = "application/json"
+	}
+
+	res := h.request(method, path, contentType, body, nil)
+
+	return res, res.body
+}
+
+func expectStatus(t *testing.T, res result, want int) {
+	t.Helper()
+
+	if res.status != want {
+		t.Fatalf("%s %s: status %d, want %d (%s)", res.method, res.path, res.status, want, res.raw)
+	}
+}
+
+func TestSetupLoginLogout(t *testing.T) {
+	h := newHarness(t)
+
+	resp, body := h.do(http.MethodGet, "/api/session", "")
+	expectStatus(t, resp, http.StatusOK)
+	if body["setupRequired"] != true || body["authenticated"] != false {
+		t.Fatalf("fresh panel session: %v", body)
+	}
+
+	resp, _ = h.do(http.MethodGet, "/api/status", "")
+	expectStatus(t, resp, http.StatusUnauthorized)
+
+	resp, _ = h.do(http.MethodPost, "/api/login", `{"password":"whatever123"}`)
+	expectStatus(t, resp, http.StatusConflict)
+
+	resp, _ = h.do(http.MethodPost, "/api/setup", `{"password":"short"}`)
+	expectStatus(t, resp, http.StatusUnprocessableEntity)
+
+	resp, _ = h.do(http.MethodPost, "/api/setup", `{"password":"correct horse battery"}`)
+	expectStatus(t, resp, http.StatusCreated)
+	if c := resp.header.Get("Set-Cookie"); !strings.Contains(c, "HttpOnly") || !strings.Contains(c, "SameSite=Strict") {
+		t.Fatalf("session cookie flags: %s", c)
+	}
+
+	resp, _ = h.do(http.MethodPost, "/api/setup", `{"password":"take over the panel"}`)
+	expectStatus(t, resp, http.StatusConflict)
+
+	resp, body = h.do(http.MethodGet, "/api/status", "")
+	expectStatus(t, resp, http.StatusOK)
+	if body["enabled"] != true {
+		t.Fatalf("status: %v", body)
+	}
+
+	resp, _ = h.do(http.MethodPost, "/api/logout", `{}`)
+	expectStatus(t, resp, http.StatusNoContent)
+
+	resp, _ = h.do(http.MethodGet, "/api/status", "")
+	expectStatus(t, resp, http.StatusUnauthorized)
+
+	resp, _ = h.do(http.MethodPost, "/api/login", `{"password":"correct horse battery"}`)
+	expectStatus(t, resp, http.StatusOK)
+
+	resp, _ = h.do(http.MethodGet, "/api/status", "")
+	expectStatus(t, resp, http.StatusOK)
+}
+
+func TestResetPasswordWhileRunning(t *testing.T) {
+	h := newHarness(t)
+	res, _ := h.do(http.MethodPost, "/api/setup", `{"password":"correct horse battery"}`)
+	expectStatus(t, res, http.StatusCreated)
+
+	oldCookies := h.client.Jar.Cookies(mustParseURL(t, h.srv.URL))
+
+	// `spikehog-panel reset-password` runs as another process and only deletes the file
+	if err := ResetPassword(h.dataDir + "/panel"); err != nil {
+		t.Fatal(err)
+	}
+
+	res, body := h.do(http.MethodGet, "/api/session", "")
+	expectStatus(t, res, http.StatusOK)
+	if body["setupRequired"] != true || body["authenticated"] != false {
+		t.Fatalf("after reset the running panel must ask for a new password: %v", body)
+	}
+
+	res, _ = h.do(http.MethodPost, "/api/setup", `{"password":"a brand new password"}`)
+	expectStatus(t, res, http.StatusCreated)
+
+	jar, _ := cookiejar.New(nil)
+	jar.SetCookies(mustParseURL(t, h.srv.URL), oldCookies)
+	stale := &harness{t: t, srv: h.srv, client: &http.Client{Jar: jar}}
+
+	res, _ = stale.do(http.MethodGet, "/api/status", "")
+	expectStatus(t, res, http.StatusUnauthorized)
+}
+
+func mustParseURL(t *testing.T, raw string) *url.URL {
+	t.Helper()
+
+	u, err := url.Parse(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return u
+}
+
+func TestLoginLockout(t *testing.T) {
+	h := newHarness(t)
+	resp, _ := h.do(http.MethodPost, "/api/setup", `{"password":"correct horse battery"}`)
+	expectStatus(t, resp, http.StatusCreated)
+
+	for want := loginMaxFailures - 1; want > 0; want-- {
+		resp, body := h.do(http.MethodPost, "/api/login", `{"password":"wrong password"}`)
+		expectStatus(t, resp, http.StatusUnauthorized)
+		if int(body["attemptsLeft"].(float64)) != want {
+			t.Fatalf("attemptsLeft %v, want %d", body["attemptsLeft"], want)
+		}
+	}
+
+	resp, body := h.do(http.MethodPost, "/api/login", `{"password":"wrong password"}`)
+	expectStatus(t, resp, http.StatusTooManyRequests)
+	if body["retryAfterSec"] != float64(60) || resp.header.Get("Retry-After") != "60" {
+		t.Fatalf("lockout answer: %v %s", body, resp.header.Get("Retry-After"))
+	}
+
+	// even the right password is refused during the lockout
+	resp, _ = h.do(http.MethodPost, "/api/login", `{"password":"correct horse battery"}`)
+	expectStatus(t, resp, http.StatusTooManyRequests)
+}
+
+func TestPauseResumeAndStats(t *testing.T) {
+	h := newHarness(t)
+	h.do(http.MethodPost, "/api/setup", `{"password":"correct horse battery"}`)
+
+	resp, _ := h.do(http.MethodPost, "/api/pause", `{"minutes":0}`)
+	expectStatus(t, resp, http.StatusUnprocessableEntity)
+	resp, _ = h.do(http.MethodPost, "/api/pause", `{"minutes":5000}`)
+	expectStatus(t, resp, http.StatusUnprocessableEntity)
+
+	resp, body := h.do(http.MethodPost, "/api/pause", `{"minutes":5}`)
+	expectStatus(t, resp, http.StatusOK)
+	if body["enabled"] != false || body["resumesInSec"] != float64(300) || h.blocky.pausedFor != "5m0s" {
+		t.Fatalf("pause: %v, blocky got %q", body, h.blocky.pausedFor)
+	}
+
+	resp, body = h.do(http.MethodPost, "/api/resume", `{}`)
+	expectStatus(t, resp, http.StatusOK)
+	if body["enabled"] != true {
+		t.Fatalf("resume: %v", body)
+	}
+
+	resp, body = h.do(http.MethodGet, "/api/stats", "")
+	expectStatus(t, resp, http.StatusServiceUnavailable)
+	if body["error"] != "stats_disabled" {
+		t.Fatalf("stats disabled: %v", body)
+	}
+
+	h.blocky.stats = true
+	resp, body = h.do(http.MethodGet, "/api/stats", "")
+	expectStatus(t, resp, http.StatusOK)
+	if body["summary"].(map[string]any)["queries"] != float64(42) {
+		t.Fatalf("stats: %v", body)
+	}
+}
+
+func TestBlockyDown(t *testing.T) {
+	cfg := Config{DataDir: t.TempDir(), SessionTTL: time.Hour}
+	auth, _ := LoadAuth(cfg.PanelDir())
+	s := NewServer(cfg, Deps{
+		Auth:   auth,
+		Blocky: NewBlocky("http://127.0.0.1:1"),
+		UI:     fstest.MapFS{},
+		Log:    slog.New(slog.DiscardHandler),
+	})
+	srv := httptest.NewServer(s.Handler())
+	defer srv.Close()
+
+	jar, _ := cookiejar.New(nil)
+	h := &harness{t: t, srv: srv, client: &http.Client{Jar: jar}}
+	h.do(http.MethodPost, "/api/setup", `{"password":"correct horse battery"}`)
+
+	resp, body := h.do(http.MethodGet, "/api/status", "")
+	expectStatus(t, resp, http.StatusBadGateway)
+	if body["error"] != "blocky_unavailable" {
+		t.Fatalf("blocky down: %v", body)
+	}
+}
+
+func TestCrossSiteWritesRefused(t *testing.T) {
+	h := newHarness(t)
+
+	// a plain HTML form post (no JSON) must not reach the handler
+	res := h.request(http.MethodPost, "/api/setup", "application/x-www-form-urlencoded",
+		"password=correct+horse+battery", nil)
+	expectStatus(t, res, http.StatusUnsupportedMediaType)
+
+	res = h.request(http.MethodPost, "/api/setup", "application/json", `{"password":"correct horse battery"}`,
+		http.Header{"Origin": {"http://evil.example"}})
+	expectStatus(t, res, http.StatusForbidden)
+
+	res, body := h.do(http.MethodGet, "/api/session", "")
+	expectStatus(t, res, http.StatusOK)
+	if body["setupRequired"] != true {
+		t.Fatal("refused requests must not change anything")
+	}
+}
+
+func TestUIRoutes(t *testing.T) {
+	h := newHarness(t)
+
+	for _, p := range []string{"/", "/journal", "/devices/192.168.0.5"} {
+		res := h.request(http.MethodGet, p, "", "", nil)
+		if res.status != http.StatusOK || string(res.raw) != "<html>app</html>" {
+			t.Fatalf("%s: %d %q", p, res.status, res.raw)
+		}
+		if res.header.Get("Content-Security-Policy") == "" || res.header.Get("X-Frame-Options") != "DENY" {
+			t.Fatalf("%s: missing security headers", p)
+		}
+	}
+
+	res := h.request(http.MethodGet, "/assets/app.js", "", "", nil)
+	if !strings.Contains(res.header.Get("Cache-Control"), "immutable") {
+		t.Fatal("hashed assets must be cached")
+	}
+
+	res, body := h.do(http.MethodGet, "/api/nope", "")
+	expectStatus(t, res, http.StatusNotFound)
+	if body["error"] != "not_found" {
+		t.Fatal("unknown API paths must answer JSON 404, not the app shell")
+	}
+}

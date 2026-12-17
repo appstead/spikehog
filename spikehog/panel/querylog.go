@@ -1,0 +1,448 @@
+package panel
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"os"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+
+	_ "github.com/glebarez/go-sqlite" // registers the "sqlite" driver, the one Blocky writes the log with
+)
+
+const (
+	// DefaultQueryLimit and MaxQueryLimit bound one page of the query log.
+	DefaultQueryLimit = 50
+	MaxQueryLimit     = 200
+
+	queryLogBusyTimeoutMs = 5000
+	queryLogMaxConns      = 2
+)
+
+// QueryStatus is the user-facing outcome of a DNS query.
+type QueryStatus string
+
+const (
+	StatusBlocked QueryStatus = "blocked"
+	StatusAllowed QueryStatus = "allowed"
+	// StatusThreats is a filter only: blocked by the ThreatsGroup list group (entries say "blocked").
+	StatusThreats QueryStatus = "threats"
+)
+
+// ThreatsGroup is config.yml's list group of phishing and malware feeds; the journal counts its blocks
+// as threats.
+const ThreatsGroup = "threats"
+
+// threatsCondition matches a block reason naming ThreatsGroup: "BLOCKED (threats: x)" or
+// "BLOCKED (ads: x, threats: y)".
+const threatsCondition = `(reason LIKE '%(` + ThreatsGroup + `:%' OR reason LIKE '%, ` + ThreatsGroup + `:%')`
+
+// blockyBlocked is Blocky's response type for a query answered by blocking.
+const blockyBlocked = "BLOCKED"
+
+// QueryFilter selects a page of the query log. Zero values mean "no filter".
+type QueryFilter struct {
+	// Status keeps only blocked or only allowed queries.
+	Status QueryStatus
+	// Client keeps the queries of one device address.
+	Client string
+	// Search keeps domains containing this text (case-insensitive).
+	Search string
+	// Since keeps queries made at or after this time (inclusive, to the second).
+	Since time.Time
+	// Cursor continues a previous page: only entries older than it (exclusive).
+	Cursor int64
+	// Limit is the page size, 1..MaxQueryLimit.
+	Limit int
+}
+
+// QueryEntry is one DNS query as the panel shows it.
+type QueryEntry struct {
+	ID         int64     `json:"id"`
+	Time       time.Time `json:"time"`
+	ClientIP   string    `json:"clientIp"`
+	ClientName string    `json:"clientName,omitempty"`
+	// DeviceName is the name the user gave the device in the panel.
+	DeviceName   string       `json:"deviceName,omitempty"`
+	Domain       string       `json:"domain"`
+	Type         string       `json:"type"`
+	Status       QueryStatus  `json:"status"`
+	ResponseType string       `json:"responseType"`
+	ResponseCode string       `json:"responseCode"`
+	DurationMs   int64        `json:"durationMs"`
+	Answer       string       `json:"answer,omitempty"`
+	Reason       string       `json:"reason"`
+	BlockedBy    []BlockMatch `json:"blockedBy,omitempty"`
+}
+
+// BlockMatch says which list group blocked a query, and by which rule.
+type BlockMatch struct {
+	List string `json:"list"`
+	Rule string `json:"rule,omitempty"`
+}
+
+// QueryPage is one page of the query log, newest first.
+type QueryPage struct {
+	Items []QueryEntry `json:"items"`
+	// NextCursor fetches the next (older) page; empty on the last page.
+	NextCursor string `json:"nextCursor,omitempty"`
+}
+
+// QueryLog reads Blocky's SQLite query log read-only; Blocky owns the file and schema. Pages go by
+// rowid (insertion order): request_ts is local-time text that stops sorting across a DST or TZ change,
+// so time bounds become a rowid bound (sinceRowid).
+type QueryLog struct {
+	path string
+	db   *sql.DB
+}
+
+// NewQueryLog prepares a reader for the log at path. The file may not exist yet.
+func NewQueryLog(path string) (*QueryLog, error) {
+	db, err := sql.Open("sqlite", queryLogDSN(path))
+	if err != nil {
+		return nil, fmt.Errorf("open query log %s: %w", path, err)
+	}
+
+	db.SetMaxOpenConns(queryLogMaxConns)
+
+	return &QueryLog{path: path, db: db}, nil
+}
+
+// Close releases the database handle.
+func (q *QueryLog) Close() error {
+	return q.db.Close()
+}
+
+// queryLogDSN opens the file read-only, percent-encoding the path the way Blocky does
+// (querylog.buildSQLiteDSN), so "?" or "#" in it cannot change the options.
+func queryLogDSN(path string) string {
+	encoded := strings.NewReplacer("%", "%25", "?", "%3F", "#", "%23").Replace(path)
+
+	return fmt.Sprintf("file:%s?mode=ro&_pragma=busy_timeout(%d)&_pragma=query_only(1)",
+		encoded, queryLogBusyTimeoutMs)
+}
+
+// List returns one page of entries matching f, newest first.
+func (q *QueryLog) List(ctx context.Context, f QueryFilter) (QueryPage, error) {
+	page := QueryPage{Items: []QueryEntry{}}
+
+	// Blocky creates the file with its first flush; until then the log is simply empty.
+	if _, err := os.Stat(q.path); errors.Is(err, os.ErrNotExist) {
+		return page, nil
+	}
+
+	where, args, err := q.conditions(ctx, f)
+	if err != nil {
+		return page, err
+	}
+
+	// one row more than the page tells whether there is a next page
+	args = append(args, f.Limit+1)
+
+	//nolint:gosec // G202: only fixed condition strings are joined; every value is a bound argument
+	rows, err := q.db.QueryContext(ctx, `
+		SELECT rowid, request_ts, client_ip, client_name, duration_ms, reason, response_type,
+		       question_type, question_name, answer, response_code
+		FROM log_entries
+		WHERE `+where+`
+		ORDER BY rowid DESC
+		LIMIT ?`, args...)
+	if err != nil {
+		return page, fmt.Errorf("query log: %w", err)
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		e, err := scanEntry(rows)
+		if err != nil {
+			return page, err
+		}
+
+		page.Items = append(page.Items, e)
+	}
+	if err := rows.Err(); err != nil {
+		return page, fmt.Errorf("query log: %w", err)
+	}
+
+	if len(page.Items) > f.Limit {
+		page.Items = page.Items[:f.Limit]
+		page.NextCursor = strconv.FormatInt(page.Items[f.Limit-1].ID, 10)
+	}
+
+	return page, nil
+}
+
+// conditions turns f into a WHERE clause of fixed strings and its bound arguments.
+func (q *QueryLog) conditions(ctx context.Context, f QueryFilter) (string, []any, error) {
+	where := []string{"1=1"}
+	args := []any{}
+
+	if !f.Since.IsZero() {
+		low, err := q.sinceRowid(ctx, f.Since)
+		if err != nil {
+			return "", nil, err
+		}
+
+		where = append(where, "rowid >= ?")
+		args = append(args, low)
+	}
+
+	if f.Cursor > 0 {
+		where = append(where, "rowid < ?")
+		args = append(args, f.Cursor)
+	}
+
+	switch f.Status {
+	case StatusBlocked:
+		where = append(where, "response_type = ?")
+		args = append(args, blockyBlocked)
+	case StatusAllowed:
+		where = append(where, "response_type <> ?")
+		args = append(args, blockyBlocked)
+	case StatusThreats:
+		where = append(where, "response_type = ?", threatsCondition)
+		args = append(args, blockyBlocked)
+	}
+
+	if f.Client != "" {
+		where = append(where, "client_ip = ?")
+		args = append(args, f.Client)
+	}
+
+	if f.Search != "" {
+		where = append(where, `question_name LIKE ? ESCAPE '\'`)
+		args = append(args, "%"+escapeLike(f.Search)+"%")
+	}
+
+	return strings.Join(where, " AND "), args, nil
+}
+
+// sinceRowid returns a rowid such that rows at or above it were made at or after since. It binary
+// searches rowids, comparing times inside SQLite, which parses the zone offset Blocky writes.
+// Blocky inserts rows in time order, so time grows with rowid; gaps left by the retention cleanup are fine.
+func (q *QueryLog) sinceRowid(ctx context.Context, since time.Time) (int64, error) {
+	var lo, hi sql.NullInt64
+	if err := q.db.QueryRowContext(ctx, "SELECT min(rowid), max(rowid) FROM log_entries").Scan(&lo, &hi); err != nil {
+		return 0, fmt.Errorf("query log bounds: %w", err)
+	}
+	if !lo.Valid {
+		return 0, nil
+	}
+
+	target := since.Unix()
+	low, high := lo.Int64, hi.Int64+1 // the answer is in [low, high]; high means "no row is recent enough"
+
+	for low < high {
+		mid := low + (high-low)/2
+
+		var ts int64
+		err := q.db.QueryRowContext(ctx, `
+			SELECT CAST(strftime('%s', request_ts) AS INTEGER) FROM log_entries
+			WHERE rowid >= ? ORDER BY rowid LIMIT 1`, mid).Scan(&ts)
+		switch {
+		case errors.Is(err, sql.ErrNoRows):
+			high = mid
+		case err != nil:
+			return 0, fmt.Errorf("query log time bound: %w", err)
+		case ts >= target:
+			high = mid
+		default:
+			low = mid + 1
+		}
+	}
+
+	return low, nil
+}
+
+func scanEntry(rows *sql.Rows) (QueryEntry, error) {
+	var (
+		e  QueryEntry
+		ts any
+	)
+
+	err := rows.Scan(&e.ID, &ts, &e.ClientIP, &e.ClientName, &e.DurationMs, &e.Reason, &e.ResponseType,
+		&e.Type, &e.Domain, &e.Answer, &e.ResponseCode)
+	if err != nil {
+		return e, fmt.Errorf("query log row: %w", err)
+	}
+
+	e.Time, err = parseLogTime(ts)
+	if err != nil {
+		return e, fmt.Errorf("query log row %d: %w", e.ID, err)
+	}
+
+	e.Status = StatusAllowed
+	if e.ResponseType == blockyBlocked {
+		e.Status = StatusBlocked
+		e.BlockedBy = parseBlockReason(e.Reason)
+	}
+
+	return e, nil
+}
+
+// logTimeFormat is how the SQLite driver writes a time.Time (glebarez/go-sqlite, parseTimeFormats[0]).
+const logTimeFormat = "2006-01-02 15:04:05.999999999-07:00"
+
+// parseLogTime accepts what the driver returns for a DATETIME column: a parsed time, or the raw
+// text when it could not parse it.
+func parseLogTime(v any) (time.Time, error) {
+	switch t := v.(type) {
+	case time.Time:
+		return t.UTC(), nil
+	case string:
+		parsed, err := time.Parse(logTimeFormat, t)
+		if err != nil {
+			return time.Time{}, fmt.Errorf("request_ts %q: %w", t, err)
+		}
+
+		return parsed.UTC(), nil
+	default:
+		return time.Time{}, fmt.Errorf("request_ts has type %T", v)
+	}
+}
+
+// blockReasonRE matches Blocky's reason for a blocked query (resolver.renderBlockReason):
+// "BLOCKED (ads: doubleclick.net, threats: evil.example)", optionally "BLOCKED CNAME (...)".
+var blockReasonRE = regexp.MustCompile(`^BLOCKED(?: [A-Z]+)? \((.+)\)$`)
+
+// parseBlockReason extracts the list groups and rules from a block reason. A reason without
+// "group: rule" pairs (such as "BLOCKED (ALLOWLIST ONLY)") yields nothing; the raw reason stays.
+func parseBlockReason(reason string) []BlockMatch {
+	m := blockReasonRE.FindStringSubmatch(reason)
+	if m == nil {
+		return nil
+	}
+
+	var matches []BlockMatch
+
+	for part := range strings.SplitSeq(m[1], ", ") {
+		list, rule, ok := strings.Cut(part, ": ")
+		if !ok {
+			return nil
+		}
+
+		matches = append(matches, BlockMatch{List: list, Rule: rule})
+	}
+
+	return matches
+}
+
+func escapeLike(s string) string {
+	return strings.NewReplacer(`\`, `\\`, "%", `\%`, "_", `\_`).Replace(s)
+}
+
+// DeviceActivity is one device's queries in a time window, from the query log.
+type DeviceActivity struct {
+	IP string
+	// Hostname is what Blocky's client lookup found (asked from the router); empty when it found nothing.
+	Hostname        string
+	Queries         int
+	Blocked         int
+	First, LastSeen time.Time
+}
+
+// Activity sums up the queries of each client address since the given time (inclusive, to the second).
+func (q *QueryLog) Activity(ctx context.Context, since time.Time) ([]DeviceActivity, error) {
+	if _, err := os.Stat(q.path); errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+
+	low, err := q.sinceRowid(ctx, since)
+	if err != nil {
+		return nil, err
+	}
+
+	rows, err := q.db.QueryContext(ctx, `
+		SELECT g.client_ip, g.name, g.queries, g.blocked, f.request_ts, l.request_ts
+		FROM (
+			SELECT client_ip, max(client_name) AS name, count(*) AS queries,
+			       sum(response_type = ?) AS blocked, min(rowid) AS first_id, max(rowid) AS last_id
+			FROM log_entries
+			WHERE rowid >= ?
+			GROUP BY client_ip
+			LIMIT ?
+		) g
+		JOIN log_entries f ON f.rowid = g.first_id
+		JOIN log_entries l ON l.rowid = g.last_id`, blockyBlocked, low, maxDevices)
+	if err != nil {
+		return nil, fmt.Errorf("query log activity: %w", err)
+	}
+	defer rows.Close()
+
+	var out []DeviceActivity
+
+	for rows.Next() {
+		var (
+			a           DeviceActivity
+			name        string
+			first, last any
+		)
+
+		if err := rows.Scan(&a.IP, &name, &a.Queries, &a.Blocked, &first, &last); err != nil {
+			return nil, fmt.Errorf("query log activity: %w", err)
+		}
+
+		if a.First, err = parseLogTime(first); err != nil {
+			return nil, err
+		}
+		if a.LastSeen, err = parseLogTime(last); err != nil {
+			return nil, err
+		}
+
+		// Blocky stores the address itself when the lookup found no name
+		if name != a.IP {
+			a.Hostname = name
+		}
+
+		out = append(out, a)
+	}
+
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("query log activity: %w", err)
+	}
+
+	return out, nil
+}
+
+// QueryCounts are the journal's tab counts for one filter, whatever its status.
+type QueryCounts struct {
+	All     int `json:"all"`
+	Blocked int `json:"blocked"`
+	Threats int `json:"threats"`
+	Allowed int `json:"allowed"`
+}
+
+// Counts counts the queries f matches, per status; f.Status and f.Cursor are ignored.
+func (q *QueryLog) Counts(ctx context.Context, f QueryFilter) (QueryCounts, error) {
+	var c QueryCounts
+
+	if _, err := os.Stat(q.path); errors.Is(err, os.ErrNotExist) {
+		return c, nil
+	}
+
+	f.Status, f.Cursor = "", 0
+
+	where, args, err := q.conditions(ctx, f)
+	if err != nil {
+		return c, err
+	}
+
+	args = append([]any{blockyBlocked, blockyBlocked}, args...)
+
+	err = q.db.QueryRowContext(ctx, `
+		SELECT count(*), coalesce(sum(response_type = ?), 0),
+		       coalesce(sum(response_type = ? AND `+threatsCondition+`), 0)
+		FROM log_entries
+		WHERE `+where, args...).Scan(&c.All, &c.Blocked, &c.Threats)
+	if err != nil {
+		return c, fmt.Errorf("query log counts: %w", err)
+	}
+
+	c.Allowed = c.All - c.Blocked
+
+	return c, nil
+}
