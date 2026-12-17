@@ -2,6 +2,7 @@ package panel
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"time"
@@ -80,4 +81,17 @@ func (o *Ops) Resume(ctx context.Context, actor string) (protectionStatus, error
 	o.log.Info("protection resumed", "client", actor)
 
 	return o.Status(ctx)
+}
+
+// Stats is Blocky's statistics as Blocky sends them; ErrStatsDisabled when config.yml turns them off.
+func (o *Ops) Stats(ctx context.Context) (json.RawMessage, error) {
+	raw, err := o.blocky.Stats(ctx)
+	if errors.Is(err, ErrStatsDisabled) {
+		return nil, err
+	}
+	if err != nil {
+		return nil, &BlockyError{Op: "stats", Err: err}
+	}
+
+	return raw, nil
 }

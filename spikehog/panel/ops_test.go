@@ -129,3 +129,20 @@ func TestCheckWithoutADeviceSkipsTheDeviceCheck(t *testing.T) {
 		t.Error("Check reports DNS answering, but nothing listens on the harness's DNS address")
 	}
 }
+
+func TestStatsTellsDisabledStatisticsApart(t *testing.T) {
+	h := newHarness(t)
+
+	if _, err := h.ops.Stats(t.Context()); !errors.Is(err, ErrStatsDisabled) {
+		t.Errorf("Stats with statistics off = %v, want ErrStatsDisabled", err)
+	}
+
+	h.blocky.mu.Lock()
+	h.blocky.stats = true
+	h.blocky.mu.Unlock()
+
+	raw, err := h.ops.Stats(t.Context())
+	if err != nil || len(raw) == 0 {
+		t.Errorf("Stats with statistics on = %q, %v; want Blocky's JSON", raw, err)
+	}
+}

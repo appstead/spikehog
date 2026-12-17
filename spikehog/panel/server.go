@@ -385,14 +385,14 @@ func (s *Server) writeStatus(w http.ResponseWriter, st protectionStatus, err err
 }
 
 func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
-	raw, err := s.blocky.Stats(r.Context())
+	raw, err := s.Stats(r.Context())
 	if errors.Is(err, ErrStatsDisabled) {
 		writeError(w, http.StatusServiceUnavailable, "stats_disabled", "enable `statistics` in config.yml")
 
 		return
 	}
 	if err != nil {
-		s.blockyError(w, "stats", err)
+		s.writeBlockyError(w, err)
 
 		return
 	}
