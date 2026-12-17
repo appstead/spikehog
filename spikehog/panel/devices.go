@@ -377,8 +377,8 @@ type DeviceSettings struct {
 	Profile Profile
 }
 
-// Update replaces the settings of a device. An empty name removes the name; an empty profile is standard.
-func (d *Devices) Update(id string, set DeviceSettings) (storedDevice, error) {
+// normalized trims the name and fills in the standard profile, or says which setting is invalid.
+func (set DeviceSettings) normalized() (DeviceSettings, error) {
 	set.Name = strings.TrimSpace(set.Name)
 	if set.Profile == "" {
 		set.Profile = ProfileStandard
@@ -386,11 +386,21 @@ func (d *Devices) Update(id string, set DeviceSettings) (storedDevice, error) {
 
 	switch {
 	case utf8.RuneCountInString(set.Name) > maxDeviceNameLen || strings.ContainsFunc(set.Name, unicode.IsControl):
-		return storedDevice{}, ErrBadDeviceName
+		return set, ErrBadDeviceName
 	case !set.Kind.valid():
-		return storedDevice{}, ErrBadDeviceKind
+		return set, ErrBadDeviceKind
 	case !set.Profile.valid():
-		return storedDevice{}, ErrBadDeviceProfile
+		return set, ErrBadDeviceProfile
+	}
+
+	return set, nil
+}
+
+// Update replaces the settings of a device. An empty name removes the name; an empty profile is standard.
+func (d *Devices) Update(id string, set DeviceSettings) (storedDevice, error) {
+	set, err := set.normalized()
+	if err != nil {
+		return storedDevice{}, err
 	}
 
 	d.mu.Lock()
