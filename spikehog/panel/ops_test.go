@@ -75,3 +75,21 @@ func TestRemoveRuleOfAnUnknownDomainIsNotFound(t *testing.T) {
 		t.Errorf("RemoveRule of an unknown domain = %v, want ErrRuleNotFound", err)
 	}
 }
+
+func TestUpdateDeviceOfAnUnknownDeviceIsNotFound(t *testing.T) {
+	h := newHarness(t)
+
+	_, err := h.ops.UpdateDevice(t.Context(), "no-such-device", DeviceSettings{Name: "TV", Profile: ProfileStandard}, "test")
+	if !errors.Is(err, ErrDeviceNotFound) {
+		t.Errorf("UpdateDevice of an unknown device = %v, want ErrDeviceNotFound", err)
+	}
+}
+
+func TestDevicesOnAnEmptyNetworkIsAnEmptyList(t *testing.T) {
+	h := newHarness(t)
+
+	list, err := h.ops.Devices(t.Context())
+	if err != nil || len(list.Devices) != 0 || list.Counts.All != 0 {
+		t.Errorf("Devices with an empty query log = %+v, %v; want no devices", list, err)
+	}
+}
