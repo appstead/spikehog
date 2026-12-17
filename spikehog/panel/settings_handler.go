@@ -75,13 +75,13 @@ type settingsView struct {
 
 // settingsChange is a PUT /api/settings body; a missing field keeps its value.
 type settingsChange struct {
-	Provider         *string  `json:"provider"`
-	Servers          []string `json:"servers"`
-	BlockType        *string  `json:"blockType"`
-	RefreshPeriodSec *int     `json:"refreshPeriodSec"`
-	Rebinding        *bool    `json:"rebinding"`
-	Prefetching      *bool    `json:"prefetching"`
-	LogRetentionDays *int     `json:"logRetentionDays"`
+	Provider         *string  `json:"provider,omitempty"`
+	Servers          []string `json:"servers,omitempty"`
+	BlockType        *string  `json:"blockType,omitempty"`
+	RefreshPeriodSec *int     `json:"refreshPeriodSec,omitempty"`
+	Rebinding        *bool    `json:"rebinding,omitempty"`
+	Prefetching      *bool    `json:"prefetching,omitempty"`
+	LogRetentionDays *int     `json:"logRetentionDays,omitempty"`
 }
 
 // settingsStore serializes changes to the panel's settings.yml.

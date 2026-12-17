@@ -127,6 +127,8 @@ func (s *Server) Handler() http.Handler {
 			r.Put("/settings", s.handleChangeSettings)
 			r.Get("/preferences", s.handlePreferences)
 			r.Put("/preferences", s.handleSetPreferences)
+			r.Get("/backup", s.handleBackup)
+			r.Post("/backup", s.handleRestore)
 			r.Get("/system", s.handleSystem)
 			r.Get("/check", s.handleCheck)
 		})

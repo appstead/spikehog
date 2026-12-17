@@ -41,6 +41,8 @@ export function errorText(err: unknown): string {
     case 'config_unreadable':
     case 'bad_settings':
     case 'bad_upstream':
+    case 'bad_backup':
+    case 'too_large':
     case 'internal':
       return 'Не вдалося виконати дію. Спробуйте ще раз.';
   }

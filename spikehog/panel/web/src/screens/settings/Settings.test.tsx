@@ -38,7 +38,79 @@ const routes = () => ({
   'GET /api/preferences': ok({ hideAddresses: false }),
 });
 
+const backup = {
+  format: 'spikehog-backup',
+  version: 1,
+  rules: [{ domain: 'ads.example', action: 'block' }, { domain: 'bank.example', action: 'allow' }],
+  devices: [{ mac: '3c:28:6d:11:22:b0', name: 'Планшет', profile: 'kids' }],
+  settings: { provider: 'google' },
+  preferences: { hideAddresses: true },
+};
+
+const chooseFile = (content: string) => {
+  const input = document.querySelector<HTMLInputElement>('input[type=file]');
+  if (input === null) {
+    throw new Error('no file input');
+  }
+  fireEvent.change(input, { target: { files: [new File([content], 'spikehog-backup.json', { type: 'application/json' })] } });
+};
+
 describe('Settings', () => {
+  it('exports a backup as a download', async () => {
+    fakeApi(routes());
+    page();
+
+    const link = await screen.findByRole('link', { name: 'Експорт' });
+    expect(link.getAttribute('href')).toBe('/api/backup');
+    expect(link.hasAttribute('download')).toBe(true);
+  });
+
+  it('restores a backup once it is confirmed, then shows what it restored', async () => {
+    const calls = fakeApi({ ...routes(), 'POST /api/backup': ok({ rules: 2, devices: 1, settings: true }) });
+    page();
+    await screen.findByRole('button', { name: 'Імпорт' });
+
+    chooseFile(JSON.stringify(backup));
+
+    const dialog = await screen.findByRole('dialog', { name: 'Відновити з копії?' });
+    expect(within(dialog).getByText(/правилами з копії \(2\), назви й профілі 1 пристрою/)).toBeTruthy();
+    const settingsLoads = calls.filter((c) => c.key === 'GET /api/settings').length;
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Відновити' }));
+
+    expect(await screen.findByText(/Відновлено з копії: 2 правила, 1 пристрій\. DNS-сервер перезапускається/)).toBeTruthy();
+    expect(calls.find((c) => c.key === 'POST /api/backup')?.body).toEqual(backup);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    // every card loads again: the restore changed what they show
+    await vi.waitFor(() => {
+      expect(calls.filter((c) => c.key === 'GET /api/settings').length).toBeGreaterThan(settingsLoads);
+    });
+  });
+
+  it('refuses a file that is not a backup without sending it', async () => {
+    const calls = fakeApi(routes());
+    page();
+    await screen.findByRole('button', { name: 'Імпорт' });
+
+    chooseFile('{"rules": []}');
+
+    expect(await screen.findByText(/Це не резервна копія spikehog/)).toBeTruthy();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(calls.some((c) => c.key === 'POST /api/backup')).toBe(false);
+  });
+
+  it('says why the panel refused a backup', async () => {
+    fakeApi({ ...routes(), 'POST /api/backup': fail(422, 'bad_backup') });
+    page();
+    await screen.findByRole('button', { name: 'Імпорт' });
+
+    chooseFile(JSON.stringify(backup));
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Відновити' }));
+
+    expect(await screen.findByText(/Цей файл не вдалося відновити/)).toBeTruthy();
+    expect(screen.getByRole('dialog')).toBeTruthy();
+  });
+
   it('clears the journal only once it is confirmed', async () => {
     const calls = fakeApi({ ...routes(), 'DELETE /api/queries': ok({ deleted: 1234 }) });
     page();

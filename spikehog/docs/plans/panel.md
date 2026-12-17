@@ -32,8 +32,12 @@ Open questions, with the current default:
   profiles included. Default: the UI's kids-profile hint says to turn it off on that device.
 - A settings change restarts the DNS server: about a second without answers (measured in the dind test),
   lists come back from the on-disk cache. Default: accept; the settings screen says so while it applies.
-- Not built from the settings design yet: hide device addresses in the journal, clear the journal, backup
-  export/import, update check. Default: later steps, when asked for.
+- Not built from the settings design yet: the update check. Default: after the first release, off by
+  default.
+- A backup restore replaces the panel's rules and settings but only adds or updates devices: devices the
+  backup does not list keep their names and profiles. Default: accept; the confirmation says so.
+- Clearing the journal leaves Blocky's statistics (kept in its memory) as they are. Default: accept; the
+  confirmation says so.
 - A device that just joined may get up to 5 s without its profile (the MAC lookup re-reads the neighbour
   table at most every 5 s after a miss). Default: accept.
 

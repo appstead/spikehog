@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -61,6 +62,7 @@ func (p Profile) valid() bool {
 
 const (
 	maxDevices        = 1000
+	macLen            = 6  // bytes; neigh keeps only 6-byte (EUI-48) addresses
 	maxDeviceNameLen  = 40 // runes
 	maxDeviceAddrs    = 16 // IPv6 privacy addresses rotate daily
 	devicesFileVer    = 1
@@ -421,6 +423,172 @@ func (d *Devices) Update(id string, set DeviceSettings) (storedDevice, error) {
 	}
 
 	return dev.clone(), nil
+}
+
+// BackupDevice is a device in a backup: what the user set for it, and where it was seen.
+type BackupDevice struct {
+	MAC       string               `json:"mac,omitempty"`
+	Addresses map[string]time.Time `json:"addresses,omitempty"`
+	Name      string               `json:"name,omitempty"`
+	Kind      DeviceKind           `json:"kind,omitempty"`
+	Profile   Profile              `json:"profile,omitempty"`
+	FirstSeen time.Time            `json:"firstSeen,omitzero"`
+	LastSeen  time.Time            `json:"lastSeen,omitzero"`
+}
+
+// ErrBadDeviceAddress is a backup device without a valid MAC address or IP address.
+var ErrBadDeviceAddress = fmt.Errorf("a device needs a valid MAC address or 1..%d IP addresses", maxDeviceAddrs)
+
+// Customized returns the devices the user named, typed or gave a profile; the rest find themselves again.
+func (d *Devices) Customized() []BackupDevice {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
+	var out []BackupDevice
+
+	for _, dev := range d.devices {
+		if dev.Name == "" && dev.Kind == "" && dev.profile() == ProfileStandard {
+			continue
+		}
+
+		out = append(out, BackupDevice{
+			MAC: dev.MAC, Addresses: maps.Clone(dev.Addresses), Name: dev.Name, Kind: dev.Kind,
+			Profile: dev.profile(), FirstSeen: dev.FirstSeen, LastSeen: dev.LastSeen,
+		})
+	}
+
+	slices.SortFunc(out, func(a, b BackupDevice) int {
+		return strings.Compare(a.Name+"\x00"+a.MAC, b.Name+"\x00"+b.MAC)
+	})
+
+	return out
+}
+
+// Import applies the settings of backup devices: to the device with the same MAC address (a device known
+// by its address only: the same address), else to a new device. Other devices keep theirs. Nothing
+// changes when a device is invalid or the file cannot be written.
+func (d *Devices) Import(in []BackupDevice) error {
+	if len(in) > d.max {
+		return fmt.Errorf("at most %d devices", d.max)
+	}
+
+	devs := make([]storedDevice, 0, len(in))
+
+	for _, b := range in {
+		dev, err := b.stored()
+		if err != nil {
+			return err
+		}
+
+		devs = append(devs, dev)
+	}
+
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
+	old, oldSaved := d.cloneAll(), maps.Clone(d.saved)
+
+	for i := range devs {
+		if err := d.importOne(&devs[i]); err != nil {
+			d.devices, d.saved = old, oldSaved
+
+			return err
+		}
+	}
+
+	d.prune()
+
+	if err := d.save(); err != nil {
+		d.devices, d.saved = old, oldSaved
+
+		return err
+	}
+
+	return nil
+}
+
+// stored validates b and returns it as a device without an ID.
+func (b BackupDevice) stored() (storedDevice, error) {
+	set, err := DeviceSettings{Name: b.Name, Kind: b.Kind, Profile: b.Profile}.normalized()
+	if err != nil {
+		return storedDevice{}, err
+	}
+
+	dev := storedDevice{
+		Addresses: map[string]time.Time{}, Name: set.Name, Kind: set.Kind, Profile: set.Profile,
+		FirstSeen: b.FirstSeen.UTC(), LastSeen: b.LastSeen.UTC(),
+	}
+
+	if dev.FirstSeen.IsZero() {
+		dev.FirstSeen = dev.LastSeen
+	}
+
+	if b.MAC != "" {
+		hw, err := net.ParseMAC(b.MAC)
+		if err != nil || len(hw) != macLen {
+			return storedDevice{}, ErrBadDeviceAddress
+		}
+
+		dev.MAC = hw.String()
+	}
+
+	if len(b.Addresses) > maxDeviceAddrs || (dev.MAC == "" && len(b.Addresses) == 0) {
+		return storedDevice{}, ErrBadDeviceAddress
+	}
+
+	for addr, seen := range b.Addresses {
+		a, err := netip.ParseAddr(addr)
+		if err != nil {
+			return storedDevice{}, ErrBadDeviceAddress
+		}
+
+		dev.Addresses[a.Unmap().String()] = seen.UTC()
+	}
+
+	return dev, nil
+}
+
+// importOne gives dev's settings to the device it is, or adds it. Callers hold d.mu.
+func (d *Devices) importOne(dev *storedDevice) error {
+	same := d.byMAC(dev.MAC)
+
+	if dev.MAC == "" {
+		for _, addr := range slices.Sorted(maps.Keys(dev.Addresses)) {
+			if o := d.owner(addr); o != nil && o.MAC == "" {
+				same = o
+
+				break
+			}
+		}
+	}
+
+	if same != nil {
+		same.Name, same.Kind, same.Profile = dev.Name, dev.Kind, dev.Profile
+
+		return nil
+	}
+
+	id, err := newDeviceID()
+	if err != nil {
+		return err
+	}
+
+	dev.ID = id
+	d.devices[id] = dev
+	d.saved[id] = dev.LastSeen
+
+	return nil
+}
+
+// cloneAll copies every device, for a rollback. Callers hold d.mu.
+func (d *Devices) cloneAll() map[string]*storedDevice {
+	out := make(map[string]*storedDevice, len(d.devices))
+	for id, dev := range d.devices {
+		c := dev.clone()
+		out[id] = &c
+	}
+
+	return out
 }
 
 // NamesByIP maps IP addresses to device names, for the journal. An address belongs to the device seen

@@ -26,6 +26,8 @@ export type ErrorCode =
   | 'config_unreadable'
   | 'bad_settings'
   | 'bad_upstream'
+  | 'bad_backup'
+  | 'too_large'
   | 'cross_origin'
   | 'json_required'
   | 'bad_request'
@@ -38,8 +40,8 @@ const knownCodes: ReadonlySet<string> = new Set<ErrorCode>([
   'unauthorized', 'setup_required', 'already_set_up', 'weak_password', 'wrong_password', 'locked',
   'bad_duration', 'blocky_unavailable', 'stats_disabled', 'querylog_unavailable', 'bad_filter', 'bad_domain',
   'too_broad', 'bad_action', 'too_many_rules', 'rule_not_found', 'read_only_rule', 'bad_name', 'bad_kind',
-  'bad_profile', 'device_not_found', 'config_unreadable', 'bad_settings', 'bad_upstream', 'cross_origin',
-  'json_required', 'bad_request', 'not_found', 'internal', 'network', 'unexpected',
+  'bad_profile', 'device_not_found', 'config_unreadable', 'bad_settings', 'bad_upstream', 'bad_backup',
+  'too_large', 'cross_origin', 'json_required', 'bad_request', 'not_found', 'internal', 'network', 'unexpected',
 ]);
 
 function isErrorCode(v: string): v is ErrorCode {

@@ -1,7 +1,9 @@
 import type { ComponentChildren } from 'preact';
-import { Router as RouterIcon, Trash2 } from 'lucide-preact';
+import { Download, Router as RouterIcon, Trash2, Upload } from 'lucide-preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
 
+import { maxBackupBytes, backupURL, restoreBackup, summarizeBackup } from '../../api/backup';
+import type { BackupSummary } from '../../api/backup';
 import { ApiError, optionalNumber } from '../../api/client';
 import type { ErrorCode } from '../../api/client';
 import { getPreferences, setPreferences } from '../../api/preferences';
@@ -49,6 +51,7 @@ function settingsErrorText(err: unknown): string {
 export function Settings() {
   const [pending, setPending] = useState(false);
   const [state, reload, replace] = useLoad(getSettings, pending ? applyPollMs : undefined);
+  const [generation, setGeneration] = useState(0);
   const [busy, setBusy] = useState(false);
   const apply = state.kind === 'ok' ? state.data.apply : null;
   const lastApply = useRef<ApplyState | null>(null);
@@ -103,12 +106,18 @@ export function Settings() {
     <>
       <PageHeader title="Налаштування" subtitle="DNS-сервер, блокування, журнал і доступ до панелі" />
       {apply !== null && <ApplyNotice state={apply} />}
-      <div class="settings-grid">
+      {/* a restore changes what every card shows: a new key loads them all again */}
+      <div class="settings-grid" key={generation}>
         <div class="settings-column">{dnsCards}</div>
         <div class="settings-column">
           {state.kind === 'ok' && <JournalCard settings={state.data} busy={busy} save={save} onCleared={reload} />}
           <PasswordCard />
-          <SystemCard />
+          <SystemCard
+            onRestored={() => {
+              setGeneration((g) => g + 1);
+              reload();
+            }}
+          />
         </div>
       </div>
     </>
@@ -385,6 +394,7 @@ function ClearJournalRow({ settings, onCleared }: { readonly settings: SettingsD
       </button>
       {asking && (
         <ConfirmDialog
+          icon={<Trash2 size={20} />}
           title="Очистити журнал?"
           confirmLabel="Очистити журнал"
           busy={busy}
@@ -521,7 +531,7 @@ function PasswordCard() {
   );
 }
 
-function SystemCard() {
+function SystemCard({ onRestored }: { readonly onRestored: () => void }) {
   const [system, reload] = useLoad(getSystem);
 
   let body: ComponentChildren;
@@ -563,6 +573,122 @@ function SystemCard() {
         <h2 id="system-title">Система</h2>
       </div>
       {body}
+      <BackupRow onRestored={onRestored} />
     </section>
+  );
+}
+
+type PendingRestore = { readonly backup: unknown; readonly summary: BackupSummary };
+
+const tooLargeBackup = 'Файл завеликий для резервної копії spikehog.';
+
+const restoreProblems: Partial<Record<ErrorCode, string>> = {
+  bad_backup: 'Цей файл не вдалося відновити: він пошкоджений або зроблений новішою версією spikehog. Нічого не змінено.',
+  bad_settings: 'DNS-сервер не зможе працювати з налаштуваннями з цієї копії, тому нічого не змінено.',
+  bad_upstream: 'DNS-сервер не зможе працювати з налаштуваннями з цієї копії, тому нічого не змінено.',
+  too_large: tooLargeBackup,
+};
+
+function restoreErrorText(err: unknown): string {
+  return (err instanceof ApiError ? restoreProblems[err.code] : undefined) ?? errorText(err);
+}
+
+function BackupRow({ onRestored }: { readonly onRestored: () => void }) {
+  const input = useRef<HTMLInputElement>(null);
+  const [pending, setPending] = useState<PendingRestore | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const pick = async (file: File) => {
+    if (file.size > maxBackupBytes) {
+      showToast({ tone: 'error', text: tooLargeBackup });
+
+      return;
+    }
+
+    let backup: unknown = null;
+    try {
+      backup = JSON.parse(await file.text());
+    } catch {
+      // not JSON: summarizeBackup says it is no backup
+    }
+
+    const summary = summarizeBackup(backup);
+    if (summary === null) {
+      showToast({ tone: 'error', text: 'Це не резервна копія spikehog. Виберіть файл, збережений кнопкою «Експорт».' });
+
+      return;
+    }
+
+    setPending({ backup, summary });
+  };
+
+  const restore = async (p: PendingRestore) => {
+    setBusy(true);
+    try {
+      const r = await restoreBackup(p.backup);
+      const what = `${num(r.rules)} ${plural(r.rules, 'правило', 'правила', 'правил')}, ${num(r.devices)} ${plural(r.devices, 'пристрій', 'пристрої', 'пристроїв')}`;
+      showToast({
+        tone: 'success',
+        text: r.settings ? `Відновлено з копії: ${what}. DNS-сервер перезапускається з налаштуваннями з копії.` : `Відновлено з копії: ${what}.`,
+      });
+      setPending(null);
+      onRestored();
+    } catch (err) {
+      showToast({ tone: 'error', text: restoreErrorText(err) });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <SettingRow title="Резервна копія" text="Власні правила, пристрої й налаштування в одному файлі. Пароль туди не входить.">
+      <div class="setting-buttons">
+        <a class="button button-secondary button-small" href={backupURL} download>
+          <Download size={14} aria-hidden="true" />
+          Експорт
+        </a>
+        <button
+          type="button"
+          class="button button-ghost button-small"
+          onClick={() => {
+            input.current?.click();
+          }}
+        >
+          <Upload size={14} aria-hidden="true" />
+          Імпорт
+        </button>
+        <input
+          ref={input}
+          type="file"
+          accept="application/json,.json"
+          class="sr-only"
+          tabIndex={-1}
+          aria-hidden="true"
+          onChange={(e) => {
+            const file = e.currentTarget.files?.[0];
+            e.currentTarget.value = '';
+            if (file !== undefined) {
+              void pick(file);
+            }
+          }}
+        />
+      </div>
+      {pending !== null && (
+        <ConfirmDialog
+          icon={<Upload size={20} />}
+          title="Відновити з копії?"
+          confirmLabel="Відновити"
+          busy={busy}
+          onConfirm={() => void restore(pending)}
+          onCancel={() => {
+            setPending(null);
+          }}
+        >
+          Ваші правила буде замінено правилами з копії ({num(pending.summary.rules)}), назви й профілі{' '}
+          {num(pending.summary.devices)} {plural(pending.summary.devices, 'пристрою', 'пристроїв', 'пристроїв')} і налаштування
+          DNS-сервера — відновлено. Цю дію не можна скасувати.
+        </ConfirmDialog>
+      )}
+    </SettingRow>
   );
 }

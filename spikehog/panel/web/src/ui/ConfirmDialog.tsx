@@ -1,8 +1,9 @@
 import type { ComponentChildren } from 'preact';
-import { Trash2 } from 'lucide-preact';
 import { useEffect, useId, useRef } from 'preact/hooks';
 
 type ConfirmDialogProps = {
+  /** An icon at its size (20) for what is about to happen. */
+  readonly icon: ComponentChildren;
   readonly title: string;
   readonly children: ComponentChildren;
   readonly confirmLabel: string;
@@ -15,7 +16,7 @@ type ConfirmDialogProps = {
  * Asks before an action that cannot be undone; only for those. Render it while the question is open: it
  * opens as a modal (focus stays inside, Esc cancels) and lands on Скасувати, the safe answer.
  */
-export function ConfirmDialog({ title, children, confirmLabel, busy, onConfirm, onCancel }: ConfirmDialogProps) {
+export function ConfirmDialog({ icon, title, children, confirmLabel, busy, onConfirm, onCancel }: ConfirmDialogProps) {
   const ref = useRef<HTMLDialogElement>(null);
   const id = useId();
 
@@ -43,7 +44,7 @@ export function ConfirmDialog({ title, children, confirmLabel, busy, onConfirm, 
     >
       <div class="dialog-head">
         <span class="dialog-icon" aria-hidden="true">
-          <Trash2 size={20} />
+          {icon}
         </span>
         <div>
           <h2 id={`${id}-title`}>{title}</h2>
@@ -55,7 +56,6 @@ export function ConfirmDialog({ title, children, confirmLabel, busy, onConfirm, 
           Скасувати
         </button>
         <button type="button" class="button button-danger" disabled={busy} onClick={onConfirm}>
-          <Trash2 size={16} aria-hidden="true" />
           {confirmLabel}
         </button>
       </div>

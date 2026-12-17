@@ -245,6 +245,67 @@ func (r *Rules) Remove(domain string, action RuleAction) error {
 	return nil
 }
 
+// Stored returns the panel's own rules (not config/'s), by domain.
+func (r *Rules) Stored() []Rule {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	out := make([]Rule, 0, len(r.rules))
+	for _, sr := range r.rules {
+		out = append(out, Rule{Domain: sr.Domain, Action: sr.Action, Source: SourcePanel, AddedAt: sr.AddedAt})
+	}
+
+	slices.SortFunc(out, func(a, b Rule) int { return strings.Compare(a.Domain, b.Domain) })
+
+	return out
+}
+
+// Replace puts rules in place of every panel rule. Each domain is normalized and may appear once; a zero
+// AddedAt becomes now. Nothing changes when a rule is invalid or the files cannot be written.
+func (r *Rules) Replace(rules []Rule) error {
+	if len(rules) > r.max {
+		return ErrTooManyRules
+	}
+
+	next := make(map[string]storedRule, len(rules))
+
+	for _, rule := range rules {
+		if rule.Action != ActionAllow && rule.Action != ActionBlock {
+			return errUnknownAction
+		}
+
+		domain, err := NormalizeDomain(rule.Domain)
+		if err != nil {
+			return fmt.Errorf("%q: %w", rule.Domain, err)
+		}
+
+		if _, dup := next[domain]; dup {
+			return fmt.Errorf("%w: %s appears twice", ErrBadDomain, domain)
+		}
+
+		added := rule.AddedAt.UTC()
+		if added.IsZero() {
+			added = r.now().UTC()
+		}
+
+		next[domain] = storedRule{Domain: domain, Action: rule.Action, AddedAt: added}
+	}
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	old := r.rules
+	r.rules = next
+
+	if err := r.save(); err != nil {
+		r.rules = old
+
+		return err
+	}
+
+	return nil
+}
+
 func (r *Rules) inConfigFile(domain string, action RuleAction) bool {
 	path := r.paths.ConfigDeny
 	if action == ActionAllow {
