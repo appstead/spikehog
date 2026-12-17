@@ -443,6 +443,12 @@
   font: var(--text-h3);
 }
 
+.card-head > .button,
+.card-head > .link-button {
+  flex: none;
+  white-space: nowrap;
+}
+
 .card-head p {
   margin-top: 2px;
   font: var(--text-caption);
@@ -806,12 +812,15 @@
 
 .chart-x span {
   flex: 1;
+  min-width: 0;
   overflow: visible;
   white-space: nowrap;
 }
 
 .chart-x span:last-child {
-  text-align: right;
+  /* a flex end overflows to the left, so the label stays inside the card */
+  display: flex;
+  justify-content: flex-end;
 }
 
 /* ---- journal */
@@ -1237,7 +1246,32 @@
 
 @media (max-width: 560px) {
   .stat-grid {
-    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-md);
+  }
+
+  .stat-card {
+    padding: var(--space-lg);
+  }
+
+  .stat-value {
+    font-size: 26px;
+  }
+
+  .chart-legend {
+    justify-content: flex-start;
+    margin-top: 0;
+  }
+
+  /* every 8 hours (labels sit on every 4th of 24 slots), so "зараз" has room */
+  .chart-x span:nth-child(8n + 5) {
+    visibility: hidden;
+  }
+
+  /* four tabs with counts are wider than a phone: they scroll */
+  .filters .segmented {
+    max-width: 100%;
+    overflow-x: auto;
+    scrollbar-width: none;
   }
 
   .device-row {

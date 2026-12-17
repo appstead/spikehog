@@ -558,33 +558,93 @@ code {
   text-align: center;
 }
 
-/* phones: the sidebar becomes a top bar; the full mobile layout comes with the screens */
+/* phones (narrowQuery in lib/useMedia.ts): a top bar, the sections as tabs at the bottom */
+.skip-link {
+  position: absolute;
+  top: var(--space-sm);
+  left: var(--space-sm);
+  z-index: 20;
+  padding: var(--space-sm) var(--space-md);
+  border-radius: var(--radius-md);
+  background: var(--color-neutral-surface);
+  color: var(--color-brand-text);
+  font-weight: 600;
+  transform: translateY(-200%);
+}
+
+.skip-link:focus-visible {
+  transform: none;
+}
+
+.main:focus {
+  outline: none;
+}
+
+.shell-narrow {
+  flex-direction: column;
+}
+
+.topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: var(--space-md) var(--space-lg) var(--space-xs);
+}
+
+.topbar-actions {
+  display: flex;
+  gap: var(--space-xs);
+}
+
+.topbar .icon-button {
+  width: 40px;
+  height: 40px;
+}
+
+.icon-button-active,
+.icon-button-active:hover {
+  background: var(--color-brand-soft);
+  color: var(--color-brand-text);
+}
+
+.tabbar {
+  position: fixed;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 10;
+  display: flex;
+  justify-content: space-around;
+  padding: var(--space-sm) var(--space-sm) max(var(--space-sm), env(safe-area-inset-bottom));
+  border-top: 1px solid var(--color-neutral-border);
+  background: var(--color-neutral-surface);
+}
+
+.tab {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-xs);
+  min-height: 48px;
+  padding-top: var(--space-xs);
+  border-radius: var(--radius-md);
+  color: var(--color-text-secondary);
+  font: 500 11px/1.3 var(--font-sans);
+  text-decoration: none;
+}
+
+.tab-active {
+  color: var(--color-brand-text);
+  font-weight: 600;
+}
+
+.shell-narrow .main {
+  gap: var(--space-lg);
+  padding: var(--space-sm) var(--space-lg) calc(88px + env(safe-area-inset-bottom));
+}
+
 @media (max-width: 860px) {
-  .shell {
-    flex-direction: column;
-  }
-
-  .sidebar {
-    position: static;
-    width: auto;
-    height: auto;
-    border-right: 0;
-    border-bottom: 1px solid var(--color-neutral-border);
-  }
-
-  .nav {
-    flex-direction: row;
-    overflow-x: auto;
-  }
-
-  .sidebar-spacer {
-    display: none;
-  }
-
-  .main {
-    padding: 20px var(--space-lg);
-  }
-
   .stepper,
   .wizard-count {
     display: none;

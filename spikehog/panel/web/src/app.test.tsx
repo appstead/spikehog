@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/preact';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/preact';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { App } from './app';
@@ -75,4 +75,26 @@ describe('App', () => {
 
     expect(await screen.findByText('Сесія завершилась. Увійдіть знову.')).toBeTruthy();
   });
+
+  it('puts the sections in a tab bar on a phone', async () => {
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query.includes('max-width'),
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+    }));
+    fakeApi({ ...overviewRoutes(), 'GET /api/session': session({ authenticated: true }) });
+    render(<App />);
+
+    expect(await screen.findByRole('heading', { name: 'Огляд' })).toBeTruthy();
+    const tabs = within(screen.getByRole('navigation', { name: 'Розділи' })).getAllByRole('link');
+    expect(tabs.map((t) => t.textContent)).toEqual(['Огляд', 'Журнал', 'Списки', 'Пристрої']);
+    expect(tabs[0]?.getAttribute('aria-current')).toBe('page');
+    expect(screen.queryByRole('complementary')).toBeNull();
+
+    fireEvent.click(screen.getByRole('link', { name: 'Налаштування' }));
+
+    expect(await screen.findByRole('heading', { name: 'Налаштування' })).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Налаштування' }).getAttribute('aria-current')).toBe('page');
+  });
 });
+
