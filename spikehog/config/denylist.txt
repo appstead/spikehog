@@ -1,0 +1,4 @@
+# Your own extra domains to block, one per line.
+# A bare domain matches only itself; use *.example.com to cover its subdomains too.
+# Changes are picked up at the next list refresh, or right away after:
+#   docker compose restart

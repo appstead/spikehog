@@ -1,0 +1,19 @@
+# BuildKit reads this file instead of the root .dockerignore when building spikehog/Dockerfile. It keeps
+# Blocky's entries and leaves out the web UI's dependencies and build output: the image builds the UI.
+bin
+dist
+site
+**/node_modules
+spikehog/panel/ui/dist
+.git
+.idea
+.github
+.vscode
+.gitignore
+*.md
+LICENSE
+vendor
+e2e/
+.devcontainer/
+coverage.txt
+coverage/
