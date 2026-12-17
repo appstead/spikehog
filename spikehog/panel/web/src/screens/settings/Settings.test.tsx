@@ -87,6 +87,17 @@ describe('Settings', () => {
     });
   });
 
+  it('leaves devices out of the question when the backup has none', async () => {
+    fakeApi(routes());
+    page();
+    await screen.findByRole('button', { name: 'Імпорт' });
+
+    chooseFile(JSON.stringify({ ...backup, devices: [] }));
+
+    const dialog = await screen.findByRole('dialog', { name: 'Відновити з копії?' });
+    expect(within(dialog).getByText('Ваші правила буде замінено правилами з копії (2), налаштування DNS-сервера — відновлено. Цю дію не можна скасувати.')).toBeTruthy();
+  });
+
   it('refuses a file that is not a backup without sending it', async () => {
     const calls = fakeApi(routes());
     page();

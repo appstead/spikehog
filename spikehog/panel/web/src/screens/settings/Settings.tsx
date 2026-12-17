@@ -593,6 +593,15 @@ function restoreErrorText(err: unknown): string {
   return (err instanceof ApiError ? restoreProblems[err.code] : undefined) ?? errorText(err);
 }
 
+function restoreText({ rules, devices }: BackupSummary): string {
+  const restored =
+    devices > 0
+      ? `назви й профілі ${num(devices)} ${plural(devices, 'пристрою', 'пристроїв', 'пристроїв')} і налаштування DNS-сервера — відновлено`
+      : 'налаштування DNS-сервера — відновлено';
+
+  return `Ваші правила буде замінено правилами з копії (${num(rules)}), ${restored}. Цю дію не можна скасувати.`;
+}
+
 function BackupRow({ onRestored }: { readonly onRestored: () => void }) {
   const input = useRef<HTMLInputElement>(null);
   const [pending, setPending] = useState<PendingRestore | null>(null);
@@ -684,9 +693,7 @@ function BackupRow({ onRestored }: { readonly onRestored: () => void }) {
             setPending(null);
           }}
         >
-          Ваші правила буде замінено правилами з копії ({num(pending.summary.rules)}), назви й профілі{' '}
-          {num(pending.summary.devices)} {plural(pending.summary.devices, 'пристрою', 'пристроїв', 'пристроїв')} і налаштування
-          DNS-сервера — відновлено. Цю дію не можна скасувати.
+          {restoreText(pending.summary)}
         </ConfirmDialog>
       )}
     </SettingRow>
