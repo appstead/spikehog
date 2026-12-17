@@ -1,0 +1,178 @@
+package blockyconf
+
+import (
+	"log/slog"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+func shippedConfig(t *testing.T) []byte {
+	t.Helper()
+
+	b, err := os.ReadFile("../config/config.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return b
+}
+
+// testPaths is a config dir holding the shipped config.yml and an empty data dir.
+func testPaths(t *testing.T) Paths {
+	t.Helper()
+
+	p := Paths{ConfigDir: t.TempDir(), DataDir: t.TempDir()}
+	if err := os.WriteFile(p.UserConfig(), shippedConfig(t), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	return p
+}
+
+func writeSettings(t *testing.T, p Paths, s Settings) []byte {
+	t.Helper()
+
+	b, err := s.Marshal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(p.Settings()), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p.Settings(), b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	return b
+}
+
+func quietLog() *slog.Logger { return slog.New(slog.DiscardHandler) }
+
+func TestSettingsRoundTrip(t *testing.T) {
+	want := Settings{
+		Upstreams:        []string{"https://dns.google/dns-query"},
+		BlockType:        "nxDomain",
+		RefreshPeriod:    new(24 * time.Hour),
+		Rebinding:        new(false),
+		Prefetching:      new(true),
+		LogRetentionDays: new(30),
+	}
+
+	b, err := want.Marshal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), "refreshPeriod: 24h") {
+		t.Errorf("refresh period not written as hours:\n%s", b)
+	}
+
+	got, err := ParseSettings(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.BlockType != want.BlockType || *got.RefreshPeriod != *want.RefreshPeriod ||
+		*got.Rebinding != *want.Rebinding || *got.Prefetching != *want.Prefetching ||
+		*got.LogRetentionDays != *want.LogRetentionDays || len(got.Upstreams) != 1 ||
+		got.Upstreams[0] != want.Upstreams[0] {
+		t.Errorf("round trip = %+v, want %+v", got, want)
+	}
+}
+
+func TestSettingsEmptyIsNoKeys(t *testing.T) {
+	b, err := Settings{}.Marshal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(b) != header {
+		t.Errorf("empty settings = %q, want the header alone", b)
+	}
+
+	got, err := ParseSettings(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Upstreams != nil || got.BlockType != "" || got.RefreshPeriod != nil || got.Rebinding != nil {
+		t.Errorf("parsed empty settings = %+v", got)
+	}
+}
+
+func TestParseSettingsReadsMinutes(t *testing.T) {
+	got, err := ParseSettings([]byte("blocking:\n  loading:\n    refreshPeriod: 90\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if *got.RefreshPeriod != 90*time.Minute {
+		t.Errorf("refreshPeriod 90 = %v, want 90m", *got.RefreshPeriod)
+	}
+}
+
+func TestPrepareWithoutSettingsUsesConfigYML(t *testing.T) {
+	p := testPaths(t)
+
+	path, hash := Prepare(p, quietLog())
+	if path != p.UserConfig() {
+		t.Errorf("path = %s, want %s", path, p.UserConfig())
+	}
+
+	m, ok, err := ReadMarker(p)
+	if err != nil || !ok {
+		t.Fatalf("marker: ok %v, err %v", ok, err)
+	}
+	if m.Hash != hash || m.Hash != Hash(nil) || m.Rejected {
+		t.Errorf("marker = %+v, want the empty settings' hash, not rejected", m)
+	}
+}
+
+func TestPrepareMergesValidSettings(t *testing.T) {
+	p := testPaths(t)
+	settings := writeSettings(t, p, Settings{BlockType: "nxDomain"})
+
+	path, hash := Prepare(p, quietLog())
+	if path != p.Merged() {
+		t.Fatalf("path = %s, want the merged directory", path)
+	}
+	if hash != Hash(settings) {
+		t.Errorf("hash = %s, want the settings' hash", hash)
+	}
+
+	for _, f := range []string{configFile, panelFile} {
+		if _, err := os.Stat(filepath.Join(path, f)); err != nil {
+			t.Errorf("merged directory: %v", err)
+		}
+	}
+
+	m, _, _ := ReadMarker(p)
+	if m.Rejected || m.Hash != hash {
+		t.Errorf("marker = %+v", m)
+	}
+}
+
+func TestPrepareRejectsInvalidSettings(t *testing.T) {
+	p := testPaths(t)
+	if err := os.MkdirAll(filepath.Dir(p.Settings()), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p.Settings(), []byte("upstreams: ["), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	path, _ := Prepare(p, quietLog())
+	if path != p.UserConfig() {
+		t.Errorf("path = %s, want config.yml alone", path)
+	}
+
+	m, _, _ := ReadMarker(p)
+	if !m.Rejected || m.Error == "" {
+		t.Errorf("marker = %+v, want rejected with a reason", m)
+	}
+}
+
+func TestReadMarkerMissing(t *testing.T) {
+	_, ok, err := ReadMarker(Paths{DataDir: t.TempDir()})
+	if ok || err != nil {
+		t.Errorf("missing marker: ok %v, err %v", ok, err)
+	}
+}
