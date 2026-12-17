@@ -1,0 +1,67 @@
+import type { QueryEntry } from '../api/queries';
+
+/** config.yml's list group for phishing and malware feeds; the panel calls its blocks threats. */
+export const threatsGroup = 'threats';
+
+const groupTitles: Readonly<Record<string, string>> = {
+  ads: 'Реклама і трекери',
+  threats: 'Загрози',
+  mine: 'Ваш список у config',
+  adult: 'Вміст 18+',
+};
+
+/** The Ukrainian name of a list group; a group the user added keeps its own name. */
+export function groupTitle(name: string): string {
+  return groupTitles[name] ?? name;
+}
+
+const groupDescriptions: Readonly<Record<string, string>> = {
+  ads: 'Реклама, трекери, метрики й телеметрія. Рідко ламає сайти.',
+  threats: 'Фішинг, шкідливе ПЗ, шахрайство, криптоджекінг.',
+  mine: 'Домени з config/denylist.txt на сервері.',
+  adult: 'Сайти для дорослих — лише на пристроях з дитячим профілем.',
+};
+
+export function groupDescription(name: string): string | null {
+  return groupDescriptions[name] ?? null;
+}
+
+/** Why a query got its answer, as the journal shows it. */
+export type Outcome =
+  | { readonly kind: 'allowed' }
+  | { readonly kind: 'cached' }
+  | { readonly kind: 'safesearch' }
+  | { readonly kind: 'threat' }
+  | { readonly kind: 'blocked'; readonly group: string | null };
+
+export function outcome(e: QueryEntry): Outcome {
+  if (e.status === 'blocked') {
+    if (e.blockedBy.some((m) => m.list === threatsGroup)) {
+      return { kind: 'threat' };
+    }
+
+    return { kind: 'blocked', group: e.blockedBy[0]?.list ?? null };
+  }
+  if (e.reason.startsWith('SAFESEARCH')) {
+    return { kind: 'safesearch' };
+  }
+
+  return e.responseType === 'CACHED' ? { kind: 'cached' } : { kind: 'allowed' };
+}
+
+const shortGroup: Readonly<Record<string, string>> = { ads: 'Реклама', mine: 'Ваш список', adult: '18+' };
+
+export function outcomeLabel(o: Outcome): string {
+  switch (o.kind) {
+    case 'allowed':
+      return 'Дозволено';
+    case 'cached':
+      return 'З кешу';
+    case 'safesearch':
+      return 'Безпечний пошук';
+    case 'threat':
+      return 'Загроза';
+    case 'blocked':
+      return o.group === null ? 'Заблоковано' : `Заблоковано · ${shortGroup[o.group] ?? o.group}`;
+  }
+}
