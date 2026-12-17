@@ -1,4 +1,9 @@
-# spikehog
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="spikehog/docs/assets/banner-dark.jpg">
+    <img alt="spikehog" src="spikehog/docs/assets/banner-light.jpg">
+  </picture>
+</h1>
 
 A network-wide blocker for ads, trackers, phishing and malware. It runs in Docker on any
 always-on Linux machine at home (a Raspberry Pi, a mini-PC, an old laptop, a NAS), and every
