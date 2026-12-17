@@ -115,6 +115,7 @@ func (s *Server) Handler() http.Handler {
 			r.Post("/password", s.handlePassword)
 			r.Get("/queries", s.handleQueries)
 			r.Get("/queries/counts", s.handleQueryCounts)
+			r.Delete("/queries", s.handleClearQueries)
 			r.Get("/rules", s.handleListRules)
 			r.Post("/rules", s.handleSetRule)
 			r.Delete("/rules", s.handleRemoveRule)

@@ -601,3 +601,49 @@ code {
     transition: none;
   }
 }
+
+.dialog {
+  width: min(400px, calc(100vw - 2 * var(--space-lg)));
+  padding: var(--space-xl);
+  color: inherit;
+  border-radius: var(--radius-xl);
+  box-shadow: var(--shadow-lg);
+}
+
+.dialog::backdrop {
+  background: var(--color-overlay);
+}
+
+.dialog-head {
+  display: flex;
+  gap: 14px;
+  align-items: flex-start;
+}
+
+.dialog-head h2 {
+  font: 700 17px/1.4 var(--font-sans);
+}
+
+.dialog-head p {
+  margin-top: 6px;
+  font: var(--text-body);
+  color: var(--color-text-secondary);
+}
+
+.dialog-icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  color: var(--color-status-blocked);
+  background: var(--color-status-blocked-soft);
+  border-radius: var(--radius-md);
+}
+
+.dialog-actions {
+  display: flex;
+  gap: var(--space-sm);
+  justify-content: flex-end;
+  margin-top: var(--space-xl);
+}

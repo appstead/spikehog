@@ -112,3 +112,10 @@ export async function getQueryCounts(f: QueryFilter): Promise<QueryCounts> {
     allowed: field(o, 'allowed', isNumber),
   };
 }
+
+/** Deletes the whole journal and returns how many entries went; Blocky's own statistics stay. */
+export async function clearQueries(): Promise<number> {
+  const o = asRecord(await request('DELETE', '/api/queries', {}));
+
+  return field(o, 'deleted', isNumber);
+}

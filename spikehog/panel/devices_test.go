@@ -410,4 +410,12 @@ func TestDeviceActivityIsReusedForItsTTL(t *testing.T) {
 	if got, _ := c.get(t.Context(), q, now.Add(activityTTL)); len(got) != 2 {
 		t.Fatalf("after the TTL the log is read again: %v", got)
 	}
+
+	if _, err := q.Clear(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	c.reset()
+	if got, _ := c.get(t.Context(), q, now.Add(activityTTL+time.Second)); len(got) != 0 {
+		t.Fatalf("after a reset the log is read again at once: %v", got)
+	}
 }

@@ -75,6 +75,37 @@ func (s *Server) handleQueryCounts(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, counts)
 }
 
+type clearedLog struct {
+	Deleted int64 `json:"deleted"`
+}
+
+// handleClearQueries serves DELETE /api/queries (body {}): deletes the whole journal. Blocky's own
+// statistics live in its memory and stay.
+func (s *Server) handleClearQueries(w http.ResponseWriter, r *http.Request) {
+	var body struct{}
+	if !readJSON(w, r, &body) {
+		return
+	}
+
+	n, err := s.queries.Clear(r.Context())
+	if err != nil {
+		s.log.Error("Server.handleClearQueries: clearing the query log failed", "error", err)
+		writeError(w, http.StatusServiceUnavailable, "querylog_unavailable", "the query log cannot be cleared")
+
+		return
+	}
+
+	s.activity.reset()
+	s.log.Info("query log cleared", "deleted", n, "client", clientAddr(r))
+
+	// the entries are gone either way; a failed compaction only leaves the file its size
+	if err := s.queries.Compact(r.Context()); err != nil {
+		s.log.Warn("Server.handleClearQueries: compacting the query log failed", "error", err)
+	}
+
+	writeJSON(w, http.StatusOK, clearedLog{Deleted: n})
+}
+
 // parseQueryFilter validates the journal's query string. A non-empty message means it is invalid.
 func parseQueryFilter(v url.Values, now time.Time) (QueryFilter, string) {
 	get := func(k string) string { return strings.TrimSpace(v.Get(k)) }

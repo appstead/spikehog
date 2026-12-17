@@ -2,7 +2,9 @@ package panel
 
 import (
 	"context"
+	"errors"
 	"net/http"
+	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -350,5 +352,63 @@ func TestQueriesEndpoint(t *testing.T) {
 	}
 	if e, _ := items[0].(map[string]any); e["domain"] != "ad.doubleclick.net" || e["status"] != "blocked" {
 		t.Fatalf("got %v", e)
+	}
+}
+
+func TestClearQueryLog(t *testing.T) {
+	h := newHarness(t)
+	h.do(http.MethodPost, "/api/setup", `{"password":"correct horse battery"}`)
+
+	// nothing to clear before Blocky writes the log, and clearing must not create it
+	res, body := h.do(http.MethodDelete, "/api/queries", `{}`)
+	expectStatus(t, res, http.StatusOK)
+	if body["deleted"] != 0.0 {
+		t.Fatalf("empty log: %v", body)
+	}
+	path := filepath.Join(h.dataDir, "querylog.db")
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("clearing created the log: %v", err)
+	}
+
+	writeBlockyLog(t, path, time.Now(), []logRow{
+		{time.Minute, time.UTC, "192.168.0.10", "ad.doubleclick.net", "BLOCKED", "BLOCKED (ads: doubleclick.net)"},
+		{2 * time.Minute, time.UTC, "192.168.0.11", "github.com", "RESOLVED", "RESOLVED (default)"},
+	})
+
+	// clearing takes the devices' activity with it
+	res, body = h.do(http.MethodGet, "/api/devices", "")
+	expectStatus(t, res, http.StatusOK)
+	if devices := body["devices"].([]any); len(devices) != 2 || devices[0].(map[string]any)["queriesDay"] != 1.0 {
+		t.Fatalf("devices before clearing: %v", body["devices"])
+	}
+
+	res, body = h.do(http.MethodDelete, "/api/queries", `{}`)
+	expectStatus(t, res, http.StatusOK)
+	if body["deleted"] != 2.0 {
+		t.Fatalf("deleted: %v", body)
+	}
+
+	res, body = h.do(http.MethodGet, "/api/queries/counts?window=1h", "")
+	expectStatus(t, res, http.StatusOK)
+	if body["all"] != 0.0 {
+		t.Fatalf("counts after clearing: %v", body)
+	}
+
+	res, body = h.do(http.MethodGet, "/api/devices", "")
+	expectStatus(t, res, http.StatusOK)
+	for _, d := range body["devices"].([]any) {
+		if q := d.(map[string]any)["queriesDay"]; q != 0.0 {
+			t.Fatalf("device activity after clearing: %v", d)
+		}
+	}
+
+	// Blocky keeps writing to the cleared log
+	writeBlockyLog(t, path, time.Now(), []logRow{
+		{0, time.UTC, "192.168.0.10", "example.org", "RESOLVED", "RESOLVED (default)"},
+	})
+	res, body = h.do(http.MethodGet, "/api/queries/counts?window=1h", "")
+	expectStatus(t, res, http.StatusOK)
+	if body["all"] != 1.0 {
+		t.Fatalf("counts after a new entry: %v", body)
 	}
 }

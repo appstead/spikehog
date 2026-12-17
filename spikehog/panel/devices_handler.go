@@ -42,6 +42,14 @@ func (c *activityCache) get(ctx context.Context, q *QueryLog, now time.Time) ([]
 	return data, nil
 }
 
+// reset drops the cached activity, so the next get reads the log again.
+func (c *activityCache) reset() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	c.at, c.data = time.Time{}, nil
+}
+
 // Device is one device on the network as the panel shows it. Counts cover the last 24 hours, summed over
 // every address the device used.
 type Device struct {

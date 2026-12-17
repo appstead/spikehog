@@ -1,11 +1,21 @@
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/preact';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { fakeApi, session } from '../../test/fakeApi';
 import type { FakeReply } from '../../test/fakeApi';
 import { fail, ok, settingsBody, systemBody } from '../../test/fixtures';
 import { Toasts } from '../../ui/toast';
 import { Settings } from './Settings';
+
+// jsdom has <dialog> but not its modal methods
+beforeAll(() => {
+  HTMLDialogElement.prototype.showModal = function showModal(this: HTMLDialogElement) {
+    this.setAttribute('open', '');
+  };
+  HTMLDialogElement.prototype.close = function close(this: HTMLDialogElement) {
+    this.removeAttribute('open');
+  };
+});
 
 afterEach(() => {
   cleanup();
@@ -29,6 +39,26 @@ const routes = () => ({
 });
 
 describe('Settings', () => {
+  it('clears the journal only once it is confirmed', async () => {
+    const calls = fakeApi({ ...routes(), 'DELETE /api/queries': ok({ deleted: 1234 }) });
+    page();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Очистити' }));
+    let dialog = screen.getByRole('dialog', { name: 'Очистити журнал?' });
+    expect(within(dialog).getByText(/всі записи за 7 днів/)).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Скасувати' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(calls.some((c) => c.key === 'DELETE /api/queries')).toBe(false);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Очистити' }));
+    dialog = screen.getByRole('dialog', { name: 'Очистити журнал?' });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Очистити журнал' }));
+
+    expect(await screen.findByText(/Журнал очищено: видалено 1\s234 записи/)).toBeTruthy();
+    expect(calls.find((c) => c.key === 'DELETE /api/queries')?.body).toEqual({});
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
   it('hides device addresses in the journal without touching the DNS server', async () => {
     const calls = fakeApi({ ...routes(), 'PUT /api/preferences': ok({ hideAddresses: true }) });
     page();

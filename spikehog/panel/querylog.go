@@ -126,6 +126,69 @@ func queryLogDSN(path string) string {
 		encoded, queryLogBusyTimeoutMs)
 }
 
+// queryLogWriteDSN opens the existing file for writing (mode=rw never creates it), for Clear only.
+func queryLogWriteDSN(path string) string {
+	encoded := strings.NewReplacer("%", "%25", "?", "%3F", "#", "%23").Replace(path)
+
+	return fmt.Sprintf("file:%s?mode=rw&_pragma=busy_timeout(%d)", encoded, queryLogBusyTimeoutMs)
+}
+
+// Clear deletes every entry and returns how many went. It is the panel's only write to the log, on a
+// connection of its own; Blocky keeps writing meanwhile (WAL), and retries a batch the delete held up.
+func (q *QueryLog) Clear(ctx context.Context) (int64, error) {
+	return q.write(ctx, func(db *sql.DB) (int64, error) {
+		res, err := db.ExecContext(ctx, "DELETE FROM log_entries")
+		if err != nil {
+			return 0, fmt.Errorf("clear the query log: %w", err)
+		}
+
+		n, err := res.RowsAffected()
+		if err != nil {
+			return 0, fmt.Errorf("clear the query log: %w", err)
+		}
+
+		return n, nil
+	})
+}
+
+// Compact gives the space of deleted entries back to the disk. After Clear it is quick: VACUUM copies
+// only the rows left.
+func (q *QueryLog) Compact(ctx context.Context) error {
+	_, err := q.write(ctx, func(db *sql.DB) (int64, error) {
+		if _, err := db.ExecContext(ctx, "VACUUM"); err != nil {
+			return 0, fmt.Errorf("compact the query log: %w", err)
+		}
+		if _, err := db.ExecContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE)"); err != nil {
+			return 0, fmt.Errorf("checkpoint the query log: %w", err)
+		}
+
+		return 0, nil
+	})
+
+	return err
+}
+
+// write runs fn on a short-lived writable connection; a log Blocky has not created yet needs nothing.
+func (q *QueryLog) write(ctx context.Context, fn func(*sql.DB) (int64, error)) (int64, error) {
+	if _, err := os.Stat(q.path); errors.Is(err, os.ErrNotExist) {
+		return 0, nil
+	}
+
+	db, err := sql.Open("sqlite", queryLogWriteDSN(q.path))
+	if err != nil {
+		return 0, fmt.Errorf("open query log %s for writing: %w", q.path, err)
+	}
+	defer db.Close()
+
+	db.SetMaxOpenConns(1)
+
+	if err := db.PingContext(ctx); err != nil {
+		return 0, fmt.Errorf("open query log %s for writing: %w", q.path, err)
+	}
+
+	return fn(db)
+}
+
 // List returns one page of entries matching f, newest first.
 func (q *QueryLog) List(ctx context.Context, f QueryFilter) (QueryPage, error) {
 	page := QueryPage{Items: []QueryEntry{}}

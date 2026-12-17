@@ -25,6 +25,7 @@ password, sessions, and the endpoints the web UI needs. It runs as its own proce
 - Only through the `Blocky` client (`blocky.go`) with its timeout; one method per Blocky endpoint.
 - Blocky down → `502 blocky_unavailable`, logged once in `blockyError`. The panel itself keeps serving.
 - The query log is read from SQLite read-only; Blocky owns the schema (`querylog/database_writer.go`).
+  The one write is `QueryLog.Clear` (and `Compact`), on a short-lived connection of its own; add no other.
 - Rules: `panel/rules.json` is the source of truth; `Rules.render` writes `/app/data/rules/*.txt` in the
   `spikehog/rulefile` format, and `spikehog/rulesresolver` (inside Blocky) applies them and writes the
   version it uses to `.applied` — change the format only in `rulefile`, for both sides. Never reload

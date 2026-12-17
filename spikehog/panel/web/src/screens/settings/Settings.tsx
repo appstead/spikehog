@@ -1,21 +1,23 @@
 import type { ComponentChildren } from 'preact';
-import { Router as RouterIcon } from 'lucide-preact';
+import { Router as RouterIcon, Trash2 } from 'lucide-preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
 
 import { ApiError, optionalNumber } from '../../api/client';
 import type { ErrorCode } from '../../api/client';
 import { getPreferences, setPreferences } from '../../api/preferences';
+import { clearQueries } from '../../api/queries';
 import { changePassword, getSession } from '../../api/session';
 import { changeSettings, getSettings, maxCustomServers } from '../../api/settings';
 import type { ApplyState, Provider, Settings as SettingsData, SettingsChange } from '../../api/settings';
 import { getSystem } from '../../api/system';
-import { fileSize } from '../../lib/format';
+import { fileSize, num } from '../../lib/format';
 import { plural } from '../../lib/plural';
 import { navigate } from '../../lib/router';
 import { useLoad } from '../../lib/useLoad';
 import { AddressBox } from '../../ui/AddressBox';
 import { Alert } from '../../ui/Alert';
 import { Badge } from '../../ui/Badge';
+import { ConfirmDialog } from '../../ui/ConfirmDialog';
 import { errorText } from '../../ui/errors';
 import { LoadError, PageHeader, Skeleton } from '../../ui/Page';
 import { PasswordField } from '../../ui/PasswordField';
@@ -104,7 +106,7 @@ export function Settings() {
       <div class="settings-grid">
         <div class="settings-column">{dnsCards}</div>
         <div class="settings-column">
-          {state.kind === 'ok' && <JournalCard settings={state.data} busy={busy} save={save} />}
+          {state.kind === 'ok' && <JournalCard settings={state.data} busy={busy} save={save} onCleared={reload} />}
           <PasswordCard />
           <SystemCard />
         </div>
@@ -319,7 +321,7 @@ function Toggle(props: { readonly label: string; readonly on: boolean; readonly 
   );
 }
 
-function JournalCard({ settings, busy, save }: CardProps) {
+function JournalCard({ settings, busy, save, onCleared }: CardProps & { readonly onCleared: () => void }) {
   return (
     <section class="card panel-card" aria-labelledby="journal-title">
       <div class="card-head">
@@ -345,7 +347,59 @@ function JournalCard({ settings, busy, save }: CardProps) {
         />
       </SettingRow>
       <HideAddressesRow />
+      <ClearJournalRow settings={settings} onCleared={onCleared} />
     </section>
+  );
+}
+
+function ClearJournalRow({ settings, onCleared }: { readonly settings: SettingsData; readonly onCleared: () => void }) {
+  const [asking, setAsking] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const days = settings.logRetentionDays;
+
+  const clear = async () => {
+    setBusy(true);
+    try {
+      const n = await clearQueries();
+      showToast({ tone: 'success', text: `Журнал очищено: видалено ${num(n)} ${plural(n, 'запис', 'записи', 'записів')}` });
+      setAsking(false);
+      onCleared();
+    } catch (err) {
+      showToast({ tone: 'error', text: errorText(err) });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <SettingRow title="Очистити журнал" text="Видалити всі записи. Активність пристроїв обнулиться.">
+      <button
+        type="button"
+        class="button button-danger button-small"
+        onClick={() => {
+          setAsking(true);
+        }}
+      >
+        <Trash2 size={14} aria-hidden="true" />
+        Очистити
+      </button>
+      {asking && (
+        <ConfirmDialog
+          title="Очистити журнал?"
+          confirmLabel="Очистити журнал"
+          busy={busy}
+          onConfirm={() => void clear()}
+          onCancel={() => {
+            setAsking(false);
+          }}
+        >
+          {days > 0
+            ? `Буде видалено всі записи за ${String(days)} ${plural(days, 'день', 'дні', 'днів')} (${fileSize(settings.logBytes)}).`
+            : `Буде видалено всі записи (${fileSize(settings.logBytes)}).`}{' '}
+          Загальна статистика на огляді не зміниться. Цю дію не можна скасувати.
+        </ConfirmDialog>
+      )}
+    </SettingRow>
   );
 }
 
