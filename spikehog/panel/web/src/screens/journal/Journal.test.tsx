@@ -16,6 +16,7 @@ const routes = () => ({
   'GET /api/queries': ok({ items: [blockedEntry, allowedEntry], nextCursor: '41' }),
   'GET /api/queries/counts': ok({ all: 120, blocked: 30, threats: 2, allowed: 90 }),
   'GET /api/devices': ok(devicesBody()),
+  'GET /api/preferences': ok({ hideAddresses: false }),
 });
 
 const page = () =>
@@ -37,6 +38,25 @@ describe('Journal', () => {
     // the device list names the address the log has only as an IP
     expect(within(screen.getByRole('table')).getByText('android-5f1c')).toBeTruthy();
     expect(screen.getByText(/Показано 2 найновіших із 120/)).toBeTruthy();
+  });
+
+  it('shows device names without addresses when the preference hides them', async () => {
+    fakeApi({
+      ...routes(),
+      'GET /api/devices': ok(devicesBody({ devices: [] })),
+      'GET /api/queries': ok({ items: [blockedEntry, { ...allowedEntry, clientName: allowedEntry.clientIp }], nextCursor: null }),
+      'GET /api/preferences': ok({ hideAddresses: true }),
+    });
+    page();
+
+    const table = await screen.findByRole('table');
+    expect(within(table).getByText('Планшет')).toBeTruthy();
+    expect(within(table).getByText('Пристрій без назви')).toBeTruthy();
+    expect(document.body.innerHTML).not.toContain(allowedEntry.clientIp);
+    expect(document.body.innerHTML).not.toContain(blockedEntry.clientIp);
+
+    fireEvent.click(screen.getByRole('button', { name: allowedEntry.domain }));
+    expect(screen.getByText(/Запит від «Пристрій без назви» пройшов/)).toBeTruthy();
   });
 
   it('explains a block and allows the domain for every device', async () => {

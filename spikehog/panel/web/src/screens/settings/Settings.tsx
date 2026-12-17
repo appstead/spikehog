@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 
 import { ApiError, optionalNumber } from '../../api/client';
 import type { ErrorCode } from '../../api/client';
+import { getPreferences, setPreferences } from '../../api/preferences';
 import { changePassword, getSession } from '../../api/session';
 import { changeSettings, getSettings, maxCustomServers } from '../../api/settings';
 import type { ApplyState, Provider, Settings as SettingsData, SettingsChange } from '../../api/settings';
@@ -343,7 +344,35 @@ function JournalCard({ settings, busy, save }: CardProps) {
           }}
         />
       </SettingRow>
+      <HideAddressesRow />
     </section>
+  );
+}
+
+function HideAddressesRow() {
+  const [prefs, , replace] = useLoad(getPreferences);
+  const [busy, setBusy] = useState(false);
+
+  const change = async (hideAddresses: boolean) => {
+    setBusy(true);
+    try {
+      replace(await setPreferences({ hideAddresses }));
+    } catch (err) {
+      showToast({ tone: 'error', text: errorText(err) });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <SettingRow title="Приховувати адреси пристроїв" text="У журналі показувати лише назву, без IP.">
+      <Toggle
+        label="Приховувати адреси пристроїв"
+        on={prefs.kind === 'ok' && prefs.data.hideAddresses}
+        disabled={busy || prefs.kind !== 'ok'}
+        onChange={(on) => void change(on)}
+      />
+    </SettingRow>
   );
 }
 

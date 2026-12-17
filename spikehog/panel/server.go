@@ -40,6 +40,7 @@ type Server struct {
 	activity  *activityCache
 	refresher *listRefresher
 	settings  *settingsStore
+	prefs     *preferencesStore
 	// neighbours maps IP addresses to MAC addresses (the host's neighbour table)
 	neighbours func() (map[string]string, error)
 	// applyWait is how long a rule change waits for Blocky to use it.
@@ -81,6 +82,7 @@ func NewServer(cfg Config, deps Deps) *Server {
 		activity:   &activityCache{ttl: activityTTL},
 		refresher:  &listRefresher{},
 		settings:   &settingsStore{paths: blockyconf.Paths{ConfigDir: cfg.ConfigDir, DataDir: cfg.DataDir}},
+		prefs:      newPreferencesStore(cfg.PanelDir()),
 		neighbours: neighbours,
 		applyWait:  applyWait,
 		ui:         deps.UI,
@@ -122,6 +124,8 @@ func (s *Server) Handler() http.Handler {
 			r.Put("/devices", s.handleUpdateDevice)
 			r.Get("/settings", s.handleSettings)
 			r.Put("/settings", s.handleChangeSettings)
+			r.Get("/preferences", s.handlePreferences)
+			r.Put("/preferences", s.handleSetPreferences)
 			r.Get("/system", s.handleSystem)
 			r.Get("/check", s.handleCheck)
 		})

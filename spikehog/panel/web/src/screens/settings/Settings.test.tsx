@@ -25,9 +25,29 @@ const routes = () => ({
   'GET /api/settings': ok(settingsBody()),
   'GET /api/system': ok(systemBody),
   'GET /api/session': session({ authenticated: true }),
+  'GET /api/preferences': ok({ hideAddresses: false }),
 });
 
 describe('Settings', () => {
+  it('hides device addresses in the journal without touching the DNS server', async () => {
+    const calls = fakeApi({ ...routes(), 'PUT /api/preferences': ok({ hideAddresses: true }) });
+    page();
+
+    const toggle = await screen.findByRole('switch', { name: 'Приховувати адреси пристроїв' });
+    await vi.waitFor(() => {
+      expect((toggle as HTMLButtonElement).disabled).toBe(false);
+    });
+    expect(toggle.getAttribute('aria-checked')).toBe('false');
+
+    fireEvent.click(toggle);
+
+    await vi.waitFor(() => {
+      expect(toggle.getAttribute('aria-checked')).toBe('true');
+    });
+    expect(calls.find((c) => c.key === 'PUT /api/preferences')?.body).toEqual({ hideAddresses: true });
+    expect(calls.some((c) => c.key === 'PUT /api/settings')).toBe(false);
+  });
+
   it('shows what the DNS server runs with', async () => {
     fakeApi(routes());
     page();

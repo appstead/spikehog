@@ -2,6 +2,7 @@ package panel
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"maps"
@@ -9,6 +10,8 @@ import (
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -490,5 +493,35 @@ func TestUIRoutes(t *testing.T) {
 	expectStatus(t, res, http.StatusNotFound)
 	if body["error"] != "not_found" {
 		t.Fatal("unknown API paths must answer JSON 404, not the app shell")
+	}
+}
+
+func TestPreferences(t *testing.T) {
+	h := newHarness(t)
+	h.do(http.MethodPost, "/api/setup", `{"password":"correct horse battery"}`)
+
+	resp, body := h.do(http.MethodGet, "/api/preferences", "")
+	expectStatus(t, resp, http.StatusOK)
+	if body["hideAddresses"] != false {
+		t.Fatalf("default preferences: %v", body)
+	}
+
+	resp, _ = h.do(http.MethodPut, "/api/preferences", `{"hideAddresses":true,"other":1}`)
+	expectStatus(t, resp, http.StatusBadRequest)
+
+	resp, body = h.do(http.MethodPut, "/api/preferences", `{"hideAddresses":true}`)
+	expectStatus(t, resp, http.StatusOK)
+	if body["hideAddresses"] != true {
+		t.Fatalf("saved preferences: %v", body)
+	}
+
+	// they are kept on disk
+	prefs, err := newPreferencesStore(h.cfg.PanelDir()).Get()
+	if err != nil || !prefs.HideAddresses {
+		t.Fatalf("preferences after restart: %+v, %v", prefs, err)
+	}
+
+	if _, err := os.Stat(filepath.Join(h.cfg.PanelDir(), "settings.yml")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("a preference must not touch the DNS server's settings")
 	}
 }

@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { ApiError } from '../../api/client';
 import { getDevices } from '../../api/devices';
 import type { Device } from '../../api/devices';
+import { getPreferences } from '../../api/preferences';
 import { getQueries, getQueryCounts, statusFilters, windows } from '../../api/queries';
 import type { QueryCounts, QueryEntry, QueryFilter, StatusFilter, Window } from '../../api/queries';
 import { num, timeOfDay } from '../../lib/format';
@@ -59,11 +60,16 @@ export function Journal() {
   const [devices, setDevices] = useState<readonly Device[]>([]);
   const [live, setLive] = useState(true);
   const [open, setOpen] = useState<number | null>(null);
+  // addresses stay hidden until the preference says otherwise, so a shared screen never flashes them
+  const [hide, setHide] = useState(true);
   const seq = useRef(0);
 
   useEffect(() => {
     getDevices().then((d) => {
       setDevices(d.devices);
+    }, () => undefined);
+    getPreferences().then((p) => {
+      setHide(p.hideAddresses);
     }, () => undefined);
   }, []);
 
@@ -207,11 +213,11 @@ export function Journal() {
           >
             <option value="">Усі пристрої</option>
             {filter.client !== null && !deviceOptions.some((d) => d.ip === filter.client) && (
-              <option value={filter.client}>{byIP.get(filter.client)?.name ?? filter.client}</option>
+              <option value={filter.client}>{byIP.get(filter.client)?.name ?? (hide ? 'Вибраний пристрій' : filter.client)}</option>
             )}
             {deviceOptions.map((d) => (
               <option key={d.id} value={d.ip}>
-                {d.name ?? d.hostname ?? d.ip}
+                {d.name ?? d.hostname ?? (hide ? unnamedDevice : d.ip)}
               </option>
             ))}
           </select>
@@ -286,6 +292,7 @@ export function Journal() {
                     key={e.id}
                     entry={e}
                     device={byIP.get(e.clientIp) ?? null}
+                    hide={hide}
                     open={open === e.id}
                     onToggle={() => {
                       setOpen(open === e.id ? null : e.id);
@@ -321,17 +328,31 @@ const tones: Readonly<Record<Outcome['kind'], Tone>> = {
   blocked: 'blocked',
 };
 
+const unnamedDevice = 'Пристрій без назви';
+
+/** Blocky names a client by its address when it knows no other name, so that name hides too. */
+function deviceName(e: QueryEntry, device: Device | null, hide: boolean): string {
+  const name = e.deviceName ?? device?.hostname ?? e.clientName;
+  if (!hide) {
+    return name ?? e.clientIp;
+  }
+
+  return name !== null && name !== e.clientIp ? name : unnamedDevice;
+}
+
 type RowProps = {
   readonly entry: QueryEntry;
   readonly device: Device | null;
+  /** Show no IP address: the name, or unnamedDevice. */
+  readonly hide: boolean;
   readonly open: boolean;
   readonly onToggle: () => void;
   readonly onChanged: () => void;
 };
 
-function Row({ entry: e, device, open, onToggle, onChanged }: RowProps) {
+function Row({ entry: e, device, hide, open, onToggle, onChanged }: RowProps) {
   const o = outcome(e);
-  const name = e.deviceName ?? device?.hostname ?? e.clientName ?? e.clientIp;
+  const name = deviceName(e, device, hide);
   const blocked = e.status === 'blocked';
   const detailsId = `query-${String(e.id)}`;
 
@@ -342,7 +363,7 @@ function Row({ entry: e, device, open, onToggle, onChanged }: RowProps) {
         <td class="col-device">
           <span class="journal-device">
             <DeviceIcon kind={device?.kind ?? null} size={14} />
-            <span title={e.clientIp}>{name}</span>
+            <span title={hide ? undefined : e.clientIp}>{name}</span>
           </span>
         </td>
         <td class="col-domain">
@@ -371,7 +392,7 @@ function Row({ entry: e, device, open, onToggle, onChanged }: RowProps) {
       {open && (
         <tr class="journal-details" id={detailsId}>
           <td colSpan={6}>
-            <Details entry={e} deviceName={name} onChanged={onChanged} />
+            <Details entry={e} deviceName={name} hide={hide} onChanged={onChanged} />
           </td>
         </tr>
       )}
@@ -379,7 +400,15 @@ function Row({ entry: e, device, open, onToggle, onChanged }: RowProps) {
   );
 }
 
-function Details({ entry: e, deviceName, onChanged }: { readonly entry: QueryEntry; readonly deviceName: string; readonly onChanged: () => void }) {
+type DetailsProps = {
+  readonly entry: QueryEntry;
+  readonly deviceName: string;
+  readonly hide: boolean;
+  readonly onChanged: () => void;
+};
+
+function Details({ entry: e, deviceName, hide, onChanged }: DetailsProps) {
+  const who = hide ? `«${deviceName}»` : `«${deviceName}» (${e.clientIp})`;
   const [busy, setBusy] = useState(false);
   const blocked = e.status === 'blocked';
   const threat = outcome(e).kind === 'threat';
@@ -414,7 +443,7 @@ function Details({ entry: e, deviceName, onChanged }: { readonly entry: QueryEnt
             ? 'Це домен зі списку загроз: фішинг, шкідливе ПЗ або шахрайство. Дозволяйте його, лише якщо точно знаєте, що сайт безпечний.'
             : blocked
             ? 'Якщо через блокування не працює потрібний сайт чи застосунок — дозвольте домен, і зміна діятиме за секунду.'
-            : `Запит від «${deviceName}» (${e.clientIp}) пройшов. Якщо це реклама чи стеження — заблокуйте домен для всієї мережі.`}
+            : `Запит від ${who} пройшов. Якщо це реклама чи стеження — заблокуйте домен для всієї мережі.`}
         </p>
       </div>
       <div class="details-actions">
