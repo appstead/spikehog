@@ -1,6 +1,7 @@
 package panel
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"io"
@@ -125,6 +126,28 @@ type harness struct {
 	ops *Ops
 	// tokens is the server's access tokens.
 	tokens *Tokens
+	// logs is what the server logged.
+	logs *logBuffer
+}
+
+// logBuffer collects log lines from the server's goroutines.
+type logBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (l *logBuffer) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	return l.buf.Write(p)
+}
+
+func (l *logBuffer) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	return l.buf.String()
 }
 
 // fakeNeighbours stands in for the host's neighbour table.
@@ -190,6 +213,7 @@ func newHarnessWith(t *testing.T, configure func(*Config)) *harness {
 	}
 
 	macs := &fakeNeighbours{}
+	logs := &logBuffer{}
 
 	tokens, err := LoadTokens(cfg.PanelDir(), slog.New(slog.DiscardHandler))
 	if err != nil {
@@ -205,7 +229,7 @@ func newHarnessWith(t *testing.T, configure func(*Config)) *harness {
 		Devices:    devices,
 		Neighbours: macs.read,
 		UI:         ui,
-		Log:        slog.New(slog.DiscardHandler),
+		Log:        slog.New(slog.NewTextHandler(logs, nil)),
 	})
 	s.applyWait = 300 * time.Millisecond
 	s.activity.ttl = 0 // tests change the query log between requests
@@ -215,7 +239,7 @@ func newHarnessWith(t *testing.T, configure func(*Config)) *harness {
 
 	jar, _ := cookiejar.New(nil)
 
-	return &harness{t: t, cfg: cfg, dataDir: cfg.DataDir, srv: srv, client: &http.Client{Jar: jar}, macs: macs, blocky: fb, ops: s.Ops, tokens: tokens}
+	return &harness{t: t, cfg: cfg, dataDir: cfg.DataDir, srv: srv, client: &http.Client{Jar: jar}, macs: macs, blocky: fb, ops: s.Ops, tokens: tokens, logs: logs}
 }
 
 // result is a finished response: the body is already read and closed.

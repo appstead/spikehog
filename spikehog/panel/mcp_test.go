@@ -180,22 +180,32 @@ func TestMCPListsItsTools(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	got := map[string]bool{}
+	got := map[string]*mcp.ToolAnnotations{}
 	for _, tool := range res.Tools {
-		got[tool.Name] = true
-
-		if tool.Annotations == nil || !tool.Annotations.ReadOnlyHint {
-			t.Errorf("tool %s is not marked read-only", tool.Name)
-		}
+		got[tool.Name] = tool.Annotations
 	}
 
-	for _, want := range []string{
+	for _, name := range []string{
 		"get_status", "get_overview", "search_queries", "explain_domain", "list_devices", "list_rules",
 		"list_blocklists", "get_settings", "run_check", "get_system",
 	} {
-		if !got[want] {
-			t.Errorf("tools = %v, want %s", got, want)
+		if a, ok := got[name]; !ok || a == nil || !a.ReadOnlyHint {
+			t.Errorf("read tool %s: listed %v, annotations %+v", name, ok, a)
 		}
+	}
+
+	// clients ask the user before a tool that is not read-only
+	for _, name := range []string{
+		"pause_protection", "resume_protection", "allow_domain", "block_domain", "remove_rule", "update_device",
+		"refresh_blocklists", "change_settings",
+	} {
+		if a, ok := got[name]; !ok || a == nil || a.ReadOnlyHint || a.DestructiveHint == nil {
+			t.Errorf("manage tool %s: listed %v, annotations %+v", name, ok, a)
+		}
+	}
+
+	if len(got) != 18 {
+		t.Errorf("%d tools, want 18", len(got))
 	}
 }
 
