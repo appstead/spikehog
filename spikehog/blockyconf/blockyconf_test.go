@@ -42,7 +42,12 @@ func writeSettings(t *testing.T, p Paths, s Settings) []byte {
 	if err := os.MkdirAll(filepath.Dir(p.Settings()), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(p.Settings(), b, 0o600); err != nil {
+	// written whole, as the panel does: the supervisor polls the file and must never see it half-written
+	tmp := p.Settings() + ".tmp"
+	if err := os.WriteFile(tmp, b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(tmp, p.Settings()); err != nil {
 		t.Fatal(err)
 	}
 
