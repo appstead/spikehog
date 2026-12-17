@@ -1,125 +1,148 @@
-[![GitHub Workflow Status](https://img.shields.io/github/actions/workflow/status/0xERR0R/blocky/makefile.yml "Make")](https://github.com/0xERR0R/blocky/actions/workflows/makefile.yml)
-[![GitHub Workflow Status](https://img.shields.io/github/actions/workflow/status/0xERR0R/blocky/release.yml "Release")](https://github.com/0xERR0R/blocky/actions/workflows/release.yml)
-[![GitHub latest version](https://img.shields.io/github/v/release/0xERR0R/blocky "Latest version")](https://github.com/0xERR0R/blocky/releases)
-[![GitHub Release Date](https://img.shields.io/github/release-date/0xERR0R/blocky "Latest release date")](https://github.com/0xERR0R/blocky/releases)
-[![GitHub go.mod Go version](https://img.shields.io/github/go-mod/go-version/0xERR0R/blocky "Go version")](#)
-[![Docker pulls](https://img.shields.io/docker/pulls/spx01/blocky "Latest version")](https://hub.docker.com/r/spx01/blocky)
-[![Docker Image Size (latest)](https://img.shields.io/docker/image-size/spx01/blocky/latest)](https://hub.docker.com/r/spx01/blocky)
-[![Codecov](https://img.shields.io/codecov/c/gh/0xERR0R/blocky "Code coverage")](https://codecov.io/gh/0xERR0R/blocky)
-[![Donation](https://img.shields.io/badge/buy%20me%20a%20coffee-donate-blueviolet.svg)](https://ko-fi.com/0xerr0r)
-[![Liberapay receiving](https://img.shields.io/liberapay/receives/spx01.svg?logo=liberapay "Support via Liberapay")](https://liberapay.com/spx01)
+# spikehog
 
-<p align="center">
-  <img height="200" src="https://github.com/0xERR0R/blocky/blob/main/docs/blocky.svg">
-</p>
+A network-wide blocker for ads, trackers, phishing and malware. It runs in Docker on any
+always-on Linux machine at home (a Raspberry Pi, a mini-PC, an old laptop, a NAS), and every
+device on the network is protected once the router hands out its address as the DNS server.
+Nothing needs to be installed on phones, TVs or laptops.
 
-# Blocky
+How it works: devices ask spikehog to resolve names. Names on the blocklists get `0.0.0.0`,
+everything else is resolved over encrypted DNS (DNS-over-HTTPS) through Quad9 and Cloudflare,
+which filter malware on their side too.
 
-Blocky is a DNS proxy and ad-blocker for the local network written in Go with following features:
+Out of the box:
 
-## Features
+- **~1.07 million blocked domains**: [HaGeZi Multi PRO](https://github.com/hagezi/dns-blocklists)
+  (ads, trackers, telemetry) and HaGeZi Threat Intelligence Feeds (phishing, malware, scams, C&C),
+  refreshed every 6 hours. The last good copy is kept on disk, so a list host going down
+  changes nothing.
+- **Encrypted upstreams**: your provider no longer sees which sites you visit.
+- **DNS rebinding protection**, a response cache with prefetching, and a 7-day query log.
+- **~50 MB of RAM** and a 56 MB image for amd64, arm64, armv7 and armv6.
 
-- **Blocking** - Blocking of DNS queries with external lists (Ad-block, malware) and allowlisting
+spikehog is built on [Blocky](https://github.com/0xERR0R/blocky) (Apache-2.0): the DNS engine
+is Blocky's, unchanged, and spikehog adds the packaging, the defaults and the installer
+(see [What spikehog adds](#what-spikehog-adds)). Every [Blocky option](docs/configuration.md)
+works in spikehog's `config.yml`.
 
-  - Definition of allow/denylists per client group (Kids, Smart home devices, etc.)
-  - Periodical reload of external allow/denylists
-  - Regex support
-  - Blocking of request domain, response CNAME (deep CNAME inspection) and response IP addresses (against IP lists)
+## Install
 
-- **Advanced DNS configuration** - not just an ad-blocker
+On the Linux machine that will run it, with Docker installed:
 
-  - Custom DNS resolution for certain domain names
-  - Conditional forwarding to external DNS server
-  - Upstream resolvers can be defined per client group
+```sh
+curl -fsSL https://raw.githubusercontent.com/appstead/spikehog/main/spikehog/install.sh | sh
+```
 
-- **Performance** - Improves speed and performance in your network
+The installer:
 
-  - Customizable caching of DNS answers for queries -> improves DNS resolution speed and reduces amount of external DNS
-    queries
-  - Prefetching and caching of often used queries
-  - Using multiple external resolver simultaneously
-  - Low memory footprint
+1. checks the CPU architecture, Docker and Docker Compose;
+2. checks that port 53 is free. On Ubuntu and Debian, `systemd-resolved` holds it: the installer
+   asks, then turns its stub listener off (`install.sh uninstall` turns it back on);
+3. puts `docker-compose.yml` and `config/` into `/opt/spikehog`, keeping your config on a reinstall;
+4. starts spikehog, waits until it answers, and prints the address to give the router.
 
-- **Various Protocols** - Supports modern DNS protocols
+No Docker yet? `curl -fsSL https://get.docker.com | sh`.
 
-  - DNS over UDP and TCP
-  - DNS over HTTPS (aka DoH)
-  - DNS over TLS (aka DoT)
-  - DNS over QUIC (aka DoQ, RFC 9250)
-  - DNS over HTTPS/3 (aka DoH3, RFC 9114)
+Or by hand: copy [`spikehog/docker-compose.yml`](spikehog/docker-compose.yml) and
+[`spikehog/config/`](spikehog/config) to a folder and run `docker compose up -d` there.
 
-- **Security and Privacy** - Secure communication
+### Point the network at it
 
-  - Supports modern DNS extensions: DNSSEC, eDNS, ...
-  - DNSSEC validation of upstream resolvers
-  - Free configurable blocking lists - no hidden filtering etc.
-  - Provides DoH Endpoint
-  - Uses random upstream resolvers from the configuration - increases your privacy through the distribution of your DNS
-    traffic over multiple provider
-  - Blocky does **NOT** collect any user data, telemetry, statistics etc.
+In the router's DHCP settings, set **Primary DNS** to the spikehog machine's address and leave
+**Secondary DNS empty**: devices use the secondary at random, and those queries would skip the
+blocking. Reserve that address for the machine in the router too, so it never changes.
 
-- **Integration** - various integration
+On a TP-Link Archer: *Advanced → Network → DHCP Server*, then *Address Reservation* on the same
+page. Devices switch over when they reconnect to Wi-Fi.
 
-  - [Prometheus](https://prometheus.io/) metrics
-  - Prepared [Grafana](https://grafana.com/) dashboards (Prometheus and database)
-  - Logging of DNS queries per day / per client in CSV format or MySQL/MariaDB/PostgreSQL/Timescale database - easy to
-    analyze
-  - Various REST API endpoints
-  - CLI tool
+Check from any device: `nslookup ad.ar.doubleclick.net <spikehog address>` should answer `0.0.0.0`.
 
-- **Simple configuration** - single or multiple configuration files in YAML format
+### Where it runs
 
-  - Simple to maintain
-  - Simple to backup
+| Host | |
+|---|---|
+| Linux: Raspberry Pi, mini-PC, laptop, server | ✅ |
+| NAS: Synology, QNAP, TrueNAS, Unraid | ✅ If the NAS already uses port 53, give the container its own LAN address with a `macvlan` network |
+| macOS, Windows (Docker Desktop) | Only to try it out: Docker runs in a VM there, so every device shows up as one IP, and the network loses DNS whenever the computer sleeps |
 
-- **Simple installation/configuration** - blocky was designed for simple installation
+## Manage
 
-  - Stateless (no database, no temporary files)
-  - Docker image with Multi-arch support
-  - Single binary
-  - Supports x86-64, ARM, and MIPS architectures -> runs fine on Raspberry PI and OpenWrt routers
-  - Community supported Helm chart for k8s deployment
+In `/opt/spikehog`:
 
-## ❤️ Support Blocky
+| | |
+|---|---|
+| `config/allowlist.txt` | domains never blocked: `example.com` covers that name only, `*.example.com` covers it and its subdomains |
+| `config/denylist.txt` | your own extra domains to block, same format |
+| `config/config.yml` | everything else ([all options](docs/configuration.md)) |
+| `docker compose restart` | apply changes to the files above |
+| `docker compose logs -f` | live log |
+| `docker compose pull && docker compose up -d` | update |
+| `http://<address>:8080` | the web panel; the first visit asks for a password. Rules added there are kept in the data volume (`/app/data/rules/`) and work right away |
+| `docker compose exec panel /app/spikehog-panel reset-password` | forgot the panel password: the next visit asks for a new one |
+| `curl http://127.0.0.1:4000/metrics` | statistics in Prometheus format, on the spikehog machine only |
+| `http://127.0.0.1:4000/` | Blocky's REST API and its docs, on the spikehog machine only: it has no password, so the network reaches spikehog through the panel |
+| `sh install.sh uninstall [--purge]` | remove; `--purge` also deletes the config and the query log |
 
-Blocky is **free, open source, and built entirely in my spare time** — with no telemetry, no data
-collection, and no hidden filtering. It keeps the DNS for thousands of home networks, homelabs, and
-businesses clean and private, and it always will.
+When you uninstall, set the router's DHCP DNS back to automatic.
 
-Maintaining a project this size — fixing bugs, reviewing pull requests, shipping new features, and
-keeping up with security — takes a lot of time. **Thousands of people run Blocky; only a handful
-support it.** If Blocky is useful to you, please consider chipping in. Your support directly funds
-ongoing development and helps keep Blocky independent and ad-free, forever.
+## What spikehog adds
 
-Even a small recurring contribution makes a real difference and is hugely appreciated. 🙏
+Everything spikehog-specific lives outside Blocky's source, so upstream changes merge cleanly. The one
+exception is a single entry in Blocky's resolver chain (`server/server.go`) for the panel's rules:
 
-[![Sponsor on GitHub](https://img.shields.io/badge/Sponsor-GitHub-EA4AAA?logo=githubsponsors&logoColor=white)](https://github.com/sponsors/0xERR0R)
-[![Support on thanks.dev](https://img.shields.io/badge/thanks.dev-support-00A98F)](https://thanks.dev/u/gh/0xERR0R)
-[![Donate on Liberapay](https://img.shields.io/badge/Liberapay-donate-F6C915?logo=liberapay&logoColor=black)](https://liberapay.com/spx01)
-[![Buy me a coffee on Ko-fi](https://img.shields.io/badge/Ko--fi-donate-FF5E5B?logo=kofi&logoColor=white)](https://ko-fi.com/0xerr0r)
-[![Donate via PayPal](https://img.shields.io/badge/PayPal-donate-00457C?logo=paypal&logoColor=white)](https://paypal.me/spx01)
+| Path | |
+|---|---|
+| [`spikehog/config/`](spikehog/config) | default config and list files |
+| [`spikehog/panel/`](spikehog/panel), [`spikehog/cmd/spikehog-panel/`](spikehog/cmd/spikehog-panel) | the web panel: password, sessions, pause, statistics, query log, rules, blocklists and their refresh, devices and their profiles; the only way into Blocky's API from the network |
+| [`spikehog/rulesresolver/`](spikehog/rulesresolver), [`spikehog/rulefile/`](spikehog/rulefile) | applies the rules and device profiles made in the panel inside the DNS server within a second, without reloading the blocklists; the kids profile adds the 18+ list and safe search |
+| [`spikehog/neigh/`](spikehog/neigh) | reads the host's neighbour table, so a device is known by its MAC address across IPv4, IPv6 and DHCP changes |
+| [`spikehog/blockyconf/`](spikehog/blockyconf), [`spikehog/cmd/spikehog-dns/`](spikehog/cmd/spikehog-dns) | starts the DNS server with `config.yml` plus the panel's settings and restarts it when they change; back on `config.yml` alone if it cannot run with them |
+| [`spikehog/Dockerfile`](spikehog/Dockerfile) | the image: the `spikehog`, `spikehog-dns` and `spikehog-panel` binaries, default config, `/app/data` for the query log, list cache and panel state |
+| [`spikehog/docker-compose.yml`](spikehog/docker-compose.yml) | DNS server and panel as two containers, host networking so the log shows each device's own address |
+| [`spikehog/install.sh`](spikehog/install.sh) | the installer |
+| [`.github/workflows/spikehog-image.yml`](.github/workflows/spikehog-image.yml) | multi-arch image to `ghcr.io/appstead/spikehog` |
 
-### 🥇 Gold sponsors
+The panel's web UI: first-run wizard (password, router setup, check), overview, journal with allow/block in
+one click, lists and own rules, devices with the kids profile, settings (DNS provider, block answer, list
+refresh, journal retention, password). Settings changed in the panel are kept in the data volume
+(`/app/data/panel/settings.yml`) and override the same keys of `config/config.yml`; the DNS server restarts
+with them by itself in a couple of seconds. Planned: a phishing resolver with
+Ukrainian feeds (CERT-UA) and look-alike detection for local brands, and an Android app.
 
-<!-- gold --><a href="https://github.com/GeoffreyvanOostveen"><img src="https://github.com/GeoffreyvanOostveen.png" width="60px" alt="Gold sponsor: GeoffreyvanOostveen" /></a><!-- gold -->
+## Development
 
-### Sponsors
+```sh
+docker build -f spikehog/Dockerfile -t spikehog:dev .
+docker run --rm -p 5399:53/udp spikehog:dev
+dig @127.0.0.1 -p 5399 ad.ar.doubleclick.net     # → 0.0.0.0
 
-<!-- sponsors --><a href="https://github.com/Qapf"><img src="https://github.com/Qapf.png" width="60px" alt="Sponsor: Qapf" /></a><a href="https://github.com/V-Mann-Nick"><img src="https://github.com/V-Mann-Nick.png" width="60px" alt="Sponsor: V-Mann-Nick" /></a><a href="https://github.com/bioxz"><img src="https://github.com/bioxz.png" width="60px" alt="Sponsor: bioxz" /></a><a href="https://github.com/Cebeerre"><img src="https://github.com/Cebeerre.png" width="60px" alt="Sponsor: Cebeerre" /></a><a href="https://github.com/drewdavies"><img src="https://github.com/drewdavies.png" width="60px" alt="Sponsor: drewdavies" /></a><!-- sponsors -->
+# the panel alone, against a Blocky API on 127.0.0.1:4000 → http://localhost:8080
+SPIKEHOG_DATA_DIR=/tmp/spikehog go run ./spikehog/cmd/spikehog-panel
 
-Thank you to everyone who supports Blocky! ❤️
+# the web UI with hot reload → http://localhost:5173 (API proxied to the panel)
+cd spikehog/panel/web && npm ci && npm run dev
+```
 
-## Quick start
+Try the installer against a local image: `SPIKEHOG_SRC=$PWD/spikehog SPIKEHOG_IMAGE=spikehog:dev sh spikehog/install.sh`.
 
-You can jump to [Installation](https://0xerr0r.github.io/blocky/latest/installation/) chapter in the documentation.
+Checks for spikehog's code: `golangci-lint run ./spikehog/...`, `go test -race ./spikehog/...`, `sh -n spikehog/install.sh`,
+and for the UI `npm run check` in `spikehog/panel/web`.
+Blocky's own: `make test`, `make lint` (see [README.blocky.md](README.blocky.md)). Agent rules and the full gate list: [CLAUDE.md](CLAUDE.md).
 
-## Full documentation
+### Releases
 
-You can find full documentation and configuration examples
-at: [https://0xERR0R.github.io/blocky/](https://0xERR0R.github.io/blocky/)
+Push a `spikehog-vX.Y.Z` tag: the workflow publishes `:X.Y.Z`, `:X.Y` and `:latest`. Every push to
+`main` publishes `:main`. The prefix keeps our tags apart from Blocky's `v*` tags.
 
-## Contribution
+### Keeping up with Blocky
 
-Issues, feature suggestions and pull requests are welcome!
+```sh
+git fetch upstream && git merge upstream/main
+```
 
-[![ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/G2G25XZQG)
+Blocky's own workflows come along with its source. Most only run in the `0xERR0R` organisation, but
+in GitHub → Actions disable **Development docker build** (it would push an upstream Blocky image
+under `ghcr.io/appstead/spikehog:development`), **docs** and **Sync Fork**.
+
+## License
+
+Apache-2.0, like Blocky. See [LICENSE](LICENSE) and [NOTICE](NOTICE).
