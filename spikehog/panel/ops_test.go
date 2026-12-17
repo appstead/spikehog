@@ -116,3 +116,16 @@ func TestChangeSettingsRefusesAnInvalidChangeAndSavesNothing(t *testing.T) {
 		t.Errorf("block type after a refused change = %q (%v), want %q unchanged", after.BlockType, err, before.BlockType)
 	}
 }
+
+func TestCheckWithoutADeviceSkipsTheDeviceCheck(t *testing.T) {
+	h := newHarness(t)
+
+	view := h.ops.Check(t.Context(), "")
+	if view.ThisDevice != (deviceCheck{}) {
+		t.Errorf("Check without a device: this device = %+v, want it skipped", view.ThisDevice)
+	}
+
+	if view.DNS.OK {
+		t.Error("Check reports DNS answering, but nothing listens on the harness's DNS address")
+	}
+}

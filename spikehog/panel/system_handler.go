@@ -35,14 +35,20 @@ type systemView struct {
 
 // handleSystem serves GET /api/system.
 func (s *Server) handleSystem(w http.ResponseWriter, r *http.Request) {
+	local, _ := r.Context().Value(http.LocalAddrContextKey).(net.Addr)
+	writeJSON(w, http.StatusOK, s.System(r.Context(), local))
+}
+
+// System is the release, the board and the DNS address; local is the address the caller reached the
+// panel on, nil when unknown.
+func (o *Ops) System(ctx context.Context, local net.Addr) systemView {
 	view := systemView{Version: version, Device: deviceModel()}
 
-	local, _ := r.Context().Value(http.LocalAddrContextKey).(net.Addr)
-	if addr, ok := dnsAddress(r.Context(), local, outboundAddress); ok {
+	if addr, ok := dnsAddress(ctx, local, outboundAddress); ok {
 		view.DNSAddress = addr.String()
 	}
 
-	writeJSON(w, http.StatusOK, view)
+	return view
 }
 
 // dnsAddress is the IPv4 address the panel was reached on: the one devices in that network reach spikehog
@@ -117,10 +123,20 @@ type deviceCheck struct {
 
 // handleCheck serves GET /api/check: the setup wizard's last step.
 func (s *Server) handleCheck(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
-	view := checkView{DNS: s.checkDNS(ctx)}
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		host = ""
+	}
 
-	if counts, err := s.blocky.ListCounts(ctx); err == nil {
+	writeJSON(w, http.StatusOK, s.Check(r.Context(), host))
+}
+
+// Check says whether DNS answers and the lists are loaded, and whether device (an IP address; empty to
+// skip) sent queries to spikehog lately.
+func (o *Ops) Check(ctx context.Context, device string) checkView {
+	view := checkView{DNS: o.checkDNS(ctx)}
+
+	if counts, err := o.blocky.ListCounts(ctx); err == nil {
 		for _, n := range counts.Denylist {
 			view.Lists.Entries += n
 		}
@@ -128,29 +144,29 @@ func (s *Server) handleCheck(w http.ResponseWriter, r *http.Request) {
 		view.Lists.OK = view.Lists.Entries > 0
 	}
 
-	if host, _, err := net.SplitHostPort(r.RemoteAddr); err == nil {
-		view.ThisDevice.IP = host
+	if device != "" {
+		view.ThisDevice.IP = device
 
-		counts, err := s.queries.Counts(ctx, QueryFilter{Client: host, Since: time.Now().Add(-seenWithin)})
+		counts, err := o.queries.Counts(ctx, QueryFilter{Client: device, Since: time.Now().Add(-seenWithin)})
 		if err != nil {
-			s.log.Warn("Server.handleCheck: query log unavailable", "error", err)
+			o.log.Warn("Ops.Check: query log unavailable", "error", err)
 		}
 
 		view.ThisDevice.Seen = counts.All > 0
 	}
 
-	writeJSON(w, http.StatusOK, view)
+	return view
 }
 
-func (s *Server) checkDNS(ctx context.Context) dnsCheck {
+func (o *Ops) checkDNS(ctx context.Context) dnsCheck {
 	msg := new(dns.Msg)
 	msg.SetQuestion(checkName, dns.TypeA)
 
 	client := &dns.Client{Timeout: checkTimeout}
 
-	answer, rtt, err := client.ExchangeContext(ctx, msg, s.cfg.DNSAddr)
+	answer, rtt, err := client.ExchangeContext(ctx, msg, o.cfg.DNSAddr)
 	if err != nil || answer == nil {
-		s.log.Warn("Server.checkDNS: the DNS server does not answer", "addr", s.cfg.DNSAddr, "error", err)
+		o.log.Warn("Ops.checkDNS: the DNS server does not answer", "addr", o.cfg.DNSAddr, "error", err)
 
 		return dnsCheck{}
 	}
