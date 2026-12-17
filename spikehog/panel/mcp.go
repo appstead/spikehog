@@ -112,6 +112,8 @@ func (s *Server) addMCPTools(srv *mcp.Server) {
 
 		return nil, ov, s.toolError("get_overview", err)
 	})
+
+	s.addMCPReadTools(srv)
 }
 
 // errToolFailed hides internal errors from the assistant; the log has them.
@@ -124,6 +126,10 @@ func (s *Server) toolError(tool string, err error) error {
 		return nil
 	}
 
+	if userFacing(err) {
+		return err
+	}
+
 	if _, ok := errors.AsType[*BlockyError](err); ok {
 		s.log.Error("Server.toolError: Blocky failed", "tool", tool, "error", err)
 
@@ -133,4 +139,13 @@ func (s *Server) toolError(tool string, err error) error {
 	s.log.Error("Server.toolError: tool failed", "tool", tool, "error", err)
 
 	return errToolFailed
+}
+
+// userFacing errors say what was wrong with the request and hold nothing internal.
+func userFacing(err error) bool {
+	if _, ok := errors.AsType[*toolInputError](err); ok {
+		return true
+	}
+
+	return errors.Is(err, ErrBadDomain) || errors.Is(err, ErrTooBroad)
 }

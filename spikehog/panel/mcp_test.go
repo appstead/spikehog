@@ -61,7 +61,14 @@ func (h *harness) mcpClient(secret string) *mcp.ClientSession {
 func callTool(t *testing.T, session *mcp.ClientSession, name string, out any) *mcp.CallToolResult {
 	t.Helper()
 
-	res, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: name})
+	return callToolWith(t, session, name, nil, out)
+}
+
+// callToolWith calls a tool with args and decodes its structured result into out.
+func callToolWith(t *testing.T, session *mcp.ClientSession, name string, args map[string]any, out any) *mcp.CallToolResult {
+	t.Helper()
+
+	res, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: name, Arguments: args})
 	if err != nil {
 		t.Fatalf("%s: %v", name, err)
 	}
@@ -182,7 +189,10 @@ func TestMCPListsItsTools(t *testing.T) {
 		}
 	}
 
-	for _, want := range []string{"get_status", "get_overview"} {
+	for _, want := range []string{
+		"get_status", "get_overview", "search_queries", "explain_domain", "list_devices", "list_rules",
+		"list_blocklists", "get_settings", "run_check", "get_system",
+	} {
 		if !got[want] {
 			t.Errorf("tools = %v, want %s", got, want)
 		}

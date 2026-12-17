@@ -1,6 +1,7 @@
 package panel
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -95,6 +96,30 @@ func (b *Blocky) ListCounts(ctx context.Context) (ListCounts, error) {
 	return doc.Lists, err
 }
 
+// QueryResult mirrors Blocky's /api/query answer.
+type QueryResult struct {
+	Reason       string `json:"reason"`
+	Response     string `json:"response"`
+	ResponseType string `json:"responseType"`
+	ReturnCode   string `json:"returnCode"`
+}
+
+// Query resolves name (type A) through Blocky's resolvers, as a device without a profile would.
+func (b *Blocky) Query(ctx context.Context, name string) (QueryResult, error) {
+	body, err := json.Marshal(map[string]string{"query": name, "type": "A"})
+	if err != nil {
+		return QueryResult{}, err
+	}
+
+	var res QueryResult
+
+	err = b.do(ctx, b.client, http.MethodPost, "/api/query", bytes.NewReader(body), func(r io.Reader) error {
+		return json.NewDecoder(r).Decode(&res)
+	})
+
+	return res, err
+}
+
 // RefreshLists downloads every list again; it returns when Blocky is done.
 func (b *Blocky) RefreshLists(ctx context.Context) error {
 	return b.send(ctx, b.refreshClient, http.MethodPost, "/api/lists/refresh", nil)
@@ -113,9 +138,20 @@ func (b *Blocky) get(ctx context.Context, path string, decode func(io.Reader) er
 func (b *Blocky) send(
 	ctx context.Context, client *http.Client, method, path string, decode func(io.Reader) error,
 ) error {
-	req, err := http.NewRequestWithContext(ctx, method, b.base+path, nil)
+	return b.do(ctx, client, method, path, nil, decode)
+}
+
+// do sends body (JSON; nil for none) and decodes a 2xx answer.
+func (b *Blocky) do(
+	ctx context.Context, client *http.Client, method, path string, body io.Reader, decode func(io.Reader) error,
+) error {
+	req, err := http.NewRequestWithContext(ctx, method, b.base+path, body)
 	if err != nil {
 		return err
+	}
+
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
 	}
 
 	resp, err := client.Do(req)
