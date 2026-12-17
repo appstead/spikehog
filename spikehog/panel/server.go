@@ -32,6 +32,7 @@ type Server struct {
 	*Ops
 
 	auth     *Auth
+	tokens   *Tokens
 	sessions *Sessions
 	limiter  *LoginLimiter
 	prefs    *preferencesStore
@@ -41,6 +42,7 @@ type Server struct {
 // Deps are the parts the server is built from.
 type Deps struct {
 	Auth    *Auth
+	Tokens  *Tokens
 	Blocky  *Blocky
 	Queries *QueryLog
 	Rules   *Rules
@@ -74,6 +76,7 @@ func NewServer(cfg Config, deps Deps) *Server {
 			log:        deps.Log,
 		},
 		auth:     deps.Auth,
+		tokens:   deps.Tokens,
 		sessions: NewSessions(cfg.SessionTTL),
 		limiter:  NewLoginLimiter(),
 		prefs:    newPreferencesStore(cfg.PanelDir()),
@@ -122,6 +125,9 @@ func (s *Server) Handler() http.Handler {
 			r.Post("/backup", s.handleRestore)
 			r.Get("/system", s.handleSystem)
 			r.Get("/check", s.handleCheck)
+			r.Get("/tokens", s.handleTokens)
+			r.Post("/tokens", s.handleCreateToken)
+			r.Delete("/tokens", s.handleRevokeToken)
 		})
 
 		r.NotFound(func(w http.ResponseWriter, _ *http.Request) {

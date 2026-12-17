@@ -162,8 +162,14 @@ func newHarnessWith(t *testing.T, configure func(*Config)) *harness {
 
 	macs := &fakeNeighbours{}
 
+	tokens, err := LoadTokens(cfg.PanelDir(), slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+
 	s := NewServer(cfg, Deps{
 		Auth:       auth,
+		Tokens:     tokens,
 		Blocky:     NewBlocky(blockySrv.URL),
 		Queries:    queries,
 		Rules:      rules,

@@ -199,15 +199,16 @@ func (a *Auth) store(password string) error {
 	return nil
 }
 
-// ResetPassword deletes the stored password so the panel asks for a new one.
-// It is used by the `reset-password` command, run on the server itself.
+// ResetPassword deletes the stored password so the panel asks for a new one, and revokes every access
+// token: whoever lost the password may have lost a token with it. It is used by the `reset-password`
+// command, run on the server itself.
 func ResetPassword(dir string) error {
 	err := os.Remove(filepath.Join(dir, authFileName))
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("remove password: %w", err)
 	}
 
-	return nil
+	return revokeAllTokens(dir)
 }
 
 func writeFileAtomic(path string, data []byte, perm os.FileMode) error {

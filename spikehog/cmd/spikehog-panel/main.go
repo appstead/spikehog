@@ -2,7 +2,7 @@
 //
 //	spikehog-panel                  run the panel
 //	spikehog-panel healthcheck      exit 0 if the panel answers (docker HEALTHCHECK)
-//	spikehog-panel reset-password   forget the password; the panel asks for a new one
+//	spikehog-panel reset-password   forget the password and revoke the access tokens; the panel asks for a new password
 package main
 
 import (
@@ -48,7 +48,7 @@ func main() {
 	case "reset-password":
 		err = panel.ResetPassword(cfg.PanelDir())
 		if err == nil {
-			fmt.Println("Password removed. Open the panel to set a new one.")
+			fmt.Println("Password removed and access tokens revoked. Open the panel to set a new password.")
 		}
 	default:
 		err = fmt.Errorf("unknown command %q (use: healthcheck, reset-password)", cmd)
@@ -109,6 +109,11 @@ func newServer(cfg panel.Config, log *slog.Logger) (*panel.Server, func(), error
 		return nil, nil, err
 	}
 
+	tokens, err := panel.LoadTokens(cfg.PanelDir(), log)
+	if err != nil {
+		return nil, nil, err
+	}
+
 	queries, err := panel.NewQueryLog(cfg.QueryLogPath())
 	if err != nil {
 		return nil, nil, err
@@ -130,6 +135,7 @@ func newServer(cfg panel.Config, log *slog.Logger) (*panel.Server, func(), error
 
 	srv := panel.NewServer(cfg, panel.Deps{
 		Auth:    auth,
+		Tokens:  tokens,
 		Blocky:  panel.NewBlocky(cfg.BlockyURL),
 		Queries: queries,
 		Rules:   rules,
