@@ -1,0 +1,116 @@
+# spikehog — default configuration.
+#
+# Full reference of every option: docs/config.yml in this repository
+# (spikehog is built on Blocky, so every Blocky option works here).
+#
+# Files next to this one:
+#   allowlist.txt — domains that are never blocked (one per line, *.example.com for subdomains)
+#   denylist.txt  — your own extra domains to block
+# Rules added in the web panel live in the data volume (/app/data/rules/); spikehog applies them on
+# top of the lists below within a second, so they need no entry here.
+
+# Encrypted upstreams (DNS-over-HTTPS) that also filter malware on their side.
+upstreams:
+  init:
+    # start answering right away, even if an upstream is slow to come up
+    strategy: fast
+  groups:
+    default:
+      - https://dns.quad9.net/dns-query
+      - https://security.cloudflare-dns.com/dns-query
+  strategy: parallel_best
+  timeout: 2s
+
+# Resolves the upstream hostnames above and the list URLs, without
+# depending on whatever DNS the host machine itself uses.
+bootstrapDns:
+  - upstream: https://dns.quad9.net/dns-query
+    ips: [9.9.9.9, 149.112.112.112]
+  - upstream: https://security.cloudflare-dns.com/dns-query
+    ips: [1.1.1.2, 1.0.0.2]
+
+blocking:
+  denylists:
+    # ads, trackers, telemetry, plus common phishing and malware
+    ads:
+      - https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@latest/wildcard/pro-onlydomains.txt
+    # threat intelligence feeds: phishing, malware, scam, C&C
+    threats:
+      - https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@latest/wildcard/tif-onlydomains.txt
+    # your own: config/denylist.txt
+    mine:
+      - /app/config/denylist.txt
+    # adult content; only devices with the kids profile in the panel get it
+    adult:
+      - https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@latest/wildcard/nsfw-onlydomains.txt
+  # an allowlist entry wins over every denylist group of the client,
+  # so listing the file in one group is enough
+  allowlists:
+    ads:
+      - /app/config/allowlist.txt
+  clientGroupsBlock:
+    default:
+      - ads
+      - threats
+      - mine
+    # devices with the kids profile in the panel (it also forces safe search)
+    spikehog-kids:
+      - ads
+      - threats
+      - mine
+      - adult
+  blockType: zeroIp
+  blockTTL: 1m
+  loading:
+    refreshPeriod: 6h
+    # answer queries while lists are still loading: the network never waits on a download
+    strategy: fast
+    downloads:
+      timeout: 60s
+      readTimeout: 60s
+      writeTimeout: 60s
+      attempts: 5
+      cooldown: 10s
+      # keep the last good copy of every list: if a list host is down, it is served from disk
+      cachePath: /app/data/lists
+    maxErrorsPerSource: -1
+
+caching:
+  prefetching: true
+  minTime: 5m
+  # devices keep an answer at most this long: a domain blocked in the panel stops working on them
+  # within this time at the latest (an unblocked one within blockTTL)
+  maxTime: 15m
+
+# drop answers that point public names at private IPs (DNS rebinding attacks)
+rebindingProtection:
+  enable: true
+  allowedDomains:
+    - plex.direct
+
+queryLog:
+  type: sqlite
+  # the panel's journal reads this file (spikehog-panel, read-only)
+  target: /app/data/querylog.db
+  logRetentionDays: 7
+  # how soon a query shows in the journal; Blocky's default is 30s
+  flushInterval: 5s
+
+prometheus:
+  enable: true
+
+# 24h in-memory statistics behind /api/stats, shown on the panel's overview page
+statistics:
+  enable: true
+
+ede:
+  enable: true
+
+ports:
+  dns: 53
+  # REST API (/api) and metrics (/metrics). Localhost only: the API has no password, so the LAN reaches
+  # it through the spikehog panel on port 8080, which does.
+  http: 127.0.0.1:4000
+
+log:
+  level: info

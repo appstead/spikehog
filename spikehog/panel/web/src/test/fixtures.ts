@@ -1,0 +1,128 @@
+import type { FakeReply } from './fakeApi';
+
+const now = Date.now();
+const iso = (msAgo: number) => new Date(now - msAgo).toISOString();
+const hour = 3_600_000;
+
+export const statsBody = {
+  summary: { queries: 31905, blocked: 4382, cacheHitRate: 0.41 },
+  perHour: [
+    { hour: iso(2 * hour), queries: 1200, blocked: 300, filtered: 0 },
+    { hour: iso(hour), queries: 1882, blocked: 358, filtered: 0 },
+  ],
+  topBlockedDomains: [
+    { name: 'googleads.g.doubleclick.net', count: 1204 },
+    { name: 'app-measurement.com', count: 642 },
+  ],
+};
+
+export const tablet = {
+  id: 'a1b2c3d4e5f6',
+  ip: '192.168.0.131',
+  addresses: ['192.168.0.131', 'fd00::131'],
+  mac: 'd0:c5:d3:11:22:17',
+  name: 'Планшет',
+  kind: 'tablet',
+  profile: 'standard',
+  queriesDay: 1734,
+  blockedDay: 416,
+  firstSeen: iso(48 * hour),
+  lastSeen: iso(60_000),
+  online: true,
+  new: false,
+};
+
+export const stranger = {
+  id: 'ffeeddccbbaa',
+  ip: '192.168.0.143',
+  addresses: ['192.168.0.143'],
+  mac: 'a4:83:e7:00:00:2c',
+  hostname: 'android-5f1c',
+  profile: 'standard',
+  queriesDay: 1906,
+  blockedDay: 419,
+  firstSeen: iso(20 * 60_000),
+  lastSeen: iso(30_000),
+  online: true,
+  new: true,
+};
+
+export const devicesBody = (over: Record<string, unknown> = {}) => ({
+  devices: [stranger, tablet],
+  counts: { all: 2, online: 2, new: 1 },
+  kidsGroups: ['ads', 'threats', 'mine', 'adult'],
+  ...over,
+});
+
+export const blockedEntry = {
+  id: 42,
+  time: iso(5000),
+  clientIp: '192.168.0.131',
+  deviceName: 'Планшет',
+  domain: 'googleads.g.doubleclick.net',
+  type: 'A',
+  status: 'blocked',
+  responseType: 'BLOCKED',
+  responseCode: 'NOERROR',
+  durationMs: 0,
+  reason: 'BLOCKED (ads: *.doubleclick.net)',
+  blockedBy: [{ list: 'ads', rule: '*.doubleclick.net' }],
+};
+
+export const allowedEntry = {
+  id: 41,
+  time: iso(6000),
+  clientIp: '192.168.0.143',
+  domain: 'github.com',
+  type: 'AAAA',
+  status: 'allowed',
+  responseType: 'CACHED',
+  responseCode: 'NOERROR',
+  durationMs: 0,
+  reason: 'CACHED',
+};
+
+export const listsBody = {
+  groups: [
+    { name: 'ads', sources: ['https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@latest/wildcard/pro-onlydomains.txt'], entries: 236632, everyone: true, kids: true },
+    { name: 'adult', sources: ['https://example.com/nsfw.txt'], everyone: false, kids: true },
+  ],
+  refreshPeriodSec: 21600,
+  refresh: { running: false, failed: false },
+};
+
+export const ok = (body: unknown): FakeReply => ({ status: 200, body });
+export const fail = (status: number, error: string): FakeReply => ({ status, body: { error, message: error } });
+
+/** Every read the overview makes, answered. */
+export function overviewRoutes(): Record<string, FakeReply> {
+  return {
+    'GET /api/status': ok({ enabled: true }),
+    'GET /api/stats': ok(statsBody),
+    'GET /api/queries/counts': ok({ all: 31905, blocked: 4382, threats: 27, allowed: 27523 }),
+    'GET /api/devices': ok(devicesBody()),
+    'GET /api/lists': ok(listsBody),
+  };
+}
+
+export const settingsBody = (over: Record<string, unknown> = {}) => ({
+  provider: 'secure',
+  servers: ['https://dns.quad9.net/dns-query', 'https://security.cloudflare-dns.com/dns-query'],
+  blockType: 'zeroIp',
+  refreshPeriodSec: 21600,
+  rebinding: true,
+  prefetching: true,
+  logRetentionDays: 7,
+  logBytes: 43_000_000,
+  apply: 'applied',
+  ...over,
+});
+
+export const systemBody = { version: '0.1.0', dnsAddress: '192.168.0.42', device: 'Raspberry Pi 4 Model B Rev 1.4' };
+
+export const checkBody = (over: Record<string, unknown> = {}) => ({
+  dns: { ok: true, ms: 3 },
+  lists: { ok: true, entries: 1068531 },
+  thisDevice: { ip: '192.168.0.131', seen: true },
+  ...over,
+});

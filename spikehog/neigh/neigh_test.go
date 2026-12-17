@@ -1,0 +1,155 @@
+package neigh
+
+import (
+	"encoding/binary"
+	"errors"
+	"maps"
+	"net"
+	"strings"
+	"testing"
+	"time"
+)
+
+const arpTable = `IP address       HW type     Flags       HW address            Mask     Device
+192.168.0.10     0x1         0x2         3C:28:6D:11:22:B0     *        eth0
+192.168.0.11     0x1         0x0         00:00:00:00:00:00     *        eth0
+192.168.0.12     0x1         0x2         00:00:00:00:00:00     *        eth0
+`
+
+func TestParseARPKeepsOnlyKnownMACs(t *testing.T) {
+	got, err := ParseARP(strings.NewReader(arpTable))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if want := (Table{"192.168.0.10": "3c:28:6d:11:22:b0"}); !maps.Equal(got, want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+}
+
+// neighMsg builds one RTM_NEWNEIGH message the way the kernel sends it.
+func neighMsg(state uint16, dst net.IP, mac string) []byte {
+	var attrs []byte
+
+	attr := func(typ uint16, v []byte) {
+		a := make([]byte, align(rtaHdrLen+len(v)))
+		binary.NativeEndian.PutUint16(a[0:2], uint16(rtaHdrLen+len(v)))
+		binary.NativeEndian.PutUint16(a[2:4], typ)
+		copy(a[rtaHdrLen:], v)
+		attrs = append(attrs, a...)
+	}
+
+	attr(ndaDst, dst)
+	if mac != "" {
+		hw, _ := net.ParseMAC(mac)
+		attr(ndaLLAddr, hw)
+	}
+
+	body := make([]byte, ndMsgLen, ndMsgLen+len(attrs))
+	binary.NativeEndian.PutUint16(body[ndMsgState:], state)
+	body = append(body, attrs...)
+	msg := make([]byte, nlmsgHdrLen, nlmsgHdrLen+len(body))
+	binary.NativeEndian.PutUint32(msg[0:4], uint32(nlmsgHdrLen+len(body)))
+	binary.NativeEndian.PutUint16(msg[4:6], rtmNewNeigh)
+
+	return append(msg, body...)
+}
+
+func done() []byte {
+	msg := make([]byte, nlmsgHdrLen+4)
+	binary.NativeEndian.PutUint32(msg[0:4], uint32(len(msg)))
+	binary.NativeEndian.PutUint16(msg[4:6], nlmsgDone)
+
+	return msg
+}
+
+func TestParseNetlinkReadsIPv4AndIPv6(t *testing.T) {
+	const (
+		reachable = 0x02
+		stale     = 0x04
+	)
+
+	dump := make([]byte, 0, 512)
+	dump = append(dump, neighMsg(reachable, net.ParseIP("192.168.0.10").To4(), "3c:28:6d:11:22:b0")...)
+	dump = append(dump, neighMsg(stale, net.ParseIP("fe80::3e28:6dff:fe11:22b0"), "3c:28:6d:11:22:b0")...)
+	dump = append(dump, neighMsg(stale, net.ParseIP("2a02:2378::1234"), "3c:28:6d:11:22:b0")...)
+	dump = append(dump, neighMsg(nudFailed, net.ParseIP("192.168.0.20").To4(), "aa:aa:aa:aa:aa:aa")...)
+	dump = append(dump, neighMsg(nudIncomplete, net.ParseIP("192.168.0.21").To4(), "")...)
+	dump = append(dump, neighMsg(reachable, net.ParseIP("192.168.0.22").To4(), "00:00:00:00:00:00")...)
+	dump = append(dump, done()...)
+
+	got, err := ParseNetlink(dump)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	want := Table{
+		"192.168.0.10":              "3c:28:6d:11:22:b0",
+		"fe80::3e28:6dff:fe11:22b0": "3c:28:6d:11:22:b0",
+		"2a02:2378::1234":           "3c:28:6d:11:22:b0",
+	}
+	if !maps.Equal(got, want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+
+	if _, err := ParseNetlink(dump[:len(dump)-30]); err == nil {
+		t.Fatal("a truncated dump is an error")
+	}
+}
+
+func TestKeyUnmapsIPv4(t *testing.T) {
+	if k := Key(net.ParseIP("192.168.0.10")); k != "192.168.0.10" {
+		t.Fatalf("got %q", k)
+	}
+	if k := Key(nil); k != "" {
+		t.Fatalf("got %q", k)
+	}
+}
+
+func TestCacheRereadsAfterRefreshOrAMiss(t *testing.T) {
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	reads := 0
+	table := Table{"192.168.0.10": "aa:aa:aa:aa:aa:aa"}
+	fail := false
+
+	c := &Cache{
+		Read: func() (Table, error) {
+			reads++
+			if fail {
+				return nil, errors.New("netlink down")
+			}
+
+			return maps.Clone(table), nil
+		},
+		Refresh: 30 * time.Second, MissRefresh: 5 * time.Second,
+		Now: func() time.Time { return now },
+	}
+
+	ip10, ip11 := net.ParseIP("192.168.0.10"), net.ParseIP("192.168.0.11")
+
+	if c.MAC(ip10) != "aa:aa:aa:aa:aa:aa" || reads != 1 {
+		t.Fatalf("first lookup reads the table (reads %d)", reads)
+	}
+
+	table["192.168.0.11"] = "bb:bb:bb:bb:bb:bb"
+
+	if c.MAC(ip11) != "" || reads != 1 {
+		t.Fatal("a miss right after a read does not read again")
+	}
+
+	now = now.Add(5 * time.Second)
+	if c.MAC(ip11) != "bb:bb:bb:bb:bb:bb" || reads != 2 {
+		t.Fatalf("a miss after MissRefresh reads again (reads %d)", reads)
+	}
+
+	now = now.Add(29 * time.Second)
+	if c.MAC(ip10); reads != 2 {
+		t.Fatal("a hit within Refresh does not read")
+	}
+
+	fail = true
+	now = now.Add(time.Second)
+	if c.MAC(ip10) != "aa:aa:aa:aa:aa:aa" || reads != 3 {
+		t.Fatalf("a failed read keeps the old table (reads %d)", reads)
+	}
+}

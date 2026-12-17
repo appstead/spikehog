@@ -17,3 +17,6 @@ coverage.html
 coverage.txt
 coverage/
 blocky
+
+# spikehog: personal agent preferences
+AI_PERSONAL_RULES.local.md

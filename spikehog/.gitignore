@@ -1,0 +1,6 @@
+# Blocky's root .gitignore ignores these names anywhere; spikehog ships them.
+!config/config.yml
+!panel/web/package-lock.json
+
+# build output: the web UI is built into panel/ui/dist (also ignored by Blocky's root `dist/`)
+panel/web/node_modules/

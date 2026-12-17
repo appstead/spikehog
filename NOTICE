@@ -1,0 +1,10 @@
+spikehog
+Copyright 2026 appstead
+
+This product is a modified version of Blocky (https://github.com/0xERR0R/blocky),
+Copyright Dimitri Herzog and the Blocky contributors, licensed under the
+Apache License, Version 2.0 (see LICENSE).
+
+Changes made in spikehog are kept apart from the Blocky source where possible:
+see the spikehog/ directory, .github/workflows/spikehog-image.yml, README.md
+and this NOTICE file. The original Blocky README is kept as README.blocky.md.

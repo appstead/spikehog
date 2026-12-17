@@ -1,0 +1,75 @@
+name: spikehog image
+
+# Builds the multi-arch spikehog image and pushes it to ghcr.io/<owner>/spikehog.
+#   push to main        -> :main, :sha-<short>
+#   tag spikehog-v1.2.3 -> :1.2.3, :1.2, :latest
+# Our tags carry a "spikehog-" prefix so they never collide with upstream Blocky's v* tags.
+on:
+  push:
+    branches: [main]
+    tags: ["spikehog-v*"]
+    paths-ignore: ["docs/**", "**.md"]
+  pull_request:
+    paths-ignore: ["docs/**", "**.md"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Log in to ghcr.io
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ github.repository_owner }}/spikehog
+          tags: |
+            type=ref,event=branch
+            type=sha,prefix=sha-
+            type=match,pattern=spikehog-v(\d+\.\d+\.\d+),group=1
+            type=match,pattern=spikehog-v(\d+\.\d+)\.\d+,group=1
+            type=raw,value=latest,enable=${{ startsWith(github.ref, 'refs/tags/spikehog-v') }}
+
+      - name: Version
+        id: version
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/spikehog-v* ]]; then
+            echo "version=${GITHUB_REF#refs/tags/spikehog-}" >> "$GITHUB_OUTPUT"
+          else
+            echo "version=${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+          fi
+          echo "build_time=$(date --iso-8601=seconds)" >> "$GITHUB_OUTPUT"
+
+      # The build stage runs natively and cross-compiles, and the final stage
+      # is `scratch` with no RUN steps, so no QEMU is needed for the arm targets.
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: spikehog/Dockerfile
+          platforms: linux/amd64,linux/arm64,linux/arm/v7,linux/arm/v6
+          push: ${{ github.event_name != 'pull_request' }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          build-args: |
+            VERSION=${{ steps.version.outputs.version }}
+            BUILD_TIME=${{ steps.version.outputs.build_time }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

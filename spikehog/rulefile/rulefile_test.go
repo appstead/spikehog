@@ -1,0 +1,92 @@
+package rulefile
+
+import (
+	"testing"
+)
+
+func TestMatch(t *testing.T) {
+	s := Parse(Render([]string{"ads.example.com", "*.tracker.example"}))
+
+	cases := map[string]string{
+		"ads.example.com":      "ads.example.com",
+		"tracker.example":      "*.tracker.example", // a wildcard covers the domain itself
+		"a.b.tracker.example":  "*.tracker.example",
+		"x.ads.example.com":    "", // an exact rule does not cover subdomains
+		"example.com":          "",
+		"nottracker.example":   "", // labels match whole, not as text suffixes
+		"tracker.example.evil": "",
+	}
+	for name, want := range cases {
+		got, ok := s.Match(name)
+		if got != want || ok != (want != "") {
+			t.Errorf("%s: got %q %v, want %q", name, got, ok, want)
+		}
+	}
+}
+
+func TestParseToleratesHandEdits(t *testing.T) {
+	s := Parse([]byte("# comment\n  Ads.Example.COM.  # trailing comment\n\n*.CDN.example\n"))
+
+	if s.Len() != 2 {
+		t.Fatalf("got %d rules", s.Len())
+	}
+	if _, ok := s.Match("ads.example.com"); !ok {
+		t.Fatal("case and trailing dot must not matter")
+	}
+	if _, ok := s.Match("x.cdn.example"); !ok {
+		t.Fatal("wildcard lost")
+	}
+}
+
+func TestVersionTracksEveryFile(t *testing.T) {
+	a, d, p := []byte("a.example\n"), []byte("b.example\n"), []byte("kids 10.0.0.1\n")
+
+	if Version(a, d, nil) == Version(d, a, nil) {
+		t.Fatal("moving a rule between the lists must change the version")
+	}
+	if Version(a, d, nil) == Version(a, d, p) {
+		t.Fatal("a profile change must change the version")
+	}
+	if Version(a, d, p) != Version([]byte("a.example\n"), []byte("b.example\n"), []byte("kids 10.0.0.1\n")) {
+		t.Fatal("the version depends on content only")
+	}
+}
+
+func TestProfilesRoundTrip(t *testing.T) {
+	raw := RenderProfiles([]ProfileEntry{
+		{Profile: ProfileKids, Client: "3C:28:6D:11:22:B0"},
+		{Profile: ProfileKids, Client: "::ffff:192.168.0.20"},
+	})
+	raw = append(raw, []byte("kids not-a-client\nbroken line here\n")...)
+
+	p := ParseProfiles(raw)
+	if p.Len() != 2 {
+		t.Fatalf("got %d clients", p.Len())
+	}
+
+	cases := []struct{ mac, ip, want string }{
+		{"3c:28:6d:11:22:b0", "192.168.0.99", ProfileKids}, // by MAC, whatever the address
+		{"", "192.168.0.20", ProfileKids},                  // a device without a known MAC, by address
+		{"aa:aa:aa:aa:aa:aa", "192.168.0.21", ""},
+		{"", "", ""},
+	}
+	for _, c := range cases {
+		if got := p.For(c.mac, c.ip); got != c.want {
+			t.Errorf("For(%q, %q) = %q, want %q", c.mac, c.ip, got, c.want)
+		}
+	}
+}
+
+func TestAppliedRoundTrip(t *testing.T) {
+	dir := t.TempDir()
+
+	if v, err := ReadApplied(dir); v != "" || err != nil {
+		t.Fatalf("nothing applied yet: %q %v", v, err)
+	}
+	if err := WriteApplied(dir, "abc123"); err != nil {
+		t.Fatal(err)
+	}
+	if v, err := ReadApplied(dir); v != "abc123" || err != nil {
+		t.Fatalf("got %q %v", v, err)
+	}
+}

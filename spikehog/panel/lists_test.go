@@ -1,0 +1,163 @@
+package panel
+
+import (
+	"net/http"
+	"os"
+	"path/filepath"
+	"reflect"
+	"testing"
+	"time"
+)
+
+const listsConfig = `
+blocking:
+  denylists:
+    adult: [https://example.com/nsfw.txt]
+    threats: [https://example.com/tif.txt]
+    ads:
+      - https://example.com/pro.txt
+      - /app/config/denylist.txt
+  clientGroupsBlock:
+    default: [ads, threats]
+    spikehog-kids: [ads, threats, adult]
+  loading:
+    refreshPeriod: 6h
+`
+
+func TestReadListConfig(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.yml")
+
+	lc, err := ReadListConfig(path)
+	if err != nil || lc.Denylists != nil || lc.RefreshPeriod != defaultRefreshPeriod {
+		t.Fatalf("missing file: got %+v, %v", lc, err)
+	}
+
+	if err := os.WriteFile(path, []byte("blocking:\n  loading:\n    refreshPeriod: 90\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if lc, err = ReadListConfig(path); err != nil || lc.RefreshPeriod != 90*time.Minute {
+		t.Fatalf("a bare number is minutes: got %+v, %v", lc, err)
+	}
+}
+
+func TestListGroups(t *testing.T) {
+	entries := 236632
+	lc := ListConfig{
+		Denylists: map[string][]string{
+			"adult": {"a"}, "threats": {"t"}, "ads": {"p", "f"},
+		},
+		ClientGroups: map[string][]string{"default": {"ads", "threats"}, "spikehog-kids": {"ads", "adult"}},
+	}
+
+	got := listGroups(lc, ListCounts{Denylist: map[string]int{"ads": entries}})
+	want := []ListGroup{
+		{Name: "ads", Sources: []string{"p", "f"}, Entries: &entries, Everyone: true, Kids: true},
+		{Name: "threats", Sources: []string{"t"}, Everyone: true},
+		{Name: "adult", Sources: []string{"a"}, Kids: true},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %+v, want %+v", got, want)
+	}
+
+	// without clientGroupsBlock Blocky blocks every group for everyone
+	lc.ClientGroups = nil
+	for _, g := range listGroups(lc, ListCounts{}) {
+		if !g.Everyone || g.Kids || g.Entries != nil {
+			t.Fatalf("got %+v", g)
+		}
+	}
+}
+
+func TestListsEndpoint(t *testing.T) {
+	h := newHarness(t)
+
+	res, _ := h.do(http.MethodGet, "/api/lists", "")
+	expectStatus(t, res, http.StatusUnauthorized)
+
+	res, _ = h.do(http.MethodPost, "/api/setup", `{"password":"correct horse battery"}`)
+	expectStatus(t, res, http.StatusCreated)
+
+	if err := os.WriteFile(filepath.Join(h.cfg.ConfigDir, "config.yml"), []byte(listsConfig), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// statistics off: the groups without sizes
+	res, body := h.do(http.MethodGet, "/api/lists", "")
+	expectStatus(t, res, http.StatusOK)
+
+	groups, _ := body["groups"].([]any)
+	if len(groups) != 3 || body["refreshPeriodSec"] != float64(6*3600) {
+		t.Fatalf("got %v", body)
+	}
+	if first, _ := groups[0].(map[string]any); first["name"] != "ads" || first["entries"] != nil {
+		t.Fatalf("got %v", first)
+	}
+
+	h.blocky.mu.Lock()
+	h.blocky.stats = true
+	h.blocky.mu.Unlock()
+
+	_, body = h.do(http.MethodGet, "/api/lists", "")
+	groups, _ = body["groups"].([]any)
+	if first, _ := groups[0].(map[string]any); first["entries"] != float64(236632) {
+		t.Fatalf("got %v", first)
+	}
+	if threats, _ := groups[1].(map[string]any); threats["name"] != "threats" || threats["entries"] != 0.0 {
+		t.Fatalf("an empty group has 0 entries, got %v", threats)
+	}
+}
+
+func TestListsRefreshRunsInTheBackground(t *testing.T) {
+	h := newHarness(t)
+
+	res, _ := h.do(http.MethodPost, "/api/setup", `{"password":"correct horse battery"}`)
+	expectStatus(t, res, http.StatusCreated)
+
+	res, body := h.do(http.MethodPost, "/api/lists/refresh", "{}")
+	expectStatus(t, res, http.StatusAccepted)
+	if body["running"] != true {
+		t.Fatalf("got %v", body)
+	}
+
+	refresh := waitRefreshed(t, h)
+	if refresh["failed"] != false || refresh["finishedAt"] == nil {
+		t.Fatalf("got %v", refresh)
+	}
+
+	h.blocky.mu.Lock()
+	h.blocky.refreshFails = true
+	h.blocky.mu.Unlock()
+
+	res, _ = h.do(http.MethodPost, "/api/lists/refresh", "{}")
+	expectStatus(t, res, http.StatusAccepted)
+
+	if refresh := waitRefreshed(t, h); refresh["failed"] != true {
+		t.Fatalf("got %v", refresh)
+	}
+
+	h.blocky.mu.Lock()
+	defer h.blocky.mu.Unlock()
+
+	if h.blocky.refreshes != 2 {
+		t.Fatalf("Blocky got %d refreshes, want 2", h.blocky.refreshes)
+	}
+}
+
+func waitRefreshed(t *testing.T, h *harness) map[string]any {
+	t.Helper()
+
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		_, body := h.do(http.MethodGet, "/api/lists", "")
+		if refresh, _ := body["refresh"].(map[string]any); refresh["running"] == false {
+			return refresh
+		}
+
+		time.Sleep(20 * time.Millisecond)
+	}
+
+	t.Fatal("the refresh did not finish")
+
+	return nil
+}

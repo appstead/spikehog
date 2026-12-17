@@ -1,0 +1,192 @@
+// The panel API: JSON under /api; errors are { error, message } and the UI branches on `error` only.
+
+/** Error codes the panel sends, plus `network` (no answer) and `unexpected` (an answer we cannot read). */
+export type ErrorCode =
+  | 'unauthorized'
+  | 'setup_required'
+  | 'already_set_up'
+  | 'weak_password'
+  | 'wrong_password'
+  | 'locked'
+  | 'bad_duration'
+  | 'blocky_unavailable'
+  | 'stats_disabled'
+  | 'querylog_unavailable'
+  | 'bad_filter'
+  | 'bad_domain'
+  | 'too_broad'
+  | 'bad_action'
+  | 'too_many_rules'
+  | 'rule_not_found'
+  | 'read_only_rule'
+  | 'bad_name'
+  | 'bad_kind'
+  | 'bad_profile'
+  | 'device_not_found'
+  | 'config_unreadable'
+  | 'bad_settings'
+  | 'bad_upstream'
+  | 'bad_backup'
+  | 'too_large'
+  | 'cross_origin'
+  | 'json_required'
+  | 'bad_request'
+  | 'not_found'
+  | 'internal'
+  | 'network'
+  | 'unexpected';
+
+const knownCodes: ReadonlySet<string> = new Set<ErrorCode>([
+  'unauthorized', 'setup_required', 'already_set_up', 'weak_password', 'wrong_password', 'locked',
+  'bad_duration', 'blocky_unavailable', 'stats_disabled', 'querylog_unavailable', 'bad_filter', 'bad_domain',
+  'too_broad', 'bad_action', 'too_many_rules', 'rule_not_found', 'read_only_rule', 'bad_name', 'bad_kind',
+  'bad_profile', 'device_not_found', 'config_unreadable', 'bad_settings', 'bad_upstream', 'bad_backup',
+  'too_large', 'cross_origin', 'json_required', 'bad_request', 'not_found', 'internal', 'network', 'unexpected',
+]);
+
+function isErrorCode(v: string): v is ErrorCode {
+  return knownCodes.has(v);
+}
+
+export class ApiError extends Error {
+  constructor(
+    readonly code: ErrorCode,
+    readonly status: number,
+    /** The whole error body, for fields some codes carry (attemptsLeft, retryAfterSec). */
+    readonly body: Readonly<Record<string, unknown>>,
+  ) {
+    super(`panel API: ${code} (${String(status)})`);
+    this.name = 'ApiError';
+  }
+}
+
+export function isRecord(v: unknown): v is Record<string, unknown> {
+  return typeof v === 'object' && v !== null && !Array.isArray(v);
+}
+
+let unauthorizedHandler: (() => void) | null = null;
+
+/** Called when a request finds the session gone (expired, or the password was reset). */
+export function onUnauthorized(handler: (() => void) | null): void {
+  unauthorizedHandler = handler;
+}
+
+type Method = 'GET' | 'POST' | 'PUT' | 'DELETE';
+
+/** Sends a request and returns the parsed JSON body (null for 204), or throws ApiError. */
+export async function request(method: Method, path: string, body?: unknown): Promise<unknown> {
+  const init: RequestInit = { method, credentials: 'same-origin', headers: { Accept: 'application/json' } };
+  if (body !== undefined) {
+    init.headers = { Accept: 'application/json', 'Content-Type': 'application/json' };
+    init.body = JSON.stringify(body);
+  }
+
+  let res: Response;
+  try {
+    res = await fetch(path, init);
+  } catch {
+    throw new ApiError('network', 0, {});
+  }
+
+  if (res.status === 204) {
+    return null;
+  }
+
+  let data: unknown;
+  try {
+    data = await res.json();
+  } catch {
+    throw new ApiError('unexpected', res.status, {});
+  }
+
+  if (res.ok) {
+    return data;
+  }
+
+  const errBody = isRecord(data) ? data : {};
+  const raw = typeof errBody.error === 'string' ? errBody.error : '';
+  const code: ErrorCode = isErrorCode(raw) ? raw : 'unexpected';
+
+  if (code === 'unauthorized') {
+    unauthorizedHandler?.();
+  }
+
+  throw new ApiError(code, res.status, errBody);
+}
+
+/** Reads a field of an API object, failing loudly on a contract mismatch. */
+export function field<T>(o: Record<string, unknown>, key: string, check: (v: unknown) => v is T): T {
+  const v = o[key];
+  if (!check(v)) {
+    throw new ApiError('unexpected', 200, { field: key });
+  }
+
+  return v;
+}
+
+export const isBool = (v: unknown): v is boolean => typeof v === 'boolean';
+export const isNumber = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+export const isString = (v: unknown): v is string => typeof v === 'string';
+
+/** An optional number: absent or null gives null. */
+export function optionalNumber(o: Record<string, unknown>, key: string): number | null {
+  const v = o[key];
+
+  return v === undefined || v === null ? null : field(o, key, isNumber);
+}
+
+export function asRecord(v: unknown): Record<string, unknown> {
+  if (!isRecord(v)) {
+    throw new ApiError('unexpected', 200, {});
+  }
+
+  return v;
+}
+
+/** An optional string: absent, null or empty gives null. */
+export function optionalString(o: Record<string, unknown>, key: string): string | null {
+  const v = o[key];
+
+  return v === undefined || v === null || v === '' ? null : field(o, key, isString);
+}
+
+/** A list field; Go sends a nil slice as null, which is an empty list. */
+export function listField<T>(o: Record<string, unknown>, key: string, parse: (v: unknown) => T): T[] {
+  const v = o[key];
+  if (v === undefined || v === null) {
+    return [];
+  }
+  if (!Array.isArray(v)) {
+    throw new ApiError('unexpected', 200, { field: key });
+  }
+
+  return v.map(parse);
+}
+
+/** An RFC 3339 time as epoch milliseconds. */
+export function timeField(o: Record<string, unknown>, key: string): number {
+  const ms = Date.parse(field(o, key, isString));
+  if (Number.isNaN(ms)) {
+    throw new ApiError('unexpected', 200, { field: key });
+  }
+
+  return ms;
+}
+
+/** An optional RFC 3339 time: absent gives null. */
+export function optionalTime(o: Record<string, unknown>, key: string): number | null {
+  return o[key] === undefined || o[key] === null ? null : timeField(o, key);
+}
+
+/** One of a closed set of strings. */
+export function oneOf<T extends string>(values: readonly T[]): (v: unknown) => v is T {
+  return (v: unknown): v is T => typeof v === 'string' && (values as readonly string[]).includes(v);
+}
+
+export function asString(v: unknown): string {
+  if (!isString(v)) {
+    throw new ApiError('unexpected', 200, {});
+  }
+
+  return v;
+}

@@ -1,0 +1,49 @@
+import { ApiError } from '../api/client';
+
+/** The Ukrainian text for a failure the screen has no special handling for. */
+export function errorText(err: unknown): string {
+  if (!(err instanceof ApiError)) {
+    return 'Щось пішло не так. Оновіть сторінку.';
+  }
+
+  switch (err.code) {
+    case 'network':
+      return 'Немає зв’язку з spikehog. Перевірте, що пристрій увімкнений і в тій самій мережі.';
+    case 'blocky_unavailable':
+      return 'DNS-сервер spikehog не відповідає. Панель працює, але змінити захист зараз не вийде.';
+    case 'unauthorized':
+      return 'Сесія завершилась. Увійдіть знову.';
+    case 'cross_origin':
+    case 'json_required':
+    case 'bad_request':
+    case 'not_found':
+    case 'unexpected':
+      return 'Панель відповіла неочікувано. Оновіть сторінку — можливо, spikehog щойно оновився.';
+    case 'setup_required':
+    case 'already_set_up':
+    case 'weak_password':
+    case 'wrong_password':
+    case 'locked':
+    case 'bad_duration':
+    case 'stats_disabled':
+    case 'querylog_unavailable':
+    case 'bad_filter':
+    case 'bad_domain':
+    case 'too_broad':
+    case 'bad_action':
+    case 'too_many_rules':
+    case 'rule_not_found':
+    case 'read_only_rule':
+    case 'bad_name':
+    case 'bad_kind':
+    case 'bad_profile':
+    case 'device_not_found':
+    case 'config_unreadable':
+    case 'bad_settings':
+    case 'bad_upstream':
+    case 'bad_backup':
+    case 'too_large':
+    case 'internal':
+      return 'Не вдалося виконати дію. Спробуйте ще раз.';
+  }
+}

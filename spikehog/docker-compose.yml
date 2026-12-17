@@ -1,0 +1,41 @@
+# spikehog — run with:  docker compose up -d
+#
+# Two containers from one image: the DNS server (Blocky) and the web panel. They share the data volume.
+# Host networking lets spikehog see each device's real IP address, so the query log and per-device rules
+# work. It needs port 53 (DNS) and 8080 (panel) free on the host; install.sh checks port 53 and frees it
+# from systemd-resolved if needed.
+services:
+  spikehog:
+    image: ${SPIKEHOG_IMAGE:-ghcr.io/appstead/spikehog:latest}
+    container_name: spikehog
+    network_mode: host
+    restart: unless-stopped
+    environment:
+      TZ: ${TZ:-UTC}
+    volumes:
+      # config.yml, allowlist.txt, denylist.txt — edit them here, then: docker compose restart
+      - ./config:/app/config:ro
+      # query log, cached copies of the blocklists, panel state
+      - spikehog-data:/app/data
+
+  # Web panel on http://<this machine>:8080. DNS keeps working if it stops.
+  panel:
+    image: ${SPIKEHOG_IMAGE:-ghcr.io/appstead/spikehog:latest}
+    container_name: spikehog-panel
+    network_mode: host
+    restart: unless-stopped
+    entrypoint: ["/app/spikehog-panel"]
+    environment:
+      TZ: ${TZ:-UTC}
+    volumes:
+      # read-only: the panel shows the rules in allowlist.txt and denylist.txt
+      - ./config:/app/config:ro
+      - spikehog-data:/app/data
+    healthcheck:
+      test: ["CMD", "/app/spikehog-panel", "healthcheck"]
+      interval: 30s
+      timeout: 3s
+      start_period: 10s
+
+volumes:
+  spikehog-data:

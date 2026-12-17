@@ -1,0 +1,699 @@
+package panel
+
+import (
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"net"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/0xERR0R/blocky/spikehog/rulefile"
+)
+
+// DeviceKind is the kind of device the user picked; the UI shows an icon for it.
+type DeviceKind string
+
+const (
+	KindPhone   DeviceKind = "phone"
+	KindTablet  DeviceKind = "tablet"
+	KindLaptop  DeviceKind = "laptop"
+	KindDesktop DeviceKind = "desktop"
+	KindTV      DeviceKind = "tv"
+	KindConsole DeviceKind = "console"
+	KindSpeaker DeviceKind = "speaker"
+	KindCamera  DeviceKind = "camera"
+	KindIoT     DeviceKind = "iot"
+	KindOther   DeviceKind = "other"
+)
+
+func (k DeviceKind) valid() bool {
+	switch k {
+	case "", KindPhone, KindTablet, KindLaptop, KindDesktop, KindTV, KindConsole, KindSpeaker, KindCamera,
+		KindIoT, KindOther:
+		return true
+	default:
+		return false
+	}
+}
+
+// Profile decides what a device gets beyond the network's defaults.
+type Profile string
+
+const (
+	ProfileStandard Profile = "standard"
+	// ProfileKids adds the kids client groups (18+ list) and safe search; see rulefile.ProfileKids.
+	ProfileKids Profile = "kids"
+)
+
+func (p Profile) valid() bool {
+	return p == ProfileStandard || p == ProfileKids
+}
+
+const (
+	maxDevices        = 1000
+	macLen            = 6  // bytes; neigh keeps only 6-byte (EUI-48) addresses
+	maxDeviceNameLen  = 40 // runes
+	maxDeviceAddrs    = 16 // IPv6 privacy addresses rotate daily
+	devicesFileVer    = 1
+	deviceIDBytes     = 6
+	onlineWindow      = 10 * time.Minute
+	newDeviceWindow   = 24 * time.Hour
+	listedDeviceAge   = 30 * 24 * time.Hour
+	deviceAddrAge     = 7 * 24 * time.Hour
+	lastSeenPersistAt = 5 * time.Minute // lastSeen is saved only when it moved this much, to spare SD cards
+)
+
+var (
+	ErrDeviceNotFound   = errors.New("no such device")
+	ErrBadDeviceName    = fmt.Errorf("a name is up to %d characters, without control characters", maxDeviceNameLen)
+	ErrBadDeviceKind    = errors.New("unknown device kind")
+	ErrBadDeviceProfile = errors.New("unknown profile")
+)
+
+// storedDevice is one device the panel has seen: one MAC address when the neighbour table knew it, with
+// every address it used lately (IPv4 and IPv6). Without a MAC address it is one IP address.
+type storedDevice struct {
+	ID        string               `json:"id"`
+	MAC       string               `json:"mac,omitempty"`
+	Addresses map[string]time.Time `json:"addresses"` // address → last seen there
+	Name      string               `json:"name,omitempty"`
+	Kind      DeviceKind           `json:"kind,omitempty"`
+	Profile   Profile              `json:"profile,omitempty"`
+	FirstSeen time.Time            `json:"firstSeen"`
+	LastSeen  time.Time            `json:"lastSeen"`
+}
+
+// IP is the address to show: the IPv4 address seen last, else the address seen last.
+func (d *storedDevice) IP() string {
+	var best, best4 string
+
+	var at, at4 time.Time
+
+	for addr, seen := range d.Addresses {
+		if seen.After(at) || best == "" {
+			best, at = addr, seen
+		}
+
+		if a, err := netip.ParseAddr(addr); err == nil && a.Is4() && (seen.After(at4) || best4 == "") {
+			best4, at4 = addr, seen
+		}
+	}
+
+	if best4 != "" {
+		return best4
+	}
+
+	return best
+}
+
+func (d *storedDevice) profile() Profile {
+	if d.Profile == "" {
+		return ProfileStandard
+	}
+
+	return d.Profile
+}
+
+func (d *storedDevice) clone() storedDevice {
+	c := *d
+	c.Addresses = maps.Clone(d.Addresses)
+
+	return c
+}
+
+type devicesFile struct {
+	Version int                      `json:"version"`
+	Devices map[string]*storedDevice `json:"devices"`
+}
+
+// Sighting is an address's activity in the query log, with its MAC address when the neighbour table has it.
+type Sighting struct {
+	IP, MAC     string
+	First, Last time.Time
+}
+
+// Devices remembers the devices seen on the network and what the user set for them.
+type Devices struct {
+	path string
+	now  func() time.Time
+	max  int
+
+	mu      sync.Mutex
+	devices map[string]*storedDevice // by ID
+	saved   map[string]time.Time     // LastSeen as last written, by ID
+}
+
+// LoadDevices reads devices.json from dir; a missing file means no devices yet.
+func LoadDevices(dir string) (*Devices, error) {
+	d := &Devices{
+		path: filepath.Join(dir, "devices.json"), now: time.Now, max: maxDevices,
+		devices: map[string]*storedDevice{}, saved: map[string]time.Time{},
+	}
+
+	raw, err := os.ReadFile(d.path)
+	if errors.Is(err, os.ErrNotExist) {
+		return d, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read %s: %w", d.path, err)
+	}
+
+	var f devicesFile
+	if err := json.Unmarshal(raw, &f); err != nil {
+		return nil, fmt.Errorf("parse %s: %w", d.path, err)
+	}
+
+	for id, dev := range f.Devices {
+		dev.ID = id
+		if dev.Addresses == nil {
+			dev.Addresses = map[string]time.Time{}
+		}
+
+		d.devices[id] = dev
+		d.saved[id] = dev.LastSeen
+	}
+
+	return d, nil
+}
+
+// Observe records sightings and saves the file when something worth keeping changed.
+func (d *Devices) Observe(sightings []Sighting) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
+	dirty := false
+
+	for _, s := range sightings {
+		changed, err := d.observe(s)
+		if err != nil {
+			return err
+		}
+
+		dirty = dirty || changed
+	}
+
+	if d.prune() {
+		dirty = true
+	}
+
+	if !dirty {
+		return nil
+	}
+
+	return d.save()
+}
+
+// observe updates or creates the device for s and reports whether the file must be written.
+func (d *Devices) observe(s Sighting) (bool, error) {
+	dirty := false
+	dev := d.byMAC(s.MAC)
+	owner := d.owner(s.IP)
+
+	switch {
+	case s.MAC == "":
+		dev = owner
+	case owner != nil && owner.MAC == "" && dev == nil:
+		// the MAC address became known for a device so far known by its address
+		owner.MAC, dev, dirty = s.MAC, owner, true
+	case owner != nil && owner.MAC == "" && dev != owner:
+		d.merge(dev, owner)
+
+		dirty = true
+	}
+
+	if dev == nil {
+		id, err := newDeviceID()
+		if err != nil {
+			return false, err
+		}
+
+		dev = &storedDevice{ID: id, MAC: s.MAC, Addresses: map[string]time.Time{}, FirstSeen: s.First}
+		d.devices[id] = dev
+		dirty = true
+	}
+
+	if seen, ok := dev.Addresses[s.IP]; !ok {
+		dev.Addresses[s.IP] = s.Last
+		dirty = true
+	} else if s.Last.After(seen) {
+		dev.Addresses[s.IP] = s.Last
+	}
+
+	if s.First.Before(dev.FirstSeen) {
+		dev.FirstSeen = s.First
+		dirty = true
+	}
+
+	if s.Last.After(dev.LastSeen) {
+		dev.LastSeen = s.Last
+		dirty = dirty || s.Last.Sub(d.saved[dev.ID]) >= lastSeenPersistAt
+	}
+
+	return d.trimAddresses(dev) || dirty, nil
+}
+
+// merge folds a device known by its address only into the same device known by its MAC address.
+func (d *Devices) merge(into, from *storedDevice) {
+	if into.Name == "" {
+		into.Name, into.Kind = from.Name, from.Kind
+	}
+	if into.Profile == "" {
+		into.Profile = from.Profile
+	}
+	if from.FirstSeen.Before(into.FirstSeen) {
+		into.FirstSeen = from.FirstSeen
+	}
+	if from.LastSeen.After(into.LastSeen) {
+		into.LastSeen = from.LastSeen
+	}
+
+	for addr, seen := range from.Addresses {
+		if seen.After(into.Addresses[addr]) {
+			into.Addresses[addr] = seen
+		}
+	}
+
+	delete(d.devices, from.ID)
+	delete(d.saved, from.ID)
+}
+
+// trimAddresses drops addresses unused for deviceAddrAge and keeps the maxDeviceAddrs seen last.
+func (d *Devices) trimAddresses(dev *storedDevice) bool {
+	cutoff := dev.LastSeen.Add(-deviceAddrAge)
+	changed := false
+
+	for addr, seen := range dev.Addresses {
+		if seen.Before(cutoff) && len(dev.Addresses) > 1 {
+			delete(dev.Addresses, addr)
+			changed = true
+		}
+	}
+
+	if len(dev.Addresses) <= maxDeviceAddrs {
+		return changed
+	}
+
+	addrs := slices.SortedFunc(maps.Keys(dev.Addresses), func(a, b string) int {
+		return dev.Addresses[b].Compare(dev.Addresses[a])
+	})
+	for _, addr := range addrs[maxDeviceAddrs:] {
+		delete(dev.Addresses, addr)
+	}
+
+	return true
+}
+
+func (d *Devices) byMAC(mac string) *storedDevice {
+	if mac == "" {
+		return nil
+	}
+
+	for _, dev := range d.devices {
+		if dev.MAC == mac {
+			return dev
+		}
+	}
+
+	return nil
+}
+
+// owner returns the device seen at addr most recently: a reused address belongs to its newest device.
+func (d *Devices) owner(addr string) *storedDevice {
+	var (
+		best *storedDevice
+		at   time.Time
+	)
+
+	for _, dev := range d.devices {
+		if seen, ok := dev.Addresses[addr]; ok && (best == nil || seen.After(at)) {
+			best, at = dev, seen
+		}
+	}
+
+	return best
+}
+
+// prune drops the unnamed standard devices seen longest ago while there are more than d.max.
+func (d *Devices) prune() bool {
+	if len(d.devices) <= d.max {
+		return false
+	}
+
+	var ids []string
+
+	for id, dev := range d.devices {
+		if dev.Name == "" && dev.profile() == ProfileStandard {
+			ids = append(ids, id)
+		}
+	}
+
+	slices.SortFunc(ids, func(a, b string) int { return d.devices[a].LastSeen.Compare(d.devices[b].LastSeen) })
+
+	for _, id := range ids {
+		if len(d.devices) <= d.max {
+			break
+		}
+
+		delete(d.devices, id)
+		delete(d.saved, id)
+	}
+
+	return true
+}
+
+// DeviceSettings are what the user sets for a device.
+type DeviceSettings struct {
+	Name    string
+	Kind    DeviceKind
+	Profile Profile
+}
+
+// normalized trims the name and fills in the standard profile, or says which setting is invalid.
+func (set DeviceSettings) normalized() (DeviceSettings, error) {
+	set.Name = strings.TrimSpace(set.Name)
+	if set.Profile == "" {
+		set.Profile = ProfileStandard
+	}
+
+	switch {
+	case utf8.RuneCountInString(set.Name) > maxDeviceNameLen || strings.ContainsFunc(set.Name, unicode.IsControl):
+		return set, ErrBadDeviceName
+	case !set.Kind.valid():
+		return set, ErrBadDeviceKind
+	case !set.Profile.valid():
+		return set, ErrBadDeviceProfile
+	}
+
+	return set, nil
+}
+
+// Update replaces the settings of a device. An empty name removes the name; an empty profile is standard.
+func (d *Devices) Update(id string, set DeviceSettings) (storedDevice, error) {
+	set, err := set.normalized()
+	if err != nil {
+		return storedDevice{}, err
+	}
+
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
+	dev, ok := d.devices[id]
+	if !ok {
+		return storedDevice{}, ErrDeviceNotFound
+	}
+
+	old := dev.clone()
+	dev.Name, dev.Kind, dev.Profile = set.Name, set.Kind, set.Profile
+
+	if err := d.save(); err != nil {
+		*dev = old
+
+		return storedDevice{}, err
+	}
+
+	return dev.clone(), nil
+}
+
+// BackupDevice is a device in a backup: what the user set for it, and where it was seen.
+type BackupDevice struct {
+	MAC       string               `json:"mac,omitempty"`
+	Addresses map[string]time.Time `json:"addresses,omitempty"`
+	Name      string               `json:"name,omitempty"`
+	Kind      DeviceKind           `json:"kind,omitempty"`
+	Profile   Profile              `json:"profile,omitempty"`
+	FirstSeen time.Time            `json:"firstSeen,omitzero"`
+	LastSeen  time.Time            `json:"lastSeen,omitzero"`
+}
+
+// ErrBadDeviceAddress is a backup device without a valid MAC address or IP address.
+var ErrBadDeviceAddress = fmt.Errorf("a device needs a valid MAC address or 1..%d IP addresses", maxDeviceAddrs)
+
+// Customized returns the devices the user named, typed or gave a profile; the rest find themselves again.
+func (d *Devices) Customized() []BackupDevice {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
+	var out []BackupDevice
+
+	for _, dev := range d.devices {
+		if dev.Name == "" && dev.Kind == "" && dev.profile() == ProfileStandard {
+			continue
+		}
+
+		out = append(out, BackupDevice{
+			MAC: dev.MAC, Addresses: maps.Clone(dev.Addresses), Name: dev.Name, Kind: dev.Kind,
+			Profile: dev.profile(), FirstSeen: dev.FirstSeen, LastSeen: dev.LastSeen,
+		})
+	}
+
+	slices.SortFunc(out, func(a, b BackupDevice) int {
+		return strings.Compare(a.Name+"\x00"+a.MAC, b.Name+"\x00"+b.MAC)
+	})
+
+	return out
+}
+
+// Import applies the settings of backup devices: to the device with the same MAC address (a device known
+// by its address only: the same address), else to a new device. Other devices keep theirs. Nothing
+// changes when a device is invalid or the file cannot be written.
+func (d *Devices) Import(in []BackupDevice) error {
+	if len(in) > d.max {
+		return fmt.Errorf("at most %d devices", d.max)
+	}
+
+	devs := make([]storedDevice, 0, len(in))
+
+	for _, b := range in {
+		dev, err := b.stored()
+		if err != nil {
+			return err
+		}
+
+		devs = append(devs, dev)
+	}
+
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
+	old, oldSaved := d.cloneAll(), maps.Clone(d.saved)
+
+	for i := range devs {
+		if err := d.importOne(&devs[i]); err != nil {
+			d.devices, d.saved = old, oldSaved
+
+			return err
+		}
+	}
+
+	d.prune()
+
+	if err := d.save(); err != nil {
+		d.devices, d.saved = old, oldSaved
+
+		return err
+	}
+
+	return nil
+}
+
+// stored validates b and returns it as a device without an ID.
+func (b BackupDevice) stored() (storedDevice, error) {
+	set, err := DeviceSettings{Name: b.Name, Kind: b.Kind, Profile: b.Profile}.normalized()
+	if err != nil {
+		return storedDevice{}, err
+	}
+
+	dev := storedDevice{
+		Addresses: map[string]time.Time{}, Name: set.Name, Kind: set.Kind, Profile: set.Profile,
+		FirstSeen: b.FirstSeen.UTC(), LastSeen: b.LastSeen.UTC(),
+	}
+
+	if dev.FirstSeen.IsZero() {
+		dev.FirstSeen = dev.LastSeen
+	}
+
+	if b.MAC != "" {
+		hw, err := net.ParseMAC(b.MAC)
+		if err != nil || len(hw) != macLen {
+			return storedDevice{}, ErrBadDeviceAddress
+		}
+
+		dev.MAC = hw.String()
+	}
+
+	if len(b.Addresses) > maxDeviceAddrs || (dev.MAC == "" && len(b.Addresses) == 0) {
+		return storedDevice{}, ErrBadDeviceAddress
+	}
+
+	for addr, seen := range b.Addresses {
+		a, err := netip.ParseAddr(addr)
+		if err != nil {
+			return storedDevice{}, ErrBadDeviceAddress
+		}
+
+		dev.Addresses[a.Unmap().String()] = seen.UTC()
+	}
+
+	return dev, nil
+}
+
+// importOne gives dev's settings to the device it is, or adds it. Callers hold d.mu.
+func (d *Devices) importOne(dev *storedDevice) error {
+	same := d.byMAC(dev.MAC)
+
+	if dev.MAC == "" {
+		for _, addr := range slices.Sorted(maps.Keys(dev.Addresses)) {
+			if o := d.owner(addr); o != nil && o.MAC == "" {
+				same = o
+
+				break
+			}
+		}
+	}
+
+	if same != nil {
+		same.Name, same.Kind, same.Profile = dev.Name, dev.Kind, dev.Profile
+
+		return nil
+	}
+
+	id, err := newDeviceID()
+	if err != nil {
+		return err
+	}
+
+	dev.ID = id
+	d.devices[id] = dev
+	d.saved[id] = dev.LastSeen
+
+	return nil
+}
+
+// cloneAll copies every device, for a rollback. Callers hold d.mu.
+func (d *Devices) cloneAll() map[string]*storedDevice {
+	out := make(map[string]*storedDevice, len(d.devices))
+	for id, dev := range d.devices {
+		c := dev.clone()
+		out[id] = &c
+	}
+
+	return out
+}
+
+// NamesByIP maps IP addresses to device names, for the journal. An address belongs to the device seen
+// at it most recently, so a reused address does not carry the old device's name.
+func (d *Devices) NamesByIP() map[string]string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
+	out := map[string]string{}
+
+	for addr, dev := range d.owners() {
+		if dev.Name != "" {
+			out[addr] = dev.Name
+		}
+	}
+
+	return out
+}
+
+// owners maps every known address to the device seen at it most recently. Callers hold d.mu.
+func (d *Devices) owners() map[string]*storedDevice {
+	out := map[string]*storedDevice{}
+
+	for _, dev := range d.devices {
+		for addr, seen := range dev.Addresses {
+			if cur, ok := out[addr]; !ok || seen.After(cur.Addresses[addr]) {
+				out[addr] = dev
+			}
+		}
+	}
+
+	return out
+}
+
+// ProfileEntries lists the clients rulesresolver gives a non-standard profile: a device by its MAC
+// address, or by the addresses it owns when its MAC address is unknown.
+func (d *Devices) ProfileEntries() []rulefile.ProfileEntry {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
+	var out []rulefile.ProfileEntry
+
+	for addr, dev := range d.owners() {
+		if dev.profile() == ProfileKids && dev.MAC == "" {
+			out = append(out, rulefile.ProfileEntry{Profile: rulefile.ProfileKids, Client: addr})
+		}
+	}
+
+	for _, dev := range d.devices {
+		if dev.profile() == ProfileKids && dev.MAC != "" {
+			out = append(out, rulefile.ProfileEntry{Profile: rulefile.ProfileKids, Client: dev.MAC})
+		}
+	}
+
+	slices.SortFunc(out, func(a, b rulefile.ProfileEntry) int { return strings.Compare(a.Client, b.Client) })
+
+	return out
+}
+
+// Snapshot returns the devices seen within listedDeviceAge, named, or with a profile, and which device
+// owns each address.
+func (d *Devices) Snapshot() ([]storedDevice, map[string]string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
+	cutoff := d.now().Add(-listedDeviceAge)
+	out := make([]storedDevice, 0, len(d.devices))
+
+	for _, dev := range d.devices {
+		if dev.Name != "" || dev.profile() != ProfileStandard || dev.LastSeen.After(cutoff) {
+			out = append(out, dev.clone())
+		}
+	}
+
+	owners := map[string]string{}
+	for addr, dev := range d.owners() {
+		owners[addr] = dev.ID
+	}
+
+	return out, owners
+}
+
+// save writes devices.json. Callers hold d.mu.
+func (d *Devices) save() error {
+	raw, err := json.MarshalIndent(devicesFile{Version: devicesFileVer, Devices: d.devices}, "", "  ")
+	if err != nil {
+		return fmt.Errorf("encode devices: %w", err)
+	}
+
+	if err := writeFileAtomic(d.path, raw, secretFileMode); err != nil {
+		return err
+	}
+
+	for id, dev := range d.devices {
+		d.saved[id] = dev.LastSeen
+	}
+
+	return nil
+}
+
+func newDeviceID() (string, error) {
+	buf := make([]byte, deviceIDBytes)
+	if _, err := rand.Read(buf); err != nil {
+		return "", fmt.Errorf("device id: %w", err)
+	}
+
+	return hex.EncodeToString(buf), nil
+}

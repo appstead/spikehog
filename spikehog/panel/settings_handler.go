@@ -1,0 +1,380 @@
+package panel
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"os"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/0xERR0R/blocky/config"
+	"github.com/0xERR0R/blocky/spikehog/blockyconf"
+)
+
+// Providers the settings screen offers; any other default upstream group is "custom".
+const (
+	ProviderSecure     = "secure"
+	ProviderCloudflare = "cloudflare"
+	ProviderGoogle     = "google"
+	ProviderCustom     = "custom"
+)
+
+// presets are the providers with a fixed server list.
+func presets() map[string][]string {
+	return map[string][]string{
+		ProviderSecure:     {"https://dns.quad9.net/dns-query", "https://security.cloudflare-dns.com/dns-query"},
+		ProviderCloudflare: {"https://cloudflare-dns.com/dns-query"},
+		ProviderGoogle:     {"https://dns.google/dns-query"},
+	}
+}
+
+const (
+	blockTypeZeroIP   = "zeroIp"
+	blockTypeNXDomain = "nxDomain"
+	blockTypeCustom   = "custom"
+
+	codeBadSettings = "bad_settings"
+	codeBadUpstream = "bad_upstream"
+
+	maxCustomServers   = 4
+	maxServerLength    = 256
+	minRefreshPeriod   = time.Hour
+	maxRefreshPeriod   = 7 * 24 * time.Hour
+	maxLogRetentionDay = 365
+)
+
+// Apply states of the panel's settings.
+const (
+	// ApplyApplied: Blocky runs with the saved settings.
+	ApplyApplied = "applied"
+	// ApplyPending: Blocky is restarting with them.
+	ApplyPending = "pending"
+	// ApplyRejected: Blocky could not run with them and runs on config.yml alone.
+	ApplyRejected = "rejected"
+	// ApplyUnsupported: nothing restarts Blocky (it was not started by spikehog-dns).
+	ApplyUnsupported = "unsupported"
+)
+
+type settingsView struct {
+	Provider string `json:"provider"`
+	// Servers are the default upstreams as Blocky spells them.
+	Servers          []string `json:"servers"`
+	BlockType        string   `json:"blockType"`
+	RefreshPeriodSec int      `json:"refreshPeriodSec"`
+	Rebinding        bool     `json:"rebinding"`
+	Prefetching      bool     `json:"prefetching"`
+	LogRetentionDays uint64   `json:"logRetentionDays"`
+	// LogBytes is the query log's size on disk.
+	LogBytes int64  `json:"logBytes"`
+	Apply    string `json:"apply"`
+}
+
+// settingsChange is a PUT /api/settings body; a missing field keeps its value.
+type settingsChange struct {
+	Provider         *string  `json:"provider,omitempty"`
+	Servers          []string `json:"servers,omitempty"`
+	BlockType        *string  `json:"blockType,omitempty"`
+	RefreshPeriodSec *int     `json:"refreshPeriodSec,omitempty"`
+	Rebinding        *bool    `json:"rebinding,omitempty"`
+	Prefetching      *bool    `json:"prefetching,omitempty"`
+	LogRetentionDays *int     `json:"logRetentionDays,omitempty"`
+}
+
+// settingsStore serializes changes to the panel's settings.yml.
+type settingsStore struct {
+	mu    sync.Mutex
+	paths blockyconf.Paths
+}
+
+// errBadSettings is a change Blocky would not accept; its text is for the log only.
+var errBadSettings = errors.New("invalid settings")
+
+// handleSettings serves GET /api/settings: what Blocky runs with, and whether the panel's settings apply.
+func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
+	settings, err := blockyconf.ReadSettings(s.settings.paths)
+	if err != nil {
+		s.serverError(w, "read settings", err)
+
+		return
+	}
+
+	view, err := s.settingsView(r.Context(), settings)
+	if err != nil {
+		s.log.Error("Server.handleSettings: config.yml with the panel's settings cannot be read", "error", err)
+		writeError(w, http.StatusInternalServerError, "config_unreadable", "config.yml cannot be read")
+
+		return
+	}
+
+	writeJSON(w, http.StatusOK, view)
+}
+
+// handleChangeSettings serves PUT /api/settings: saves the change; spikehog-dns restarts Blocky with it.
+func (s *Server) handleChangeSettings(w http.ResponseWriter, r *http.Request) {
+	var change settingsChange
+	if !readJSON(w, r, &change) {
+		return
+	}
+
+	s.settings.mu.Lock()
+	defer s.settings.mu.Unlock()
+
+	current, err := blockyconf.ReadSettings(s.settings.paths)
+	if err != nil {
+		s.serverError(w, "read settings", err)
+
+		return
+	}
+
+	if _, err := s.loadWith(current); errors.Is(err, errBadSettings) {
+		// edited by hand into something Blocky rejects: the change starts over from config.yml
+		s.log.Warn("Server.handleChangeSettings: the saved settings are invalid and are replaced", "error", err)
+
+		current = nil
+	}
+
+	next, code, err := applyChange(current, change)
+	if err != nil {
+		writeError(w, http.StatusUnprocessableEntity, code, err.Error())
+
+		return
+	}
+
+	if _, err := s.loadWith(next); err != nil {
+		s.log.Warn("Server.handleChangeSettings: Blocky would reject the settings", "error", err)
+		writeError(w, http.StatusUnprocessableEntity, codeBadSettings, "the DNS server cannot run with these settings")
+
+		return
+	}
+
+	if err := writeFileAtomic(s.settings.paths.Settings(), next, secretFileMode); err != nil {
+		s.serverError(w, "write settings", err)
+
+		return
+	}
+
+	s.log.Info("Server.handleChangeSettings: settings saved; the DNS server restarts with them")
+
+	view, err := s.settingsView(r.Context(), next)
+	if err != nil {
+		s.serverError(w, "read the saved settings", err)
+
+		return
+	}
+
+	writeJSON(w, http.StatusOK, view)
+}
+
+// applyChange validates change and returns the new settings file, or the error code and reason.
+func applyChange(current []byte, change settingsChange) ([]byte, string, error) {
+	st, err := blockyconf.ParseSettings(current)
+	if err != nil {
+		// the panel wrote this file; a broken one is replaced rather than kept
+		st = blockyconf.Settings{}
+	}
+
+	if change.Provider != nil {
+		ups, code, err := upstreamsFor(*change.Provider, change.Servers)
+		if err != nil {
+			return nil, code, err
+		}
+
+		st.Upstreams = ups
+	} else if change.Servers != nil {
+		return nil, codeBadSettings, errors.New("servers need provider custom")
+	}
+
+	if change.BlockType != nil {
+		if *change.BlockType != blockTypeZeroIP && *change.BlockType != blockTypeNXDomain {
+			return nil, codeBadSettings, errors.New("blockType must be zeroIp or nxDomain")
+		}
+
+		st.BlockType = *change.BlockType
+	}
+
+	if change.RefreshPeriodSec != nil {
+		d := time.Duration(*change.RefreshPeriodSec) * time.Second
+		if d < minRefreshPeriod || d > maxRefreshPeriod {
+			return nil, codeBadSettings, errors.New("refreshPeriodSec must be between 1 hour and 7 days")
+		}
+
+		st.RefreshPeriod = &d
+	}
+
+	if change.LogRetentionDays != nil {
+		if *change.LogRetentionDays < 1 || *change.LogRetentionDays > maxLogRetentionDay {
+			return nil, codeBadSettings, fmt.Errorf("logRetentionDays must be 1..%d", maxLogRetentionDay)
+		}
+
+		st.LogRetentionDays = change.LogRetentionDays
+	}
+
+	if change.Rebinding != nil {
+		st.Rebinding = change.Rebinding
+	}
+
+	if change.Prefetching != nil {
+		st.Prefetching = change.Prefetching
+	}
+
+	b, err := st.Marshal()
+	if err != nil {
+		return nil, codeBadSettings, err
+	}
+
+	return b, "", nil
+}
+
+func upstreamsFor(provider string, servers []string) ([]string, string, error) {
+	if provider != ProviderCustom {
+		ups, ok := presets()[provider]
+		if !ok || servers != nil {
+			return nil, codeBadSettings, errors.New("unknown provider, or servers without provider custom")
+		}
+
+		return ups, "", nil
+	}
+
+	if len(servers) == 0 || len(servers) > maxCustomServers {
+		return nil, codeBadUpstream, fmt.Errorf("custom needs 1..%d servers", maxCustomServers)
+	}
+
+	out := make([]string, 0, len(servers))
+	for _, srv := range servers {
+		srv = strings.TrimSpace(srv)
+		if srv == "" || len(srv) > maxServerLength {
+			return nil, codeBadUpstream, errors.New("a server address is empty or too long")
+		}
+		if _, err := config.ParseUpstream(srv); err != nil {
+			return nil, codeBadUpstream, fmt.Errorf("server %q: %w", srv, err)
+		}
+
+		out = append(out, srv)
+	}
+
+	return out, "", nil
+}
+
+func (s *Server) loadWith(settings []byte) (*config.Config, error) {
+	userConfig, err := os.ReadFile(s.settings.paths.UserConfig())
+	if err != nil {
+		return nil, fmt.Errorf("read config.yml: %w", err)
+	}
+
+	cfg, err := loadBlockyConfig(userConfig, settings, s.settings.paths.CheckDir())
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", errBadSettings, err)
+	}
+
+	return cfg, nil
+}
+
+// settingsView shows what Blocky runs with. Settings it rejects leave it on config.yml alone, so then the
+// view is config.yml's, and the apply state says so.
+func (s *Server) settingsView(ctx context.Context, settings []byte) (settingsView, error) {
+	cfg, err := s.loadWith(settings)
+	if errors.Is(err, errBadSettings) {
+		s.log.Warn("Server.settingsView: the saved settings are invalid; showing config.yml", "error", err)
+
+		cfg, err = s.loadWith(nil)
+	}
+	if err != nil {
+		return settingsView{}, err
+	}
+
+	servers := make([]string, 0, len(cfg.Upstreams.Groups[upstreamDefaultGroup]))
+	for _, u := range cfg.Upstreams.Groups[upstreamDefaultGroup] {
+		servers = append(servers, u.String())
+	}
+
+	return settingsView{
+		Provider:         providerOf(servers),
+		Servers:          servers,
+		BlockType:        blockTypeOf(cfg.Blocking.BlockType),
+		RefreshPeriodSec: int(max(time.Duration(cfg.Blocking.Loading.RefreshPeriod), 0) / time.Second),
+		Rebinding:        cfg.RebindingProtection.Enable,
+		Prefetching:      cfg.Caching.Prefetching,
+		LogRetentionDays: cfg.QueryLog.LogRetentionDays,
+		LogBytes:         fileSizes(s.cfg.QueryLogPath(), s.cfg.QueryLogPath()+"-wal"),
+		Apply:            s.applyState(ctx, settings),
+	}, nil
+}
+
+const upstreamDefaultGroup = "default"
+
+// providerOf names the provider whose servers are exactly these, in any order.
+func providerOf(servers []string) string {
+	have := slices.Sorted(slices.Values(servers))
+
+	for name, ups := range presets() {
+		want := make([]string, 0, len(ups))
+		for _, u := range ups {
+			parsed, err := config.ParseUpstream(u)
+			if err != nil {
+				continue
+			}
+
+			want = append(want, parsed.String())
+		}
+
+		slices.Sort(want)
+
+		if slices.Equal(have, want) {
+			return name
+		}
+	}
+
+	return ProviderCustom
+}
+
+func blockTypeOf(t string) string {
+	switch {
+	case strings.EqualFold(t, blockTypeZeroIP):
+		return blockTypeZeroIP
+	case strings.EqualFold(t, blockTypeNXDomain):
+		return blockTypeNXDomain
+	default:
+		return blockTypeCustom
+	}
+}
+
+// applyState: applied once Blocky started with these settings and answers again.
+func (s *Server) applyState(ctx context.Context, settings []byte) string {
+	m, ok, err := blockyconf.ReadMarker(s.settings.paths)
+	if err != nil {
+		s.log.Warn("Server.applyState: the DNS server's settings marker cannot be read", "error", err)
+
+		return ApplyPending
+	}
+
+	switch {
+	case !ok:
+		return ApplyUnsupported
+	case m.Hash != blockyconf.Hash(settings):
+		return ApplyPending
+	case m.Rejected:
+		return ApplyRejected
+	}
+
+	if _, err := s.blocky.Status(ctx); err != nil {
+		return ApplyPending
+	}
+
+	return ApplyApplied
+}
+
+func fileSizes(paths ...string) int64 {
+	var total int64
+
+	for _, p := range paths {
+		if fi, err := os.Stat(p); err == nil {
+			total += fi.Size()
+		}
+	}
+
+	return total
+}

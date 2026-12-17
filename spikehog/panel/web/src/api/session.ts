@@ -1,0 +1,62 @@
+import { ApiError, asRecord, field, isBool, isNumber, optionalNumber, request } from './client';
+
+export interface Session {
+  readonly setupRequired: boolean;
+  readonly authenticated: boolean;
+  readonly minPasswordLength: number;
+}
+
+export function parseSession(v: unknown): Session {
+  const o = asRecord(v);
+
+  return {
+    setupRequired: o.setupRequired === undefined ? false : field(o, 'setupRequired', isBool),
+    authenticated: field(o, 'authenticated', isBool),
+    minPasswordLength: field(o, 'minPasswordLength', isNumber),
+  };
+}
+
+export async function getSession(): Promise<Session> {
+  return parseSession(await request('GET', '/api/session'));
+}
+
+/** Sets the first password; the answer starts a session. */
+export async function setup(password: string): Promise<Session> {
+  return parseSession(await request('POST', '/api/setup', { password }));
+}
+
+export type LoginResult =
+  | { readonly kind: 'ok' }
+  | { readonly kind: 'wrong_password'; readonly attemptsLeft: number }
+  | { readonly kind: 'locked'; readonly retryAfterSec: number };
+
+/** Logs in; a wrong password or a lockout is a result, other failures throw ApiError. */
+export async function login(password: string): Promise<LoginResult> {
+  try {
+    await request('POST', '/api/login', { password });
+
+    return { kind: 'ok' };
+  } catch (err) {
+    if (!(err instanceof ApiError)) {
+      throw err;
+    }
+
+    if (err.code === 'wrong_password') {
+      return { kind: 'wrong_password', attemptsLeft: optionalNumber(err.body, 'attemptsLeft') ?? 0 };
+    }
+    if (err.code === 'locked') {
+      return { kind: 'locked', retryAfterSec: optionalNumber(err.body, 'retryAfterSec') ?? 60 };
+    }
+
+    throw err;
+  }
+}
+
+export async function logout(): Promise<void> {
+  await request('POST', '/api/logout', {});
+}
+
+/** Changes the password; every other session ends, this one gets a new cookie. */
+export async function changePassword(current: string, next: string): Promise<void> {
+  await request('POST', '/api/password', { current, next });
+}

@@ -1,0 +1,395 @@
+import { ChevronDown, ChevronRight, Lock, Pencil, Search, ShieldCheck, Wifi } from 'lucide-preact';
+import { useState } from 'preact/hooks';
+
+import { deviceKinds, getDevices, maxDeviceName, updateDevice } from '../../api/devices';
+import type { Device, DeviceKind, DeviceSettings, Profile } from '../../api/devices';
+import { ago, num, percent } from '../../lib/format';
+import { plural } from '../../lib/plural';
+import { navigate } from '../../lib/router';
+import { useLoad } from '../../lib/useLoad';
+import { Alert } from '../../ui/Alert';
+import { DeviceIcon, deviceTitle, kindTitles } from '../../ui/DeviceIcon';
+import { errorText } from '../../ui/errors';
+import { LoadError, PageHeader, Skeleton } from '../../ui/Page';
+import { Segmented } from '../../ui/Segmented';
+import { showToast } from '../../ui/toast';
+
+/** Devices come and go; the screen follows them this often. */
+const pollMs = 30_000;
+/** A device blocking this share of its queries or more gets the number in red. */
+const highBlockedShare = 0.3;
+
+type Tab = 'all' | 'online' | 'new';
+type Sort = 'queries' | 'name' | 'seen';
+
+const sortLabels: Readonly<Record<Sort, string>> = {
+  queries: 'За кількістю запитів',
+  name: 'За назвою',
+  seen: 'За останньою активністю',
+};
+
+const kidsHint =
+  'Дитячий: блокує вміст 18+ і вмикає безпечний пошук Google, YouTube, Bing і DuckDuckGo. Вимкніть на пристрої «Приватний DNS», інакше він обходить spikehog.';
+const noKidsGroups =
+  'У вашому config.yml немає групи для дитячих пристроїв — зараз діє лише безпечний пошук. Додайте spikehog-kids у clientGroupsBlock.';
+
+function settingsOf(d: Device): DeviceSettings {
+  return { name: d.name ?? '', kind: d.kind, profile: d.profile };
+}
+
+/** Saves a device's settings and says what happened; resolves to true on success. */
+async function save(d: Device, set: DeviceSettings, done: string): Promise<boolean> {
+  try {
+    const res = await updateDevice(d.id, set);
+    showToast({
+      tone: 'success',
+      text: res.applied ? done : 'Збережено. Застосується, щойно spikehog відповість.',
+    });
+
+    return true;
+  } catch (err) {
+    showToast({ tone: 'error', text: errorText(err) });
+
+    return false;
+  }
+}
+
+export function Devices() {
+  const [state, reload] = useLoad(getDevices, pollMs);
+  const [tab, setTab] = useState<Tab>('all');
+  const [sort, setSort] = useState<Sort>('queries');
+  const [search, setSearch] = useState('');
+  const [later, setLater] = useState<ReadonlySet<string>>(new Set());
+
+  if (state.kind === 'loading') {
+    return (
+      <>
+        <PageHeader title="Пристрої" subtitle="Пристрої у вашій мережі" />
+        <Skeleton height={320} />
+      </>
+    );
+  }
+
+  if (state.kind === 'error') {
+    return (
+      <>
+        <PageHeader title="Пристрої" subtitle="Пристрої у вашій мережі" />
+        <LoadError text={errorText(state.error)} onRetry={reload} />
+      </>
+    );
+  }
+
+  const { devices, counts, kidsGroups } = state.data;
+  const newcomer = devices.find((d) => d.new && !later.has(d.id));
+  const q = search.trim().toLowerCase();
+  const shown = devices
+    .filter((d) => (tab === 'online' ? d.online : tab === 'new' ? d.new : true))
+    .filter((d) => q === '' || [deviceTitle(d), ...d.addresses, d.mac ?? ''].some((s) => s.toLowerCase().includes(q)))
+    .sort((a, b) =>
+      sort === 'name'
+        ? deviceTitle(a).localeCompare(deviceTitle(b), 'uk')
+        : sort === 'seen'
+          ? b.lastSeen - a.lastSeen
+          : b.queriesDay - a.queriesDay,
+    );
+
+  return (
+    <>
+      <PageHeader
+        title="Пристрої"
+        subtitle={`${num(counts.all)} ${plural(counts.all, 'пристрій', 'пристрої', 'пристроїв')} у мережі · ${num(counts.online)} зараз онлайн`}
+      />
+
+      {newcomer !== undefined && (
+        <NewDeviceBanner
+          key={newcomer.id}
+          device={newcomer}
+          onSaved={reload}
+          onLater={() => {
+            setLater(new Set([...later, newcomer.id]));
+          }}
+        />
+      )}
+
+      {kidsGroups.length === 0 && devices.some((d) => d.profile === 'kids') && <Alert tone="info">{noKidsGroups}</Alert>}
+
+      <div class="filters">
+        <Segmented
+          label="Показати"
+          value={tab}
+          options={[
+            { value: 'all', label: 'Усі', count: counts.all },
+            { value: 'online', label: 'Онлайн', count: counts.online },
+            { value: 'new', label: 'Нові', count: counts.new },
+          ]}
+          onChange={setTab}
+        />
+        <label class="input search-input">
+          <Search size={16} aria-hidden="true" />
+          <input
+            type="search"
+            placeholder="Назва або IP…"
+            aria-label="Пошук пристрою"
+            value={search}
+            onInput={(e) => {
+              setSearch(e.currentTarget.value);
+            }}
+          />
+        </label>
+        <span class="filters-end">
+          <label class="select">
+            <span class="sr-only">Сортувати</span>
+            <select
+              value={sort}
+              onChange={(e) => {
+                const v = e.currentTarget.value;
+                setSort(v === 'name' || v === 'seen' ? v : 'queries');
+              }}
+            >
+              {(Object.keys(sortLabels) as Sort[]).map((s) => (
+                <option key={s} value={s}>
+                  {sortLabels[s]}
+                </option>
+              ))}
+            </select>
+            <ChevronDown size={16} aria-hidden="true" />
+          </label>
+        </span>
+      </div>
+
+      {devices.length === 0 ? (
+        <section class="card empty">
+          <strong>Пристроїв ще немає</strong>
+          <p>Вони з’являться тут, щойно почнуть ходити в інтернет через spikehog — переконайтесь, що роутер роздає його як DNS.</p>
+        </section>
+      ) : shown.length === 0 ? (
+        <section class="card empty">
+          <strong>Нічого не знайдено</strong>
+          <p>Спробуйте іншу назву, адресу або вкладку.</p>
+        </section>
+      ) : (
+        <ul class="device-grid">
+          {shown.map((d) => (
+            <DeviceCard key={d.id} device={d} onSaved={reload} />
+          ))}
+        </ul>
+      )}
+    </>
+  );
+}
+
+function NewDeviceBanner({ device, onSaved, onLater }: { readonly device: Device; readonly onSaved: () => void; readonly onLater: () => void }) {
+  const [name, setName] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  const submit = async (e: Event) => {
+    e.preventDefault();
+    if (name.trim() === '') {
+      return;
+    }
+    setBusy(true);
+    if (await save(device, { ...settingsOf(device), name: name.trim() }, `Збережено: «${name.trim()}».`)) {
+      onSaved();
+    }
+    setBusy(false);
+  };
+
+  return (
+    <form class="banner" onSubmit={(e) => void submit(e)}>
+      <span class="row-icon row-icon-lg row-icon-brand" aria-hidden="true">
+        <Wifi size={18} />
+      </span>
+      <div class="banner-text">
+        <strong>У мережі новий пристрій</strong>
+        <p class="muted">
+          {device.hostname === null ? device.ip : `${device.hostname} · ${device.ip}`} · підключився {ago(device.firstSeen, Date.now())}.
+          Дайте йому назву, щоб журнал був зрозумілим.
+        </p>
+      </div>
+      <label class="input banner-input">
+        <span class="sr-only">Назва пристрою</span>
+        <input
+          placeholder="Наприклад, «Ноутбук гостя»"
+          value={name}
+          maxLength={maxDeviceName}
+          onInput={(e) => {
+            setName(e.currentTarget.value);
+          }}
+        />
+      </label>
+      <button type="submit" class="button button-primary" disabled={busy || name.trim() === ''}>
+        Зберегти
+      </button>
+      <button type="button" class="button button-ghost" onClick={onLater}>
+        Пізніше
+      </button>
+    </form>
+  );
+}
+
+function shortMAC(mac: string): string {
+  const parts = mac.split(':');
+
+  return parts.length === 6 ? `${parts.slice(0, 3).join(':')}:…:${parts[5] ?? ''}` : mac;
+}
+
+function DeviceCard({ device: d, onSaved }: { readonly device: Device; readonly onSaved: () => void }) {
+  const [editing, setEditing] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const share = d.queriesDay === 0 ? 0 : d.blockedDay / d.queriesDay;
+
+  const setProfile = async (profile: Profile) => {
+    setBusy(true);
+    const done = profile === 'kids' ? kidsHint : `«${deviceTitle(d)}»: профіль «Стандартний».`;
+    if (await save(d, { ...settingsOf(d), profile }, done)) {
+      onSaved();
+    }
+    setBusy(false);
+  };
+
+  return (
+    <li class={d.new ? 'card device-card device-card-new' : 'card device-card'}>
+      {editing ? (
+        <EditDevice
+          device={d}
+          onDone={(saved) => {
+            setEditing(false);
+            if (saved) {
+              onSaved();
+            }
+          }}
+        />
+      ) : (
+        <div class="device-head">
+          <DeviceIcon kind={d.kind} size={20} />
+          <div class="device-name">
+            <div class="device-title">
+              <strong>{deviceTitle(d)}</strong>
+              <button
+                type="button"
+                class="icon-button icon-button-small"
+                aria-label={`Перейменувати «${deviceTitle(d)}» (${d.ip})`}
+                onClick={() => {
+                  setEditing(true);
+                }}
+              >
+                <Pencil size={14} />
+              </button>
+            </div>
+            <span class="mono muted device-address">
+              {d.ip}
+              {d.mac !== null && ` · ${shortMAC(d.mac)}`}
+            </span>
+          </div>
+          <span class={d.online ? 'presence presence-on' : 'presence'}>{d.online ? 'онлайн' : ago(d.lastSeen, Date.now())}</span>
+        </div>
+      )}
+      <div class="device-stats">
+        <div class="tile">
+          <span>Запитів за добу</span>
+          <strong>{num(d.queriesDay)}</strong>
+        </div>
+        <div class="tile">
+          <span>Заблоковано</span>
+          <strong class={share >= highBlockedShare ? 'text-blocked' : undefined}>{percent(d.blockedDay, d.queriesDay)}</strong>
+        </div>
+      </div>
+      <div class="device-foot">
+        <label class={d.profile === 'kids' ? 'select select-small profile-kids' : 'select select-small'}>
+          {d.profile === 'kids' ? <Lock size={14} aria-hidden="true" /> : <ShieldCheck size={14} aria-hidden="true" />}
+          <span class="sr-only">{`Профіль для «${deviceTitle(d)}» (${d.ip})`}</span>
+          <select
+            value={d.profile}
+            disabled={busy}
+            onChange={(e) => {
+              void setProfile(e.currentTarget.value === 'kids' ? 'kids' : 'standard');
+            }}
+          >
+            <option value="standard">Профіль: Стандартний</option>
+            <option value="kids">Профіль: Дитячий</option>
+          </select>
+          <ChevronDown size={14} aria-hidden="true" />
+        </label>
+        <button
+          type="button"
+          class="link-button"
+          onClick={() => {
+            navigate('journal', { client: d.ip });
+          }}
+        >
+          Журнал
+          <ChevronRight size={16} aria-hidden="true" />
+        </button>
+      </div>
+    </li>
+  );
+}
+
+function EditDevice({ device: d, onDone }: { readonly device: Device; readonly onDone: (saved: boolean) => void }) {
+  const [name, setName] = useState(d.name ?? '');
+  const [kind, setKind] = useState<DeviceKind | null>(d.kind);
+  const [busy, setBusy] = useState(false);
+
+  const submit = async (e: Event) => {
+    e.preventDefault();
+    setBusy(true);
+    const trimmed = name.trim();
+    const ok = await save(d, { ...settingsOf(d), name: trimmed, kind }, trimmed === '' ? 'Назву прибрано.' : `Збережено: «${trimmed}».`);
+    setBusy(false);
+    if (ok) {
+      onDone(true);
+    }
+  };
+
+  return (
+    <form class="device-edit" onSubmit={(e) => void submit(e)}>
+      <label class="field">
+        <span class="field-label">Назва</span>
+        <span class="input">
+          <input
+            value={name}
+            maxLength={maxDeviceName}
+            placeholder={d.hostname ?? 'Наприклад, «Телевізор у вітальні»'}
+            onInput={(e) => {
+              setName(e.currentTarget.value);
+            }}
+          />
+        </span>
+      </label>
+      <label class="field">
+        <span class="field-label">Тип</span>
+        <span class="select">
+          <select
+            value={kind ?? ''}
+            onChange={(e) => {
+              const v = e.currentTarget.value;
+              setKind(deviceKinds.find((k) => k === v) ?? null);
+            }}
+          >
+            <option value="">Не вказано</option>
+            {deviceKinds.map((k) => (
+              <option key={k} value={k}>
+                {kindTitles[k]}
+              </option>
+            ))}
+          </select>
+          <ChevronDown size={16} aria-hidden="true" />
+        </span>
+      </label>
+      <div class="device-edit-actions">
+        <button type="submit" class="button button-primary button-small" disabled={busy}>
+          Зберегти
+        </button>
+        <button
+          type="button"
+          class="button button-ghost button-small"
+          onClick={() => {
+            onDone(false);
+          }}
+        >
+          Скасувати
+        </button>
+      </div>
+    </form>
+  );
+}
