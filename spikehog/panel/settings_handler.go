@@ -95,22 +95,17 @@ var errBadSettings = errors.New("invalid settings")
 
 // handleSettings serves GET /api/settings: what Blocky runs with, and whether the panel's settings apply.
 func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
-	settings, err := blockyconf.ReadSettings(s.settings.paths)
-	if err != nil {
-		s.serverError(w, "read settings", err)
+	view, err := s.Settings(r.Context())
 
-		return
-	}
-
-	view, err := s.settingsView(r.Context(), settings)
-	if err != nil {
+	switch {
+	case errors.Is(err, errConfigUnreadable):
 		s.log.Error("Server.handleSettings: config.yml with the panel's settings cannot be read", "error", err)
 		writeError(w, http.StatusInternalServerError, "config_unreadable", "config.yml cannot be read")
-
-		return
+	case err != nil:
+		s.serverError(w, "read settings", err)
+	default:
+		writeJSON(w, http.StatusOK, view)
 	}
-
-	writeJSON(w, http.StatusOK, view)
 }
 
 // handleChangeSettings serves PUT /api/settings: saves the change; spikehog-dns restarts Blocky with it.
@@ -120,53 +115,88 @@ func (s *Server) handleChangeSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	s.settings.mu.Lock()
-	defer s.settings.mu.Unlock()
+	view, err := s.ChangeSettings(r.Context(), change)
+	if bad, ok := errors.AsType[*SettingsError](err); ok {
+		writeError(w, http.StatusUnprocessableEntity, bad.Code, bad.Message)
 
-	current, err := blockyconf.ReadSettings(s.settings.paths)
+		return
+	}
 	if err != nil {
-		s.serverError(w, "read settings", err)
+		s.serverError(w, "change settings", err)
 
 		return
 	}
 
-	if _, err := s.loadWith(current); errors.Is(err, errBadSettings) {
+	writeJSON(w, http.StatusOK, view)
+}
+
+// errConfigUnreadable: config.yml, with or without the panel's settings, cannot be loaded.
+var errConfigUnreadable = errors.New("config.yml cannot be read")
+
+// SettingsError is a settings change refused as invalid: Code and Message are for the user.
+type SettingsError struct {
+	Code    string
+	Message string
+}
+
+func (e *SettingsError) Error() string { return e.Code + ": " + e.Message }
+
+// Settings is what Blocky runs with, and whether the panel's settings apply.
+func (o *Ops) Settings(ctx context.Context) (settingsView, error) {
+	settings, err := blockyconf.ReadSettings(o.settings.paths)
+	if err != nil {
+		return settingsView{}, err
+	}
+
+	view, err := o.settingsView(ctx, settings)
+	if err != nil {
+		return settingsView{}, fmt.Errorf("%w: %w", errConfigUnreadable, err)
+	}
+
+	return view, nil
+}
+
+// ChangeSettings saves a change that Blocky accepts; spikehog-dns restarts Blocky with it. A change Blocky
+// would refuse is a *SettingsError and saves nothing.
+func (o *Ops) ChangeSettings(ctx context.Context, change settingsChange) (settingsView, error) {
+	o.settings.mu.Lock()
+	defer o.settings.mu.Unlock()
+
+	current, err := blockyconf.ReadSettings(o.settings.paths)
+	if err != nil {
+		return settingsView{}, fmt.Errorf("read settings: %w", err)
+	}
+
+	if _, err := o.loadWith(current); errors.Is(err, errBadSettings) {
 		// edited by hand into something Blocky rejects: the change starts over from config.yml
-		s.log.Warn("Server.handleChangeSettings: the saved settings are invalid and are replaced", "error", err)
+		o.log.Warn("Ops.ChangeSettings: the saved settings are invalid and are replaced", "error", err)
 
 		current = nil
 	}
 
 	next, code, err := applyChange(current, change)
 	if err != nil {
-		writeError(w, http.StatusUnprocessableEntity, code, err.Error())
-
-		return
+		return settingsView{}, &SettingsError{Code: code, Message: err.Error()}
 	}
 
-	if _, err := s.loadWith(next); err != nil {
-		s.log.Warn("Server.handleChangeSettings: Blocky would reject the settings", "error", err)
-		writeError(w, http.StatusUnprocessableEntity, codeBadSettings, "the DNS server cannot run with these settings")
+	if _, err := o.loadWith(next); err != nil {
+		o.log.Warn("Ops.ChangeSettings: Blocky would reject the settings", "error", err)
 
-		return
+		return settingsView{}, &SettingsError{Code: codeBadSettings, Message: "the DNS server cannot run with these settings"}
 	}
 
-	if err := writeFileAtomic(s.settings.paths.Settings(), next, secretFileMode); err != nil {
-		s.serverError(w, "write settings", err)
-
-		return
+	if err := writeFileAtomic(o.settings.paths.Settings(), next, secretFileMode); err != nil {
+		return settingsView{}, fmt.Errorf("write settings: %w", err)
 	}
 
-	s.log.Info("Server.handleChangeSettings: settings saved; the DNS server restarts with them")
+	o.log.Info("Ops.ChangeSettings: settings saved; the DNS server restarts with them")
 
-	view, err := s.settingsView(r.Context(), next)
+	view, err := o.settingsView(ctx, next)
 	if err != nil {
-		s.serverError(w, "read the saved settings", err)
-
-		return
+		return settingsView{}, fmt.Errorf("read the saved settings: %w", err)
 	}
 
-	writeJSON(w, http.StatusOK, view)
+	return view, nil
 }
 
 // applyChange validates change and returns the new settings file, or the error code and reason.
@@ -259,13 +289,13 @@ func upstreamsFor(provider string, servers []string) ([]string, string, error) {
 	return out, "", nil
 }
 
-func (s *Server) loadWith(settings []byte) (*config.Config, error) {
-	userConfig, err := os.ReadFile(s.settings.paths.UserConfig())
+func (o *Ops) loadWith(settings []byte) (*config.Config, error) {
+	userConfig, err := os.ReadFile(o.settings.paths.UserConfig())
 	if err != nil {
 		return nil, fmt.Errorf("read config.yml: %w", err)
 	}
 
-	cfg, err := loadBlockyConfig(userConfig, settings, s.settings.paths.CheckDir())
+	cfg, err := loadBlockyConfig(userConfig, settings, o.settings.paths.CheckDir())
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", errBadSettings, err)
 	}
@@ -275,12 +305,12 @@ func (s *Server) loadWith(settings []byte) (*config.Config, error) {
 
 // settingsView shows what Blocky runs with. Settings it rejects leave it on config.yml alone, so then the
 // view is config.yml's, and the apply state says so.
-func (s *Server) settingsView(ctx context.Context, settings []byte) (settingsView, error) {
-	cfg, err := s.loadWith(settings)
+func (o *Ops) settingsView(ctx context.Context, settings []byte) (settingsView, error) {
+	cfg, err := o.loadWith(settings)
 	if errors.Is(err, errBadSettings) {
-		s.log.Warn("Server.settingsView: the saved settings are invalid; showing config.yml", "error", err)
+		o.log.Warn("Ops.settingsView: the saved settings are invalid; showing config.yml", "error", err)
 
-		cfg, err = s.loadWith(nil)
+		cfg, err = o.loadWith(nil)
 	}
 	if err != nil {
 		return settingsView{}, err
@@ -299,8 +329,8 @@ func (s *Server) settingsView(ctx context.Context, settings []byte) (settingsVie
 		Rebinding:        cfg.RebindingProtection.Enable,
 		Prefetching:      cfg.Caching.Prefetching,
 		LogRetentionDays: cfg.QueryLog.LogRetentionDays,
-		LogBytes:         fileSizes(s.cfg.QueryLogPath(), s.cfg.QueryLogPath()+"-wal"),
-		Apply:            s.applyState(ctx, settings),
+		LogBytes:         fileSizes(o.cfg.QueryLogPath(), o.cfg.QueryLogPath()+"-wal"),
+		Apply:            o.applyState(ctx, settings),
 	}, nil
 }
 
@@ -343,10 +373,10 @@ func blockTypeOf(t string) string {
 }
 
 // applyState: applied once Blocky started with these settings and answers again.
-func (s *Server) applyState(ctx context.Context, settings []byte) string {
-	m, ok, err := blockyconf.ReadMarker(s.settings.paths)
+func (o *Ops) applyState(ctx context.Context, settings []byte) string {
+	m, ok, err := blockyconf.ReadMarker(o.settings.paths)
 	if err != nil {
-		s.log.Warn("Server.applyState: the DNS server's settings marker cannot be read", "error", err)
+		o.log.Warn("Ops.applyState: the DNS server's settings marker cannot be read", "error", err)
 
 		return ApplyPending
 	}
@@ -360,7 +390,7 @@ func (s *Server) applyState(ctx context.Context, settings []byte) string {
 		return ApplyRejected
 	}
 
-	if _, err := s.blocky.Status(ctx); err != nil {
+	if _, err := o.blocky.Status(ctx); err != nil {
 		return ApplyPending
 	}
 

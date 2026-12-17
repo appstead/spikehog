@@ -93,3 +93,26 @@ func TestDevicesOnAnEmptyNetworkIsAnEmptyList(t *testing.T) {
 		t.Errorf("Devices with an empty query log = %+v, %v; want no devices", list, err)
 	}
 }
+
+func TestChangeSettingsRefusesAnInvalidChangeAndSavesNothing(t *testing.T) {
+	h := newHarness(t)
+	h.withShippedConfig()
+
+	before, err := h.ops.Settings(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	bad := "sometimes"
+	_, err = h.ops.ChangeSettings(t.Context(), settingsChange{BlockType: &bad})
+
+	se, ok := errors.AsType[*SettingsError](err)
+	if !ok || se.Code != codeBadSettings {
+		t.Fatalf("ChangeSettings with an unknown block type = %v, want a SettingsError %s", err, codeBadSettings)
+	}
+
+	after, err := h.ops.Settings(t.Context())
+	if err != nil || after.BlockType != before.BlockType {
+		t.Errorf("block type after a refused change = %q (%v), want %q unchanged", after.BlockType, err, before.BlockType)
+	}
+}
