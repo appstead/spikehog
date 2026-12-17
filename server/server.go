@@ -1,3 +1,5 @@
+// Modified by spikehog: the query chain includes spikehog/rulesresolver (Apache-2.0 §4b notice).
+
 package server
 
 import (
@@ -24,6 +26,7 @@ import (
 	"github.com/0xERR0R/blocky/redis"
 	"github.com/0xERR0R/blocky/resolver"
 	"github.com/0xERR0R/blocky/server/freebind"
+	"github.com/0xERR0R/blocky/spikehog/rulesresolver"
 
 	"github.com/0xERR0R/blocky/util"
 	"github.com/google/uuid"
@@ -652,6 +655,8 @@ func createQueryResolver(
 		// hit, and blocking's internal FQDN client-identifier lookups enter the
 		// chain below it
 		resolver.NewRebindingProtectionResolver(cfg.RebindingProtection),
+		// spikehog: the web panel's own allow and block rules, applied without reloading the lists
+		rulesresolver.New(ctx, cfg.Blocking, blocking),
 		blocking,
 		// Validate the upstream AAAA and A inputs, including on cache hits, before synthesis.
 		resolver.NewDNS64Resolver(cfg.DNS64),
