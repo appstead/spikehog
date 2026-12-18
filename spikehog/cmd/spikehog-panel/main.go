@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 	"time"
 
@@ -70,6 +71,16 @@ func serve(cfg panel.Config, log *slog.Logger) error {
 		return err
 	}
 	defer closeDeps()
+
+	// the background pass reads the query log and writes devices.json: it must end before closeDeps runs
+	bgCtx, stopBackground := context.WithCancel(ctx)
+
+	var background sync.WaitGroup
+
+	background.Go(func() { srv.RunBackground(bgCtx) })
+
+	defer background.Wait()
+	defer stopBackground()
 
 	httpSrv := &http.Server{
 		Addr:              cfg.Listen,

@@ -174,7 +174,7 @@ func (s *Server) handleRestore(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	if _, err := s.rules.SetProfiles(s.devices.ProfileEntries()); err != nil {
+	if _, err := s.syncProfiles(); err != nil {
 		s.serverError(w, "write profiles", err)
 
 		return

@@ -25,6 +25,7 @@ func (h *harness) withJournal() {
 		{ago: 30 * time.Minute, zone: time.UTC, client: phoneIP, domain: "notevil.example", respType: "RESOLVED", reason: "RESOLVED"},
 		{ago: 5 * time.Minute, zone: time.UTC, client: phoneIP, domain: "evil.example", respType: "BLOCKED", reason: threat},
 	})
+	h.syncDevices()
 }
 
 func TestMCPSearchQueries(t *testing.T) {
