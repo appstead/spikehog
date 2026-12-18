@@ -50,7 +50,8 @@ jobs:
           govulncheck ./spikehog/...
 
   # Pull requests run untrusted code, so they build without a registry token and push nothing.
-  build:
+  # The job id is "image": main's ruleset requires a check of that name.
+  image:
     if: github.event_name == 'pull_request'
     needs: govulncheck
     runs-on: ubuntu-latest
