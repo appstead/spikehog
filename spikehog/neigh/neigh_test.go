@@ -153,3 +153,36 @@ func TestCacheRereadsAfterRefreshOrAMiss(t *testing.T) {
 		t.Fatalf("a failed read keeps the old table (reads %d)", reads)
 	}
 }
+
+func TestCacheFindsANewDeviceWithinAFractionOfASecond(t *testing.T) {
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	table := Table{}
+	reads := 0
+
+	c := NewCache()
+	c.Read = func() (Table, error) {
+		reads++
+
+		return maps.Clone(table), nil
+	}
+	c.Now = func() time.Time { return now }
+
+	phone := net.ParseIP("2a02:2378::abcd")
+
+	if c.MAC(phone) != "" || reads != 1 {
+		t.Fatalf("the first query comes before the neighbour entry (reads %d)", reads)
+	}
+
+	now = now.Add(100 * time.Millisecond)
+	if c.MAC(phone); reads != 1 {
+		t.Fatal("misses right after a read must not dump the table again")
+	}
+
+	now = now.Add(200 * time.Millisecond)
+	table["2a02:2378::abcd"] = "3c:28:6d:11:22:b0"
+
+	now = now.Add(300 * time.Millisecond)
+	if got := c.MAC(phone); got != "3c:28:6d:11:22:b0" {
+		t.Fatalf("got %q, want the MAC that appeared 300 ms earlier", got)
+	}
+}

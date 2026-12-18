@@ -27,7 +27,8 @@ describe('App', () => {
     });
     render(<App />);
 
-    fireEvent.input(await screen.findByLabelText('Пароль'), { target: { value: 'correct horse battery' } });
+    fireEvent.input(await screen.findByLabelText('Код налаштування'), { target: { value: 'ABCDE-FGHJK' } });
+    fireEvent.input(screen.getByLabelText('Пароль'), { target: { value: 'correct horse battery' } });
     fireEvent.input(screen.getByLabelText('Повторіть пароль'), { target: { value: 'correct horse battery' } });
     fireEvent.click(screen.getByRole('button', { name: 'Далі' }));
 

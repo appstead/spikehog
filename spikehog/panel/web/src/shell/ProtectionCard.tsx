@@ -1,55 +1,30 @@
-import { ShieldAlert, ShieldCheck, ShieldOff } from 'lucide-preact';
-import { useCallback, useEffect, useState } from 'preact/hooks';
+import { ShieldAlert, ShieldCheck, ShieldOff, ShieldQuestionMark } from 'lucide-preact';
+import { useEffect, useState } from 'preact/hooks';
 
 import { ApiError } from '../api/client';
-import { getStatus, pause, resume, statusChanged } from '../api/status';
-import type { ProtectionStatus } from '../api/status';
+import { pause, resume } from '../api/status';
 import { clock } from '../lib/plural';
+import { errorText } from '../ui/errors';
+import { showToast } from '../ui/toast';
+import { showStatus, useProtectionStatus } from './protectionStatus';
 
-/** How often the card asks for the status; a pause made elsewhere shows up within this time. */
-const pollMs = 15_000;
 /** The switch pauses for this long; longer pauses come from the overview's pause menu. */
 const switchPauseMinutes = 5;
 
-type State =
-  | { readonly kind: 'loading' }
-  | { readonly kind: 'ok'; readonly status: ProtectionStatus; readonly at: number }
-  | { readonly kind: 'unavailable' };
-
 export function ProtectionCard() {
-  const [state, setState] = useState<State>({ kind: 'loading' });
+  const state = useProtectionStatus();
   const [busy, setBusy] = useState(false);
   const [now, setNow] = useState(() => Date.now());
 
-  const show = useCallback((status: ProtectionStatus) => {
-    setState({ kind: 'ok', status, at: Date.now() });
-  }, []);
-
-  const refresh = useCallback(async () => {
-    try {
-      show(await getStatus());
-    } catch (err) {
-      if (err instanceof ApiError && err.code !== 'unauthorized') {
-        setState({ kind: 'unavailable' });
-      }
-    }
-  }, [show]);
-
   useEffect(() => {
-    void refresh();
-    const poll = setInterval(() => void refresh(), pollMs);
     const tick = setInterval(() => {
       setNow(Date.now());
     }, 1000);
-    const changed = () => void refresh();
-    addEventListener(statusChanged, changed);
 
     return () => {
-      clearInterval(poll);
       clearInterval(tick);
-      removeEventListener(statusChanged, changed);
     };
-  }, [refresh]);
+  }, []);
 
   const toggle = async () => {
     if (state.kind !== 'ok' || busy) {
@@ -57,9 +32,12 @@ export function ProtectionCard() {
     }
     setBusy(true);
     try {
-      show(state.status.enabled ? await pause(switchPauseMinutes) : await resume());
-    } catch {
-      setState({ kind: 'unavailable' });
+      showStatus(state.status.enabled ? await pause(switchPauseMinutes) : await resume());
+    } catch (err) {
+      // a lost session already sends the app to login, which says so itself
+      if (!(err instanceof ApiError && err.code === 'unauthorized')) {
+        showToast({ tone: 'error', text: errorText(err) });
+      }
     } finally {
       setBusy(false);
     }
@@ -69,14 +47,22 @@ export function ProtectionCard() {
     return <div class="protection protection-loading" aria-busy="true" />;
   }
 
-  if (state.kind === 'unavailable') {
-    return (
+  if (state.kind === 'error') {
+    return state.error instanceof ApiError && state.error.code === 'blocky_unavailable' ? (
       <div class="protection protection-down" role="status">
         <div class="protection-row">
           <ShieldAlert size={18} aria-hidden="true" />
           <strong>Немає зв’язку з DNS</strong>
         </div>
         <p>DNS-сервер spikehog не відповідає. Якщо він вимкнений, сайти в мережі не відкриватимуться.</p>
+      </div>
+    ) : (
+      <div class="protection protection-unknown" role="status">
+        <div class="protection-row">
+          <ShieldQuestionMark size={18} aria-hidden="true" />
+          <strong>Стан захисту невідомий</strong>
+        </div>
+        <p>{errorText(state.error)}</p>
       </div>
     );
   }

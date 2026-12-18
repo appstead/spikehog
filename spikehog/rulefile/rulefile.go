@@ -17,10 +17,9 @@ import (
 )
 
 const (
-	// DefaultDir is where both containers see the rule files (the shared data volume).
-	DefaultDir = "/app/data/rules"
-	// EnvDir overrides DefaultDir.
-	EnvDir = "SPIKEHOG_RULES_DIR"
+	// DefaultDataDir is the data volume the panel and Blocky share; EnvDataDir overrides it.
+	DefaultDataDir = "/app/data"
+	EnvDataDir     = "SPIKEHOG_DATA_DIR"
 
 	AllowFile = "allowlist.txt"
 	DenyFile  = "denylist.txt"
@@ -46,13 +45,19 @@ const (
 const header = "# Written by the spikehog panel; changes made here are overwritten.\n" +
 	"# Add your own rules in the panel, or in config/allowlist.txt and config/denylist.txt.\n"
 
-// Dir returns the rules directory: $SPIKEHOG_RULES_DIR or DefaultDir.
+// Dir returns the rules directory in $SPIKEHOG_DATA_DIR, or in DefaultDataDir.
 func Dir() string {
-	if d := os.Getenv(EnvDir); d != "" {
-		return d
+	dataDir := os.Getenv(EnvDataDir)
+	if dataDir == "" {
+		dataDir = DefaultDataDir
 	}
 
-	return DefaultDir
+	return DirIn(dataDir)
+}
+
+// DirIn returns the rules directory in a data directory; the panel and the resolver both find it here.
+func DirIn(dataDir string) string {
+	return filepath.Join(dataDir, "rules")
 }
 
 // Render writes domains ("example.com" or "*.example.com"), one per line, under a header.

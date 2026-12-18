@@ -1,6 +1,7 @@
 package panel
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"io"
@@ -25,11 +26,23 @@ type fakeBlocky struct {
 	enabled   bool
 	pausedFor string
 	stats     bool
-	// refreshes counts list refreshes; refreshFails makes them fail.
+	// refreshes counts list refreshes; refreshFails makes them fail. A refresh waits for refreshGate, when
+	// set, to close: a download that takes a while.
 	refreshes    int
 	refreshFails bool
+	refreshGate  chan struct{}
 	// restarting answers every request with an error, like a Blocky that is starting up.
 	restarting bool
+	// blockedNames are the names /api/query answers as blocked, with Blocky's reason.
+	blockedNames map[string]string
+}
+
+// paused is the duration Blocky was last disabled for; empty if never.
+func (f *fakeBlocky) paused() string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	return f.pausedFor
 }
 
 func (f *fakeBlocky) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -63,6 +76,8 @@ func (f *fakeBlocky) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		_, _ = w.Write([]byte(`{"summary":{"queries":42},"lists":{"denylist":{"ads":236632,"threats":0}}}`))
+	case "/api/query":
+		f.query(w, r)
 	case "/api/lists/refresh":
 		if r.Method != http.MethodPost {
 			http.Error(w, "POST only", http.StatusMethodNotAllowed)
@@ -70,11 +85,42 @@ func (f *fakeBlocky) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		f.refreshes++
+		if gate := f.refreshGate; gate != nil {
+			f.mu.Unlock() // other calls go on while the lists download
+			select {
+			case <-gate:
+			case <-r.Context().Done():
+			}
+			f.mu.Lock()
+		}
 		if f.refreshFails {
 			http.Error(w, "download failed", http.StatusInternalServerError)
 		}
 	default:
 		http.NotFound(w, r)
+	}
+}
+
+// query answers POST /api/query: a name in blockedNames is blocked, any other resolves.
+func (f *fakeBlocky) query(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Query string `json:"query"`
+		Type  string `json:"type"`
+	}
+	if r.Method != http.MethodPost || json.NewDecoder(r.Body).Decode(&body) != nil || body.Type != "A" {
+		http.Error(w, "bad query", http.StatusBadRequest)
+
+		return
+	}
+
+	res := QueryResult{Reason: "RESOLVED (https://dns.quad9.net/dns-query)", Response: "A (1.2.3.4)",
+		ResponseType: "RESOLVED", ReturnCode: "NOERROR"}
+	if reason, ok := f.blockedNames[strings.TrimSuffix(body.Query, ".")]; ok {
+		res = QueryResult{Reason: reason, Response: "A (0.0.0.0)", ResponseType: "BLOCKED", ReturnCode: "NOERROR"}
+	}
+
+	if err := json.NewEncoder(w).Encode(res); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
 	}
 }
 
@@ -86,6 +132,32 @@ type harness struct {
 	client  *http.Client
 	blocky  *fakeBlocky
 	macs    *fakeNeighbours
+	// ops is the server's Ops, for tests that call the operations without HTTP.
+	ops *Ops
+	// tokens is the server's access tokens.
+	tokens *Tokens
+	// logs is what the server logged.
+	logs *logBuffer
+}
+
+// logBuffer collects log lines from the server's goroutines.
+type logBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (l *logBuffer) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	return l.buf.Write(p)
+}
+
+func (l *logBuffer) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	return l.buf.String()
 }
 
 // fakeNeighbours stands in for the host's neighbour table.
@@ -151,16 +223,23 @@ func newHarnessWith(t *testing.T, configure func(*Config)) *harness {
 	}
 
 	macs := &fakeNeighbours{}
+	logs := &logBuffer{}
+
+	tokens, err := LoadTokens(cfg.PanelDir(), slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	s := NewServer(cfg, Deps{
 		Auth:       auth,
+		Tokens:     tokens,
 		Blocky:     NewBlocky(blockySrv.URL),
 		Queries:    queries,
 		Rules:      rules,
 		Devices:    devices,
 		Neighbours: macs.read,
 		UI:         ui,
-		Log:        slog.New(slog.DiscardHandler),
+		Log:        slog.New(slog.NewTextHandler(logs, nil)),
 	})
 	s.applyWait = 300 * time.Millisecond
 	s.activity.ttl = 0 // tests change the query log between requests
@@ -170,7 +249,7 @@ func newHarnessWith(t *testing.T, configure func(*Config)) *harness {
 
 	jar, _ := cookiejar.New(nil)
 
-	return &harness{t: t, cfg: cfg, dataDir: cfg.DataDir, srv: srv, client: &http.Client{Jar: jar}, macs: macs, blocky: fb}
+	return &harness{t: t, cfg: cfg, dataDir: cfg.DataDir, srv: srv, client: &http.Client{Jar: jar}, macs: macs, blocky: fb, ops: s.Ops, tokens: tokens, logs: logs}
 }
 
 // result is a finished response: the body is already read and closed.
@@ -211,7 +290,8 @@ func (h *harness) request(method, path, contentType, body string, header http.He
 	return res
 }
 
-// do sends a JSON request (or a bodyless GET).
+// do sends a JSON request (or a bodyless GET). A setup without a "code" gets the server's setup code, as
+// its owner would type it; tests of the code itself send their bodies with request.
 func (h *harness) do(method, path, body string) (result, map[string]any) {
 	h.t.Helper()
 
@@ -220,9 +300,39 @@ func (h *harness) do(method, path, body string) (result, map[string]any) {
 		contentType = "application/json"
 	}
 
+	if method == http.MethodPost && path == "/api/setup" {
+		body = h.withSetupCode(body)
+	}
+
 	res := h.request(method, path, contentType, body, nil)
 
 	return res, res.body
+}
+
+// withSetupCode adds the setup code `spikehog-panel serve` would have created to a setup body without one.
+func (h *harness) withSetupCode(body string) string {
+	h.t.Helper()
+
+	var fields map[string]any
+	if err := json.Unmarshal([]byte(body), &fields); err != nil {
+		return body
+	}
+	if _, ok := fields["code"]; ok {
+		return body
+	}
+
+	code, _, err := EnsureSetupCode(h.cfg.PanelDir())
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	fields["code"] = code
+
+	raw, err := json.Marshal(fields)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+
+	return string(raw)
 }
 
 func expectStatus(t *testing.T, res result, want int) {
@@ -442,7 +552,7 @@ func TestBlockyDown(t *testing.T) {
 	defer srv.Close()
 
 	jar, _ := cookiejar.New(nil)
-	h := &harness{t: t, srv: srv, client: &http.Client{Jar: jar}}
+	h := &harness{t: t, cfg: cfg, srv: srv, client: &http.Client{Jar: jar}}
 	h.do(http.MethodPost, "/api/setup", `{"password":"correct horse battery"}`)
 
 	resp, body := h.do(http.MethodGet, "/api/status", "")
@@ -524,4 +634,81 @@ func TestPreferences(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(h.cfg.PanelDir(), "settings.yml")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("a preference must not touch the DNS server's settings")
 	}
+}
+
+func TestSetupNeedsTheCodeFromTheServer(t *testing.T) {
+	h := newHarness(t)
+	code, _, err := EnsureSetupCode(h.cfg.PanelDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, body := range []string{
+		`{"password":"take over the panel"}`,
+		`{"password":"take over the panel","code":""}`,
+		`{"password":"take over the panel","code":"AAAAA-AAAAA"}`,
+	} {
+		res := h.request(http.MethodPost, "/api/setup", "application/json", body, nil)
+		expectStatus(t, res, http.StatusForbidden)
+		if res.body["error"] != "bad_setup_code" {
+			t.Fatalf("setup with %s: %v", body, res.body)
+		}
+	}
+
+	if _, err := os.Stat(filepath.Join(h.cfg.PanelDir(), authFileName)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("a refused setup must store no password: %v", err)
+	}
+	if _, body := h.do(http.MethodGet, "/api/session", ""); body["setupRequired"] != true {
+		t.Fatalf("after refused setups: %v", body)
+	}
+
+	typed := strings.ToLower(strings.ReplaceAll(code, "-", " "))
+	res := h.request(http.MethodPost, "/api/setup", "application/json",
+		`{"password":"correct horse battery","code":"`+typed+`"}`, nil)
+	expectStatus(t, res, http.StatusCreated)
+
+	if _, err := os.Stat(filepath.Join(h.cfg.PanelDir(), setupCodeFileName)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the setup code must be gone once used: %v", err)
+	}
+	res, _ = h.do(http.MethodGet, "/api/status", "")
+	expectStatus(t, res, http.StatusOK)
+}
+
+func TestSetupWithoutAStoredCodeIsRefused(t *testing.T) {
+	h := newHarness(t)
+
+	res := h.request(http.MethodPost, "/api/setup", "application/json", `{"password":"correct horse battery","code":""}`, nil)
+
+	expectStatus(t, res, http.StatusForbidden)
+	if res.body["error"] != "bad_setup_code" {
+		t.Fatalf("setup with no code on the server: %v", res.body)
+	}
+}
+
+func TestSetupCodeGuessingLocksTheClientOut(t *testing.T) {
+	h := newHarness(t)
+	code, _, err := EnsureSetupCode(h.cfg.PanelDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	wrong := `{"password":"correct horse battery","code":"AAAAA-AAAAA"}`
+
+	for want := loginMaxFailures - 1; want > 0; want-- {
+		res := h.request(http.MethodPost, "/api/setup", "application/json", wrong, nil)
+		expectStatus(t, res, http.StatusForbidden)
+		if res.body["attemptsLeft"] != float64(want) {
+			t.Fatalf("attemptsLeft %v, want %d", res.body["attemptsLeft"], want)
+		}
+	}
+
+	res := h.request(http.MethodPost, "/api/setup", "application/json", wrong, nil)
+	expectStatus(t, res, http.StatusTooManyRequests)
+	if res.body["error"] != "locked" || res.body["retryAfterSec"] != float64(60) || res.header.Get("Retry-After") != "60" {
+		t.Fatalf("lockout answer: %v %s", res.body, res.header.Get("Retry-After"))
+	}
+
+	// even the right code waits out the lockout
+	res = h.request(http.MethodPost, "/api/setup", "application/json",
+		`{"password":"correct horse battery","code":"`+code+`"}`, nil)
+	expectStatus(t, res, http.StatusTooManyRequests)
 }

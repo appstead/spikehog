@@ -223,10 +223,12 @@ func (d *Devices) observe(s Sighting) (bool, error) {
 	switch {
 	case s.MAC == "":
 		dev = owner
-	case owner != nil && owner.MAC == "" && dev == nil:
+	case !wasThereThen(owner, s):
+		// no device known only by this address was there lately: a new MAC address here is a new device
+	case dev == nil:
 		// the MAC address became known for a device so far known by its address
 		owner.MAC, dev, dirty = s.MAC, owner, true
-	case owner != nil && owner.MAC == "" && dev != owner:
+	case dev != owner:
 		d.merge(dev, owner)
 
 		dirty = true
@@ -261,6 +263,12 @@ func (d *Devices) observe(s Sighting) (bool, error) {
 	}
 
 	return d.trimAddresses(dev) || dirty, nil
+}
+
+// wasThereThen reports whether owner is a device known only by s.IP that used it within onlineWindow of
+// s.First. One last seen there long ago is another device: DHCP gives its address to whoever comes next.
+func wasThereThen(owner *storedDevice, s Sighting) bool {
+	return owner != nil && owner.MAC == "" && !owner.Addresses[s.IP].Before(s.First.Add(-onlineWindow))
 }
 
 // merge folds a device known by its address only into the same device known by its MAC address.
@@ -379,6 +387,13 @@ type DeviceSettings struct {
 	Profile Profile
 }
 
+// DeviceChange is a change to a device's settings; a nil field keeps what the device has.
+type DeviceChange struct {
+	Name    *string
+	Kind    *DeviceKind
+	Profile *Profile
+}
+
 // normalized trims the name and fills in the standard profile, or says which setting is invalid.
 func (set DeviceSettings) normalized() (DeviceSettings, error) {
 	set.Name = strings.TrimSpace(set.Name)
@@ -398,19 +413,31 @@ func (set DeviceSettings) normalized() (DeviceSettings, error) {
 	return set, nil
 }
 
-// Update replaces the settings of a device. An empty name removes the name; an empty profile is standard.
-func (d *Devices) Update(id string, set DeviceSettings) (storedDevice, error) {
-	set, err := set.normalized()
-	if err != nil {
-		return storedDevice{}, err
-	}
-
+// Update changes the settings of a device; what change leaves out stays as it is, even if it changed since
+// the caller last looked. An empty name removes the name; an empty profile is standard.
+func (d *Devices) Update(id string, change DeviceChange) (storedDevice, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 
 	dev, ok := d.devices[id]
 	if !ok {
 		return storedDevice{}, ErrDeviceNotFound
+	}
+
+	set := DeviceSettings{Name: dev.Name, Kind: dev.Kind, Profile: dev.Profile}
+	if change.Name != nil {
+		set.Name = *change.Name
+	}
+	if change.Kind != nil {
+		set.Kind = *change.Kind
+	}
+	if change.Profile != nil {
+		set.Profile = *change.Profile
+	}
+
+	set, err := set.normalized()
+	if err != nil {
+		return storedDevice{}, err
 	}
 
 	old := dev.clone()

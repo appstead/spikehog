@@ -24,6 +24,7 @@ func backupSource(t *testing.T) *harness {
 		{time.Minute, time.UTC, "192.168.0.10", "a.example", "RESOLVED", "RESOLVED (upstream)"},
 		{time.Minute, time.UTC, "192.168.0.11", "b.example", "RESOLVED", "RESOLVED (upstream)"},
 	})
+	h.syncDevices()
 
 	res, body := h.do(http.MethodGet, "/api/devices", "")
 	expectStatus(t, res, http.StatusOK)

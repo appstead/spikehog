@@ -2,18 +2,21 @@
 //
 //	spikehog-panel                  run the panel
 //	spikehog-panel healthcheck      exit 0 if the panel answers (docker HEALTHCHECK)
-//	spikehog-panel reset-password   forget the password; the panel asks for a new one
+//	spikehog-panel reset-password   forget the password and revoke the access tokens; prints a new setup code
+//	spikehog-panel setup-code       print the one-time code the first password needs (exit 1 once a password is set)
 package main
 
 import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 	"time"
 
@@ -46,12 +49,11 @@ func main() {
 	case "healthcheck":
 		err = healthcheck(cfg)
 	case "reset-password":
-		err = panel.ResetPassword(cfg.PanelDir())
-		if err == nil {
-			fmt.Println("Password removed. Open the panel to set a new one.")
-		}
+		err = resetPassword(cfg, os.Stdout)
+	case "setup-code":
+		err = printSetupCode(cfg, os.Stdout)
 	default:
-		err = fmt.Errorf("unknown command %q (use: healthcheck, reset-password)", cmd)
+		err = fmt.Errorf("unknown command %q (use: healthcheck, reset-password, setup-code)", cmd)
 	}
 
 	if err != nil {
@@ -69,6 +71,16 @@ func serve(cfg panel.Config, log *slog.Logger) error {
 		return err
 	}
 	defer closeDeps()
+
+	// the background pass reads the query log and writes devices.json: it must end before closeDeps runs
+	bgCtx, stopBackground := context.WithCancel(ctx)
+
+	var background sync.WaitGroup
+
+	background.Go(func() { srv.RunBackground(bgCtx) })
+
+	defer background.Wait()
+	defer stopBackground()
 
 	httpSrv := &http.Server{
 		Addr:              cfg.Listen,
@@ -109,6 +121,20 @@ func newServer(cfg panel.Config, log *slog.Logger) (*panel.Server, func(), error
 		return nil, nil, err
 	}
 
+	if !auth.IsSetUp() {
+		code, _, err := panel.EnsureSetupCode(cfg.PanelDir())
+		if err != nil {
+			return nil, nil, err
+		}
+		// Logged on purpose: the container log is the server's console, and whoever reads it runs the server.
+		log.Info("panel setup: enter this setup code with the first password", "setupCode", code)
+	}
+
+	tokens, err := panel.LoadTokens(cfg.PanelDir(), log)
+	if err != nil {
+		return nil, nil, err
+	}
+
 	queries, err := panel.NewQueryLog(cfg.QueryLogPath())
 	if err != nil {
 		return nil, nil, err
@@ -130,6 +156,7 @@ func newServer(cfg panel.Config, log *slog.Logger) (*panel.Server, func(), error
 
 	srv := panel.NewServer(cfg, panel.Deps{
 		Auth:    auth,
+		Tokens:  tokens,
 		Blocky:  panel.NewBlocky(cfg.BlockyURL),
 		Queries: queries,
 		Rules:   rules,
@@ -139,6 +166,44 @@ func newServer(cfg panel.Config, log *slog.Logger) (*panel.Server, func(), error
 	})
 
 	return srv, func() { _ = queries.Close() }, nil
+}
+
+func resetPassword(cfg panel.Config, out io.Writer) error {
+	if err := panel.ResetPassword(cfg.PanelDir()); err != nil {
+		return err
+	}
+
+	code, err := panel.NewSetupCode(cfg.PanelDir())
+	if err != nil {
+		return err
+	}
+
+	_, err = fmt.Fprintf(out, "Password removed and access tokens revoked. Open the panel and set a new password "+
+		"with the setup code %s\n", code)
+
+	return err
+}
+
+var errAlreadySetUp = errors.New("the password is already set; no setup code is needed (reset-password starts over)")
+
+// printSetupCode prints only the code, so the installer can capture it.
+func printSetupCode(cfg panel.Config, out io.Writer) error {
+	auth, err := panel.LoadAuth(cfg.PanelDir())
+	if err != nil {
+		return err
+	}
+	if auth.IsSetUp() {
+		return errAlreadySetUp
+	}
+
+	code, _, err := panel.EnsureSetupCode(cfg.PanelDir())
+	if err != nil {
+		return err
+	}
+
+	_, err = fmt.Fprintln(out, code)
+
+	return err
 }
 
 func healthcheck(cfg panel.Config) error {

@@ -1,6 +1,7 @@
 package panel
 
 import (
+	"context"
 	"net/http"
 	"net/netip"
 	"net/url"
@@ -39,7 +40,7 @@ func (s *Server) handleQueries(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	page, err := s.queries.List(r.Context(), f)
+	page, err := s.Queries(r.Context(), f)
 	if err != nil {
 		s.log.Error("Server.handleQueries: reading the query log failed", "error", err)
 		writeError(w, http.StatusServiceUnavailable, "querylog_unavailable", "the query log cannot be read")
@@ -47,12 +48,27 @@ func (s *Server) handleQueries(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	names := s.devices.NamesByIP()
+	writeJSON(w, http.StatusOK, page)
+}
+
+// Queries is one page of the journal, each entry with the name the user gave its device.
+func (o *Ops) Queries(ctx context.Context, f QueryFilter) (QueryPage, error) {
+	page, err := o.queries.List(ctx, f)
+	if err != nil {
+		return QueryPage{}, err
+	}
+
+	names := o.devices.NamesByIP()
 	for i := range page.Items {
 		page.Items[i].DeviceName = names[page.Items[i].ClientIP]
 	}
 
-	writeJSON(w, http.StatusOK, page)
+	return page, nil
+}
+
+// QueryCounts are the journal's counts per status for a filter.
+func (o *Ops) QueryCounts(ctx context.Context, f QueryFilter) (QueryCounts, error) {
+	return o.queries.Counts(ctx, f)
 }
 
 // handleQueryCounts serves GET /api/queries/counts?client=&q=&window= : the journal's tab counts.
@@ -64,7 +80,7 @@ func (s *Server) handleQueryCounts(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	counts, err := s.queries.Counts(r.Context(), f)
+	counts, err := s.QueryCounts(r.Context(), f)
 	if err != nil {
 		s.log.Error("Server.handleQueryCounts: reading the query log failed", "error", err)
 		writeError(w, http.StatusServiceUnavailable, "querylog_unavailable", "the query log cannot be read")

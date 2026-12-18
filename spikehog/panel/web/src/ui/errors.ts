@@ -13,6 +13,8 @@ export function errorText(err: unknown): string {
       return 'DNS-сервер spikehog не відповідає. Панель працює, але змінити захист зараз не вийде.';
     case 'unauthorized':
       return 'Сесія завершилась. Увійдіть знову.';
+    case 'bad_host':
+      return 'Панель не відкривається за цією адресою. Відкрийте її за IP-адресою сервера, наприклад http://192.168.0.42:8080.';
     case 'cross_origin':
     case 'json_required':
     case 'bad_request':
@@ -21,6 +23,7 @@ export function errorText(err: unknown): string {
       return 'Панель відповіла неочікувано. Оновіть сторінку — можливо, spikehog щойно оновився.';
     case 'setup_required':
     case 'already_set_up':
+    case 'bad_setup_code':
     case 'weak_password':
     case 'wrong_password':
     case 'locked':
@@ -43,6 +46,9 @@ export function errorText(err: unknown): string {
     case 'bad_upstream':
     case 'bad_backup':
     case 'too_large':
+    case 'bad_scope':
+    case 'too_many_tokens':
+    case 'token_not_found':
     case 'internal':
       return 'Не вдалося виконати дію. Спробуйте ще раз.';
   }

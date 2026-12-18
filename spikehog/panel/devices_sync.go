@@ -1,0 +1,67 @@
+package panel
+
+import (
+	"context"
+	"time"
+)
+
+// deviceSyncEvery is how often RunBackground reads the query log for devices. A device without a MAC
+// address keeps its profile by address, so a new address of a kids device is unfiltered for up to this long.
+const deviceSyncEvery = time.Minute
+
+// RunBackground keeps the devices and Blocky's profile file in step with the query log: once at the start,
+// then every deviceSyncEvery, until ctx ends. Errors are logged; the next round tries again.
+func (o *Ops) RunBackground(ctx context.Context) {
+	ticker := time.NewTicker(deviceSyncEvery)
+	defer ticker.Stop()
+
+	for {
+		o.syncDevices(ctx)
+
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
+// syncDevices records the devices of the last 24 hours with their MAC addresses, then writes the profiles.
+func (o *Ops) syncDevices(ctx context.Context) {
+	activity, err := o.activity.get(ctx, o.queries, time.Now())
+	if err != nil {
+		if ctx.Err() == nil { // not the panel shutting down
+			o.log.Error("Ops.syncDevices: reading the query log failed", "error", err)
+		}
+
+		return
+	}
+
+	macs, err := o.neighbours()
+	if err != nil {
+		o.log.Warn("Ops.syncDevices: no MAC addresses", "error", err)
+	}
+
+	sightings := make([]Sighting, 0, len(activity))
+	for _, a := range activity {
+		sightings = append(sightings, Sighting{IP: a.IP, MAC: macs[a.IP], First: a.First, Last: a.LastSeen})
+	}
+
+	if err := o.devices.Observe(sightings); err != nil {
+		o.log.Error("Ops.syncDevices: saving devices failed", "error", err)
+	}
+
+	if _, err := o.syncProfiles(); err != nil {
+		o.log.Error("Ops.syncDevices: writing profiles failed", "error", err)
+	}
+}
+
+// syncProfiles writes Blocky's profile file from the devices and reports whether it changed. The snapshot
+// and the write happen under one lock, so a snapshot taken before another caller's change is never
+// written after that caller's.
+func (o *Ops) syncProfiles() (bool, error) {
+	o.profilesMu.Lock()
+	defer o.profilesMu.Unlock()
+
+	return o.rules.SetProfiles(o.devices.ProfileEntries())
+}

@@ -44,16 +44,21 @@ Run from the repository root.
 | compile | `go build ./... && go vet ./spikehog/...` |
 | test | `go test -race ./spikehog/...` · one test: `go test ./spikehog/panel -run TestLoginLockout` · Blocky code: `make test` |
 | web | `cd spikehog/panel/web && npm run check` (tsc, eslint, vitest) and `npm run build` |
-| shell | `sh -n spikehog/install.sh && shellcheck -s sh spikehog/install.sh` |
+| shell | `sh -n spikehog/install.sh && shellcheck -s sh spikehog/install.sh` (and `spikehog/integrations/**/*.sh`) · `sh spikehog/install_test.sh && sh spikehog/integrations/claude-code/skills/spikehog-install/preflight_test.sh` |
 | build | `docker build -f spikehog/Dockerfile -t spikehog:dev .` |
 
 Upstream CI (`makefile.yml`) runs build, test, race, docker-build, e2e-test, goreleaser, lint and
-generate-check on the whole module; `spikehog-image.yml` builds the multi-arch image.
+generate-check on the whole module; `spikehog-image.yml` runs `govulncheck ./spikehog/...` with the Go
+version pinned in `spikehog/Dockerfile` and builds the multi-arch image.
 
 Environment: no `.env`. The panel reads `SPIKEHOG_PANEL_LISTEN` (`:8080`), `SPIKEHOG_BLOCKY_URL`
-(`http://127.0.0.1:4000`), `SPIKEHOG_DATA_DIR` (`/app/data`) and `SPIKEHOG_CONFIG_DIR` (`/app/config`,
-read-only) and `SPIKEHOG_DNS_ADDR` (`127.0.0.1:53`, the setup check's DNS probe). `spikehog-dns` reads
-`SPIKEHOG_CONFIG_DIR` and `SPIKEHOG_DATA_DIR` too. Blocky reads `spikehog/config/config.yml`.
+(`http://127.0.0.1:4000`), `SPIKEHOG_DATA_DIR` (`/app/data`), `SPIKEHOG_CONFIG_DIR` (`/app/config`,
+read-only), `SPIKEHOG_DNS_ADDR` (`127.0.0.1:53`, the setup check's DNS probe) and `SPIKEHOG_PANEL_HOSTS`
+(extra host names the panel answers to, comma-separated; see `panel/hosts.go`). `spikehog-dns` reads
+`SPIKEHOG_CONFIG_DIR` and `SPIKEHOG_DATA_DIR` too; both sides find the rule files in
+`$SPIKEHOG_DATA_DIR/rules` (`rulefile.DirIn`). The installer reads `SPIKEHOG_VERSION` (files and image
+from one release), `SPIKEHOG_REF`, `SPIKEHOG_IMAGE`, `SPIKEHOG_SRC` and `SPIKEHOG_ALLOW_PUBLIC`. Blocky reads
+`spikehog/config/config.yml`.
 
 ## Architecture
 
@@ -66,12 +71,13 @@ spikehog/
   install.sh           one-command installer (POSIX sh)
   panel/               web panel: auth, sessions, Blocky client, HTTP API, embedded UI (ui/dist, else ui/fallback)
   panel/web/           the UI's source: Preact + TypeScript, Vite; tokens.css from the Penpot tokens
-  cmd/spikehog-panel/  panel binary: serve · healthcheck · reset-password
+  cmd/spikehog-panel/  panel binary: serve · healthcheck · reset-password · setup-code
   cmd/spikehog-dns/    the image's entrypoint: runs Blocky, restarts it when the panel's settings change
   blockyconf/          the panel's settings.yml on top of config.yml: format, paths, marker, supervisor
   rulefile/            rule files shared by the panel (writes) and rulesresolver (reads)
   rulesresolver/       Blocky resolver for the panel's rules and device profiles, above blocking (server/server.go)
   neigh/               the host's neighbour table (IP → MAC, netlink), for the panel and rulesresolver
+  integrations/        for AI assistants: claude-code/skills/spikehog-install (SKILL.md + preflight.sh, POSIX sh)
   docs/                plans/ and audits/ of this fork
 .github/workflows/spikehog-image.yml   image build; every other workflow is Blocky's
 ```
@@ -82,7 +88,10 @@ spikehog/
   stay conflict-free. Details: `.claude/rules/fork.md`.
 - **Blocky's HTTP API is reached only through the panel.** It has no auth (anyone could switch blocking
   off), so it listens on localhost; every panel endpoint except `/healthz`, `/api/session`, `/api/setup`
-  and `/api/login` requires a session. Reference: `spikehog/panel/server.go`.
+  and `/api/login` requires a session; `/mcp` (for AI assistants) requires an access token instead, and
+  does not exist while no token does. The first password needs the one-time setup code
+  (`panel/setup-code`), and every route but `/healthz` refuses unknown `Host` names (DNS rebinding).
+  Reference: `spikehog/panel/server.go`, `spikehog/panel/mcp.go`, `spikehog/panel/hosts.go`.
 - **DNS keeps working when the panel fails.** The panel is a separate process; nothing in the DNS path
   depends on it.
 - **`install.sh` stays POSIX `sh`.** It runs as `curl … | sh` on Alpine, Debian and NAS systems.

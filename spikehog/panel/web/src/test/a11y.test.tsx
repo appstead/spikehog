@@ -24,6 +24,7 @@ const routes = () => ({
   'GET /api/system': ok(systemBody),
   'GET /api/check': ok(checkBody()),
   'GET /api/preferences': ok({ hideAddresses: false }),
+  'GET /api/tokens': ok({ tokens: [{ id: 't1', name: 'Claude Code', scope: 'read', createdAt: '2026-12-14T10:00:00Z' }] }),
 });
 
 /** axe's rules that need a layout jsdom lacks (contrast is checked on the tokens instead). */

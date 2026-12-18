@@ -28,29 +28,29 @@ type logRow struct {
 
 // writeBlockyLog writes rows with Blocky's own query log writer, so the tests pin the real schema
 // and time format rather than a copy of them.
-func writeBlockyLog(t *testing.T, path string, now time.Time, rows []logRow) {
-	t.Helper()
+func writeBlockyLog(tb testing.TB, path string, now time.Time, rows []logRow) {
+	tb.Helper()
 
 	reader, err := NewQueryLog(path)
 	if err != nil {
-		t.Fatal(err)
+		tb.Fatal(err)
 	}
 	defer reader.Close()
 
 	count := func() (int, error) {
-		page, err := reader.List(t.Context(), QueryFilter{Limit: MaxQueryLimit})
+		page, err := reader.List(tb.Context(), QueryFilter{Limit: MaxQueryLimit})
 
 		return len(page.Items), err
 	}
 
 	before, err := count()
 	if err != nil {
-		t.Fatal(err)
+		tb.Fatal(err)
 	}
 
-	w, err := querylog.NewDatabaseWriter(t.Context(), config.QueryLogTypeSqlite, path, 7, 10*time.Millisecond)
+	w, err := querylog.NewDatabaseWriter(tb.Context(), config.QueryLogTypeSqlite, path, 7, 10*time.Millisecond)
 	if err != nil {
-		t.Fatal(err)
+		tb.Fatal(err)
 	}
 
 	for _, r := range rows {
@@ -76,7 +76,7 @@ func writeBlockyLog(t *testing.T, path string, now time.Time, rows []logRow) {
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("rows not written: %d of %d (%v)", n, before+len(rows), err)
+			tb.Fatalf("rows not written: %d of %d (%v)", n, before+len(rows), err)
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
@@ -85,7 +85,7 @@ func writeBlockyLog(t *testing.T, path string, now time.Time, rows []logRow) {
 	defer cancel()
 
 	if err := w.Shutdown(ctx); err != nil {
-		t.Fatal(err)
+		tb.Fatal(err)
 	}
 }
 
@@ -374,6 +374,7 @@ func TestClearQueryLog(t *testing.T) {
 		{time.Minute, time.UTC, "192.168.0.10", "ad.doubleclick.net", "BLOCKED", "BLOCKED (ads: doubleclick.net)"},
 		{2 * time.Minute, time.UTC, "192.168.0.11", "github.com", "RESOLVED", "RESOLVED (default)"},
 	})
+	h.syncDevices()
 
 	// clearing takes the devices' activity with it
 	res, body = h.do(http.MethodGet, "/api/devices", "")
@@ -410,5 +411,40 @@ func TestClearQueryLog(t *testing.T) {
 	expectStatus(t, res, http.StatusOK)
 	if body["all"] != 1.0 {
 		t.Fatalf("counts after a new entry: %v", body)
+	}
+}
+
+func TestQueryLogActivityKeepsTheLatestClientsWhenCapped(t *testing.T) {
+	now := time.Now()
+	path := filepath.Join(t.TempDir(), "querylog.db")
+
+	// SQLite groups in address order, so the client that queried last has the largest address
+	writeBlockyLog(t, path, now, []logRow{
+		{3 * time.Minute, time.UTC, "192.168.0.10", "a.example", "RESOLVED", "RESOLVED (upstream)"},
+		{2 * time.Minute, time.UTC, "192.168.0.20", "b.example", "RESOLVED", "RESOLVED (upstream)"},
+		{time.Minute, time.UTC, "192.168.0.30", "c.example", "RESOLVED", "RESOLVED (upstream)"},
+	})
+
+	q, err := NewQueryLog(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer q.Close()
+
+	q.maxClients = 2
+
+	list, err := q.Activity(t.Context(), now.Add(-time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ips := make([]string, 0, len(list))
+	for _, a := range list {
+		ips = append(ips, a.IP)
+	}
+
+	slices.Sort(ips)
+	if !slices.Equal(ips, []string{"192.168.0.20", "192.168.0.30"}) {
+		t.Fatalf("over the cap the clients that queried last are kept: %v", ips)
 	}
 }

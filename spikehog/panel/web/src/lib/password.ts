@@ -10,12 +10,22 @@ export function codePoints(s: string): number {
   return Array.from(s).length;
 }
 
-export function passwordProblem(password: string, repeat: string, minLength: number): PasswordProblem | null {
+/** The panel's length limits alone, for a form without a repeat field. */
+export function lengthProblem(password: string, minLength: number): Exclude<PasswordProblem, 'mismatch'> | null {
   if (codePoints(password) < minLength) {
     return 'too_short';
   }
   if (new TextEncoder().encode(password).length > maxPasswordBytes) {
     return 'too_long';
+  }
+
+  return null;
+}
+
+export function passwordProblem(password: string, repeat: string, minLength: number): PasswordProblem | null {
+  const length = lengthProblem(password, minLength);
+  if (length !== null) {
+    return length;
   }
   if (password !== repeat) {
     return 'mismatch';

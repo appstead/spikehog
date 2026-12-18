@@ -424,3 +424,55 @@ func TestReadCacheTimes(t *testing.T) {
 		t.Fatal("an invalid duration is an error")
 	}
 }
+
+func TestAFailedRuleChangeLeavesNoTrace(t *testing.T) {
+	r, paths := testRules(t)
+	if _, _, _, err := r.Set("moved.example", ActionBlock); err != nil {
+		t.Fatal(err)
+	}
+
+	// the deny file cannot be replaced: a directory stands where it should be
+	if err := os.Remove(denyFile(paths)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(denyFile(paths), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	// a move writes both files, so the allow file may be written before the deny file fails
+	if _, _, _, err := r.Set("moved.example", ActionAllow); err == nil {
+		t.Fatal("Set must fail when a rule file cannot be written")
+	}
+
+	wantOld := func(where string, rules []Rule) {
+		t.Helper()
+
+		if len(rules) != 1 || rules[0].Domain != "moved.example" || rules[0].Action != ActionBlock {
+			t.Fatalf("%s: got %+v, want moved.example still blocked", where, rules)
+		}
+	}
+
+	list, err := r.List()
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantOld("List", list)
+
+	if got := ruleLines(t, allowFile(paths)); len(got) != 0 {
+		t.Fatalf("the allow file keeps a change that failed: %v", got)
+	}
+
+	if err := os.Remove(denyFile(paths)); err != nil {
+		t.Fatal(err)
+	}
+
+	again, err := LoadRules(paths, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantOld("rules.json after a restart", again.Stored())
+
+	if got := ruleLines(t, denyFile(paths)); !slices.Equal(got, []string{"moved.example"}) {
+		t.Fatalf("deny file after a restart: %v", got)
+	}
+}

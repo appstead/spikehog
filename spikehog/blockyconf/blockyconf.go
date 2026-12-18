@@ -3,7 +3,8 @@
 // The panel writes the settings it manages to settings.yml in the data volume; config.yml stays the
 // user's and read-only. spikehog-dns puts both into one config directory before Blocky starts, and
 // restarts Blocky when the settings change, since Blocky reads its config once. This package does not
-// import Blocky's config: spikehog-dns stays small on boards with little memory.
+// import Blocky's config: spikehog-dns stays small on boards with little memory, and checks settings by
+// running Blocky's validate command (Supervisor.Validate).
 package blockyconf
 
 import (

@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/preact';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/preact';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { fakeApi } from '../../test/fakeApi';
@@ -88,5 +88,74 @@ describe('Lists', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Додати' }));
     expect(await screen.findByText('Збережено. Застосується, щойно spikehog відповість.')).toBeTruthy();
     expect(calls.filter((c) => c.key === 'POST /api/rules').at(-1)?.body).toEqual({ domain: 'ads.example', action: 'block' });
+  });
+
+  it('removes a rule and puts it back from the toast', async () => {
+    let shown = rules;
+    const calls = fakeApi({
+      'GET /api/lists': ok(listsBody),
+      'GET /api/rules': () => ok(shown),
+      'DELETE /api/rules': () => {
+        shown = { ...rules, rules: rules.rules.filter((r) => r.domain !== 's.youtube.com') };
+
+        return ok({ rule: null, applied: true });
+      },
+      'POST /api/rules': () => {
+        shown = rules;
+
+        return ok({ rule: { domain: 's.youtube.com', action: 'allow', source: 'panel' }, applied: true });
+      },
+    });
+    page();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Видалити s.youtube.com' }));
+
+    expect(await screen.findByText('Заблоковано на всіх пристроях.')).toBeTruthy();
+    expect(calls.find((c) => c.key === 'DELETE /api/rules')?.body).toEqual({ domain: 's.youtube.com', action: 'allow' });
+    await waitFor(() => {
+      expect(screen.queryByText('s.youtube.com')).toBeNull();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Повернути' }));
+
+    expect(await screen.findByText('s.youtube.com')).toBeTruthy();
+    expect(calls.find((c) => c.key === 'POST /api/rules')?.body).toEqual({ domain: 's.youtube.com', action: 'allow' });
+  });
+
+  it('removes a rule once however fast the button is clicked', async () => {
+    const calls = fakeApi({
+      'GET /api/lists': ok(listsBody),
+      'GET /api/rules': ok(rules),
+      'DELETE /api/rules': ok({ rule: null, applied: true }),
+    });
+    page();
+
+    const remove = await screen.findByRole('button', { name: 'Видалити s.youtube.com' });
+    fireEvent.click(remove);
+    fireEvent.click(remove);
+
+    expect(await screen.findByText('Заблоковано на всіх пристроях.')).toBeTruthy();
+    expect(calls.filter((c) => c.key === 'DELETE /api/rules')).toHaveLength(1);
+  });
+
+  it('takes a rule removed elsewhere as removed, without an error', async () => {
+    let shown = rules;
+    fakeApi({
+      'GET /api/lists': ok(listsBody),
+      'GET /api/rules': () => ok(shown),
+      'DELETE /api/rules': () => {
+        shown = { ...rules, rules: rules.rules.filter((r) => r.domain !== 's.youtube.com') };
+
+        return fail(404, 'rule_not_found');
+      },
+    });
+    page();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Видалити s.youtube.com' }));
+
+    await waitFor(() => {
+      expect(screen.queryByText('s.youtube.com')).toBeNull();
+    });
+    expect(screen.queryByText('Не вдалося виконати дію. Спробуйте ще раз.')).toBeNull();
   });
 });

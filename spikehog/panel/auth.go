@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"syscall"
 	"time"
 	"unicode/utf8"
 
@@ -22,6 +23,9 @@ const (
 
 	secretFileMode = 0o600
 	secretDirMode  = 0o700
+
+	// maxConcurrentBcrypt: each bcrypt run takes a core for up to a second on a Pi; Blocky needs the rest.
+	maxConcurrentBcrypt = 2
 )
 
 var (
@@ -42,6 +46,10 @@ type authFile struct {
 // of truth: `spikehog-panel reset-password` deletes it from another process, so every call re-checks it.
 type Auth struct {
 	path string
+	// bcryptSlots bounds concurrent bcrypt runs across logins, password changes and setup.
+	bcryptSlots chan struct{}
+	// compare is bcrypt.CompareHashAndPassword; tests count calls through it.
+	compare func(hash, password []byte) error
 
 	mu      sync.Mutex
 	hash    []byte
@@ -52,7 +60,11 @@ type Auth struct {
 
 // LoadAuth reads the password hash from dir, if there is one.
 func LoadAuth(dir string) (*Auth, error) {
-	a := &Auth{path: filepath.Join(dir, authFileName)}
+	a := &Auth{
+		path:        filepath.Join(dir, authFileName),
+		bcryptSlots: make(chan struct{}, maxConcurrentBcrypt),
+		compare:     bcrypt.CompareHashAndPassword,
+	}
 
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -121,7 +133,10 @@ func (a *Auth) Verify(password string) bool {
 		return false
 	}
 
-	return bcrypt.CompareHashAndPassword(hash, []byte(password)) == nil
+	a.bcryptSlots <- struct{}{}
+	defer func() { <-a.bcryptSlots }()
+
+	return a.compare(hash, []byte(password)) == nil
 }
 
 // sync reloads the hash when auth.json appeared, disappeared or changed on disk. Callers hold a.mu.
@@ -176,7 +191,9 @@ func (a *Auth) store(password string) error {
 		return ErrWeakPassword
 	}
 
+	a.bcryptSlots <- struct{}{}
 	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcryptCost)
+	<-a.bcryptSlots
 	if err != nil {
 		return fmt.Errorf("hash password: %w", err)
 	}
@@ -199,15 +216,16 @@ func (a *Auth) store(password string) error {
 	return nil
 }
 
-// ResetPassword deletes the stored password so the panel asks for a new one.
-// It is used by the `reset-password` command, run on the server itself.
+// ResetPassword deletes the stored password so the panel asks for a new one, and revokes every access
+// token: whoever lost the password may have lost a token with it. It is used by the `reset-password`
+// command, run on the server itself.
 func ResetPassword(dir string) error {
 	err := os.Remove(filepath.Join(dir, authFileName))
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("remove password: %w", err)
 	}
 
-	return nil
+	return revokeAllTokens(dir)
 }
 
 func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
@@ -231,11 +249,33 @@ func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
 
 		return fmt.Errorf("chmod %s: %w", path, err)
 	}
+	// without it a power cut can leave the renamed file empty on filesystems that reorder metadata
+	if err := tmp.Sync(); err != nil {
+		tmp.Close()
+
+		return fmt.Errorf("sync %s: %w", path, err)
+	}
 	if err := tmp.Close(); err != nil {
 		return fmt.Errorf("close %s: %w", path, err)
 	}
 	if err := os.Rename(tmp.Name(), path); err != nil {
 		return fmt.Errorf("replace %s: %w", path, err)
+	}
+
+	return syncDir(filepath.Dir(path))
+}
+
+// syncDir makes a rename in dir durable. Some NAS and FUSE filesystems cannot fsync a directory; there the
+// rename is as durable as the filesystem allows, and failing every write would only break the panel.
+func syncDir(dir string) error {
+	d, err := os.Open(dir)
+	if err != nil {
+		return fmt.Errorf("open %s: %w", dir, err)
+	}
+	defer d.Close()
+
+	if err := d.Sync(); err != nil && !errors.Is(err, syscall.EINVAL) && !errors.Is(err, syscall.ENOTSUP) {
+		return fmt.Errorf("sync %s: %w", dir, err)
 	}
 
 	return nil

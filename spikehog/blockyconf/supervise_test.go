@@ -3,6 +3,8 @@ package blockyconf
 import (
 	"context"
 	"errors"
+	"log/slog"
+	"os"
 	"sync"
 	"testing"
 	"time"
@@ -63,7 +65,8 @@ type supervised struct {
 	result chan error
 }
 
-func supervise(t *testing.T) *supervised {
+// supervise runs a Supervisor over fake Blockys; with adjusts it before Run starts.
+func supervise(t *testing.T, with ...func(*Supervisor)) *supervised {
 	t.Helper()
 
 	s := &supervised{
@@ -80,6 +83,9 @@ func supervise(t *testing.T) *supervised {
 		QuickExit: 30 * time.Second,
 		Log:       quietLog(),
 		Now:       s.clock.Now,
+	}
+	for _, f := range with {
+		f(sup)
 	}
 
 	ctx, cancel := context.WithCancel(t.Context())
@@ -220,4 +226,122 @@ func TestSupervisorLateFailureWithSettingsIsNotAFallback(t *testing.T) {
 	if err := s.finished(t); !errors.Is(err, ErrExited) {
 		t.Errorf("Run = %v, want ErrExited", err)
 	}
+}
+
+func (s *supervised) noMoreStarts(t *testing.T) {
+	t.Helper()
+
+	select {
+	case p := <-s.blocky.started:
+		t.Fatalf("started again with %s", p.path)
+	case <-time.After(50 * time.Millisecond):
+	}
+}
+
+func validating(validate func(string) error) func(*Supervisor) {
+	return func(sup *Supervisor) {
+		sup.Validate = validate
+		sup.RetryAfter = time.Millisecond
+	}
+}
+
+func TestSupervisorRetriesValidSettingsOnceAfterAQuickExit(t *testing.T) {
+	s := supervise(t, validating(func(string) error { return nil }))
+	s.next(t)
+	settings := writeSettings(t, s.paths, Settings{BlockType: "nxDomain"})
+
+	first := s.next(t)
+	first.exit(errors.New("listen udp :53: address already in use"))
+
+	again := s.next(t)
+	if again.path != s.paths.Merged() {
+		t.Fatalf("after a quick exit with valid settings Blocky started with %s, want them again", again.path)
+	}
+	if m, _, err := ReadMarker(s.paths); err != nil || m.Rejected {
+		t.Fatalf("marker = %+v (%v), want valid settings not rejected after one quick exit", m, err)
+	}
+
+	again.exit(errors.New("listen udp :53: address already in use"))
+
+	alone := s.next(t)
+	if alone.path != s.paths.UserConfig() {
+		t.Fatalf("after the second quick exit Blocky started with %s, want config.yml alone", alone.path)
+	}
+	if m, _, err := ReadMarker(s.paths); err != nil || !m.Rejected || m.Hash != Hash(settings) {
+		t.Errorf("marker = %+v (%v), want the settings rejected after the retry failed too", m, err)
+	}
+}
+
+func TestSupervisorNeverStartsBlockyWithSettingsItsLoaderRejects(t *testing.T) {
+	s := supervise(t, validating(func(string) error { return errors.New("unknown blockType") }))
+	s.next(t)
+	settings := writeSettings(t, s.paths, Settings{BlockType: "nxDomain"})
+
+	if p := s.next(t); p.path != s.paths.UserConfig() {
+		t.Fatalf("Blocky started with %s, want config.yml alone", p.path)
+	}
+
+	m, _, err := ReadMarker(s.paths)
+	if err != nil || !m.Rejected || m.Hash != Hash(settings) || m.Error == "" {
+		t.Errorf("marker = %+v (%v), want these settings rejected with a reason", m, err)
+	}
+
+	s.noMoreStarts(t)
+}
+
+// goneProcess is a Blocky that exited before it was asked to stop.
+type goneProcess struct{ exitErr error }
+
+func (p goneProcess) Stop() error { return os.ErrProcessDone }
+func (p goneProcess) Wait() error { return p.exitErr }
+
+func TestStopReportsTheExitOfABlockyThatHadAlreadyExited(t *testing.T) {
+	exitErr := errors.New("exit status 1")
+	p := goneProcess{exitErr: exitErr}
+
+	exited := make(chan error, 1)
+	exited <- p.Wait()
+
+	if err := (&Supervisor{}).stop(p, exited); !errors.Is(err, exitErr) {
+		t.Errorf("stop = %v, want Blocky's exit error", err)
+	}
+}
+
+// warnings is a log handler that passes on each warning, so a test can wait for one.
+type warnings chan string
+
+func (w warnings) Enabled(context.Context, slog.Level) bool { return true }
+func (w warnings) WithAttrs([]slog.Attr) slog.Handler       { return w }
+func (w warnings) WithGroup(string) slog.Handler            { return w }
+func (w warnings) Handle(_ context.Context, r slog.Record) error {
+	if r.Level == slog.LevelWarn {
+		w <- r.Message
+	}
+
+	return nil
+}
+
+func TestSupervisorStoppedDuringTheRetryWaitDoesNotStartBlockyAgain(t *testing.T) {
+	warned := make(warnings, 1)
+	s := supervise(t, func(sup *Supervisor) {
+		sup.Validate = func(string) error { return nil }
+		sup.RetryAfter = time.Hour
+		sup.Log = slog.New(warned)
+	})
+	s.next(t)
+	writeSettings(t, s.paths, Settings{BlockType: "nxDomain"})
+	s.next(t).exit(errors.New("signal: killed"))
+
+	select {
+	case <-warned: // the supervisor is waiting to retry
+	case <-time.After(5 * time.Second):
+		t.Fatal("no retry after a quick exit with valid settings")
+	}
+
+	s.cancel()
+
+	if err := s.finished(t); err != nil {
+		t.Errorf("Run = %v, want nil for a stop during the wait", err)
+	}
+	s.noMoreStarts(t)
 }

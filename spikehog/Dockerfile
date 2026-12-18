@@ -7,7 +7,8 @@
 # cross-compile to the target platform (CGO-free), final stage is `scratch`.
 
 # ----------- stage: web UI (platform-independent files, built once on the build machine)
-FROM --platform=$BUILDPLATFORM node:24-alpine AS web
+# Base images are pinned by version and digest, so a build is reproducible.
+FROM --platform=$BUILDPLATFORM node:24.24.0-alpine@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f AS web
 WORKDIR /web
 COPY spikehog/panel/web/package.json spikehog/panel/web/package-lock.json ./
 RUN npm ci --no-audit --no-fund
@@ -15,7 +16,8 @@ COPY spikehog/panel/web/ ./
 RUN npm run build -- --outDir /web/dist
 
 # ----------- stage: build
-FROM --platform=$BUILDPLATFORM golang:alpine AS build
+# The Go version here is the release toolchain; spikehog-image.yml reads it for govulncheck.
+FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa AS build
 RUN apk add --no-cache make coreutils libcap
 
 ARG GOPROXY=""

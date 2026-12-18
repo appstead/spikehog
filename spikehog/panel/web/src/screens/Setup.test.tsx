@@ -9,7 +9,8 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function fill(password: string, repeat: string) {
+function fill(password: string, repeat: string, code = 'ABCDE-FGHJK') {
+  fireEvent.input(screen.getByLabelText('Код налаштування'), { target: { value: code } });
   fireEvent.input(screen.getByLabelText('Пароль'), { target: { value: password } });
   fireEvent.input(screen.getByLabelText('Повторіть пароль'), { target: { value: repeat } });
   fireEvent.click(screen.getByRole('button', { name: /Далі/ }));
@@ -46,7 +47,62 @@ describe('Setup', () => {
     await waitFor(() => {
       expect(onDone).toHaveBeenCalledOnce();
     });
-    expect(calls[0]?.body).toEqual({ password: 'correct horse battery' });
+    expect(calls[0]?.body).toEqual({ password: 'correct horse battery', code: 'ABCDE-FGHJK' });
+  });
+
+  it('sends the setup code as printed, whatever case it was typed in', async () => {
+    const calls = fakeApi({ 'POST /api/setup': { status: 201, body: { authenticated: true, minPasswordLength: 10 } } });
+    const onDone = vi.fn();
+    render(<Setup minPasswordLength={10} onDone={onDone} onAlreadySetUp={vi.fn()} />);
+
+    fill('correct horse battery', 'correct horse battery', ' abcde-fghjk ');
+
+    await waitFor(() => {
+      expect(onDone).toHaveBeenCalledOnce();
+    });
+    expect(calls[0]?.body).toEqual({ password: 'correct horse battery', code: 'ABCDE-FGHJK' });
+  });
+
+  it('asks for the setup code before sending anything', () => {
+    const calls = fakeApi({});
+    render(<Setup minPasswordLength={10} onDone={vi.fn()} onAlreadySetUp={vi.fn()} />);
+
+    fill('correct horse battery', 'correct horse battery', '');
+
+    expect(screen.getByRole('alert').textContent).toContain('Введіть код налаштування');
+    expect(screen.getByLabelText('Код налаштування').getAttribute('aria-invalid')).toBe('true');
+    expect(calls).toHaveLength(0);
+  });
+
+  it('explains a wrong setup code and marks the code field', async () => {
+    fakeApi({ 'POST /api/setup': { status: 403, body: { error: 'bad_setup_code', message: 'x' } } });
+    const onDone = vi.fn();
+    render(<Setup minPasswordLength={10} onDone={onDone} onAlreadySetUp={vi.fn()} />);
+
+    fill('correct horse battery', 'correct horse battery', 'WRONG-CODE1');
+
+    expect((await screen.findByRole('alert')).textContent).toContain('Неправильний код налаштування');
+    expect(screen.getByLabelText('Код налаштування').getAttribute('aria-invalid')).toBe('true');
+    expect(screen.getByLabelText('Повторіть пароль').getAttribute('aria-invalid')).toBe('false');
+    expect(onDone).not.toHaveBeenCalled();
+  });
+
+  it('says how long to wait after too many wrong codes', async () => {
+    fakeApi({ 'POST /api/setup': { status: 429, body: { error: 'locked', message: 'x', retryAfterSec: 90 } } });
+    render(<Setup minPasswordLength={10} onDone={vi.fn()} onAlreadySetUp={vi.fn()} />);
+
+    fill('correct horse battery', 'correct horse battery');
+
+    expect((await screen.findByRole('alert')).textContent).toContain('Спробуйте через 1:30');
+  });
+
+  it('tells to open the panel by the server address when the host name is refused', async () => {
+    fakeApi({ 'POST /api/setup': { status: 403, body: { error: 'bad_host', message: 'x' } } });
+    render(<Setup minPasswordLength={10} onDone={vi.fn()} onAlreadySetUp={vi.fn()} />);
+
+    fill('correct horse battery', 'correct horse battery');
+
+    expect((await screen.findByRole('alert')).textContent).toContain('за IP-адресою сервера');
   });
 
   it('hands over to login when someone set the password first', async () => {

@@ -1,13 +1,16 @@
 package panel
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -76,9 +79,21 @@ func idAt(t *testing.T, d *Devices, addr string) string {
 func update(t *testing.T, d *Devices, id string, set DeviceSettings) {
 	t.Helper()
 
-	if _, err := d.Update(id, set); err != nil {
+	if _, err := d.Update(id, changeTo(set)); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// changeTo is a change that sets every field to set's.
+func changeTo(set DeviceSettings) DeviceChange {
+	return DeviceChange{Name: &set.Name, Kind: &set.Kind, Profile: &set.Profile}
+}
+
+// syncDevices runs one round of the panel's background work, as RunBackground does every minute.
+func (h *harness) syncDevices() {
+	h.t.Helper()
+
+	h.ops.syncDevices(h.t.Context())
 }
 
 func TestDeviceNameFollowsItsMACToANewAddress(t *testing.T) {
@@ -230,7 +245,7 @@ func TestDeviceSettingsAreValidated(t *testing.T) {
 		{id, DeviceSettings{Name: strings.Repeat("я", maxDeviceNameLen)}, nil},
 	}
 	for _, c := range cases {
-		if _, err := d.Update(c.id, c.set); !errors.Is(err, c.want) {
+		if _, err := d.Update(c.id, changeTo(c.set)); !errors.Is(err, c.want) {
 			t.Errorf("%+v: got %v, want %v", c.set, err, c.want)
 		}
 	}
@@ -319,6 +334,7 @@ func TestDevicesEndpoint(t *testing.T) {
 		{2 * time.Minute, time.UTC, "192.168.0.10", "ad.doubleclick.net", "BLOCKED", "BLOCKED (ads: doubleclick.net)"},
 		{time.Minute, time.UTC, v6A, "github.com", "RESOLVED", "RESOLVED (upstream)"},
 	})
+	h.syncDevices()
 
 	res, body = h.do(http.MethodGet, "/api/devices", "")
 	expectStatus(t, res, http.StatusOK)
@@ -417,5 +433,255 @@ func TestDeviceActivityIsReusedForItsTTL(t *testing.T) {
 	c.reset()
 	if got, _ := c.get(t.Context(), q, now.Add(activityTTL+time.Second)); len(got) != 0 {
 		t.Fatalf("after a reset the log is read again at once: %v", got)
+	}
+}
+
+func TestANewMACAtAnAddressLongLeftIsANewDevice(t *testing.T) {
+	d, _ := testDevices(t)
+
+	observe(t, d, seen("192.168.0.20", "", 0))
+	update(t, d, idAt(t, d, "192.168.0.20"), DeviceSettings{Name: "Kid tablet", Profile: ProfileKids})
+
+	// weeks later DHCP gives the address to a laptop
+	observe(t, d, seen("192.168.0.20", macB, 21*24*time.Hour))
+
+	devs, _ := d.Snapshot()
+	if len(devs) != 2 {
+		t.Fatalf("want the tablet and a new device, got %+v", devs)
+	}
+
+	laptop := devs[slices.IndexFunc(devs, func(dev storedDevice) bool { return dev.MAC == macB })]
+	if laptop.Name != "" || laptop.profile() != ProfileStandard {
+		t.Fatalf("the laptop must not inherit the tablet's settings: %+v", laptop)
+	}
+	if got := d.ProfileEntries(); len(got) != 0 {
+		t.Fatalf("the kids profile must not follow the address to the laptop: %v", got)
+	}
+}
+
+func TestANewMACJoinsAnAddressDeviceSeenThereWithinTheOnlineWindow(t *testing.T) {
+	d, _ := testDevices(t)
+
+	observe(t, d, seen("192.168.0.20", "", 0))
+	update(t, d, idAt(t, d, "192.168.0.20"), DeviceSettings{Name: "Kid tablet", Profile: ProfileKids})
+
+	observe(t, d, seen("192.168.0.20", macB, onlineWindow))
+
+	if dev := only(t, d); dev.MAC != macB || dev.Name != "Kid tablet" {
+		t.Fatalf("at the window's end the MAC address is still the tablet's: %+v", dev)
+	}
+}
+
+func TestDeviceUpdateKeepsWhatItLeavesOut(t *testing.T) {
+	d, _ := testDevices(t)
+	observe(t, d, seen("192.168.0.10", macA, 0))
+	id := idAt(t, d, "192.168.0.10")
+	update(t, d, id, DeviceSettings{Name: "Tablet", Kind: KindTablet, Profile: ProfileKids})
+
+	name := "Kid's tablet"
+	dev, err := d.Update(id, DeviceChange{Name: &name})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if dev.Name != name || dev.Kind != KindTablet || dev.profile() != ProfileKids {
+		t.Fatalf("a rename changes the name only: %+v", dev)
+	}
+}
+
+func TestDeviceRenameWithoutProfileKeepsKids(t *testing.T) {
+	h := loggedIn(t)
+	fakeResolver(t, RulesPathsFor(h.cfg).Dir)
+
+	h.macs.set(map[string]string{"192.168.0.10": macA})
+	writeBlockyLog(t, h.cfg.QueryLogPath(), time.Now(), []logRow{
+		{time.Minute, time.UTC, "192.168.0.10", "a.example", "RESOLVED", "RESOLVED (upstream)"},
+	})
+	h.syncDevices()
+
+	id := idAt(t, h.ops.devices, "192.168.0.10")
+
+	// another tab, or an assistant, gives the device the kids profile
+	res, _ := h.do(http.MethodPut, "/api/devices", `{"id":"`+id+`","profile":"kids"}`)
+	expectStatus(t, res, http.StatusOK)
+
+	// a screen that still shows "standard" renames it
+	res, body := h.do(http.MethodPut, "/api/devices", `{"id":"`+id+`","name":"Планшет"}`)
+	expectStatus(t, res, http.StatusOK)
+	if body["name"] != "Планшет" || body["profile"] != "kids" {
+		t.Fatalf("a rename must keep the profile: %v", body)
+	}
+
+	if got := h.ops.devices.ProfileEntries(); len(got) != 1 || got[0].Client != macA {
+		t.Fatalf("profiles after the rename: %v", got)
+	}
+}
+
+func TestDevicesReadChangesNothing(t *testing.T) {
+	h := loggedIn(t)
+	devicesFile := filepath.Join(h.cfg.PanelDir(), "devices.json")
+
+	writeBlockyLog(t, h.cfg.QueryLogPath(), time.Now(), []logRow{
+		{time.Minute, time.UTC, "192.168.0.10", "a.example", "RESOLVED", "RESOLVED (upstream)"},
+	})
+	h.syncDevices()
+
+	before, err := os.Stat(devicesFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// a device the panel has not recorded yet
+	writeBlockyLog(t, h.cfg.QueryLogPath(), time.Now(), []logRow{
+		{0, time.UTC, "192.168.0.11", "b.example", "RESOLVED", "RESOLVED (upstream)"},
+	})
+
+	res, _ := h.do(http.MethodGet, "/api/devices", "")
+	expectStatus(t, res, http.StatusOK)
+
+	after, err := os.Stat(devicesFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !after.ModTime().Equal(before.ModTime()) || after.Size() != before.Size() {
+		t.Fatalf("GET /api/devices wrote devices.json: %v → %v", before.ModTime(), after.ModTime())
+	}
+}
+
+// profilesFile is Blocky's profile file as the panel last wrote it.
+func (h *harness) profilesFile() rulefile.Profiles {
+	h.t.Helper()
+
+	raw, err := os.ReadFile(filepath.Join(RulesPathsFor(h.cfg).Dir, rulefile.ProfilesFile))
+	if err != nil {
+		h.t.Fatal(err)
+	}
+
+	return rulefile.ParseProfiles(raw)
+}
+
+func TestASyncGivesBlockyTheMACOfAKidsDeviceKnownByAddress(t *testing.T) {
+	h := newHarness(t)
+
+	writeBlockyLog(t, h.cfg.QueryLogPath(), time.Now(), []logRow{
+		{2 * time.Minute, time.UTC, "192.168.0.20", "a.example", "RESOLVED", "RESOLVED (upstream)"},
+	})
+	h.syncDevices()
+	update(t, h.ops.devices, idAt(t, h.ops.devices, "192.168.0.20"), DeviceSettings{Profile: ProfileKids})
+	h.syncDevices()
+
+	if h.profilesFile().For(macA, "192.168.0.20") != rulefile.ProfileKids {
+		t.Fatal("a kids device without a MAC address is filtered by its address")
+	}
+
+	// the neighbour table learns its MAC address; then DHCP moves it, with no request to the panel
+	h.macs.set(map[string]string{"192.168.0.20": macA})
+	h.syncDevices()
+
+	if got := h.profilesFile().For(macA, "192.168.0.44"); got != rulefile.ProfileKids {
+		t.Fatalf("after one round the device is filtered by its MAC address, at any address: %q", got)
+	}
+}
+
+func TestASyncTakesTheKidsProfileOffAnAddressGivenToAnotherDevice(t *testing.T) {
+	h := newHarness(t)
+	now := time.Now()
+
+	// a tablet known by its address two days ago, with the kids profile
+	observe(t, h.ops.devices, Sighting{IP: "192.168.0.20", First: now.Add(-48 * time.Hour), Last: now.Add(-48 * time.Hour)})
+	update(t, h.ops.devices, idAt(t, h.ops.devices, "192.168.0.20"), DeviceSettings{Profile: ProfileKids})
+	if _, err := h.ops.syncProfiles(); err != nil {
+		t.Fatal(err)
+	}
+
+	// now a laptop has the address
+	h.macs.set(map[string]string{"192.168.0.20": macB})
+	writeBlockyLog(t, h.cfg.QueryLogPath(), now, []logRow{
+		{time.Minute, time.UTC, "192.168.0.20", "a.example", "RESOLVED", "RESOLVED (upstream)"},
+	})
+	h.syncDevices()
+
+	if got := h.profilesFile().For(macB, "192.168.0.20"); got != "" {
+		t.Fatalf("the laptop at the tablet's old address must not be filtered: %q", got)
+	}
+}
+
+func TestRunBackgroundStopsWithItsContext(t *testing.T) {
+	h := newHarness(t)
+	writeBlockyLog(t, h.cfg.QueryLogPath(), time.Now(), []logRow{
+		{time.Minute, time.UTC, "192.168.0.10", "a.example", "RESOLVED", "RESOLVED (upstream)"},
+	})
+
+	goroutines := runtime.NumGoroutine()
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+
+	go func() {
+		defer close(done)
+
+		h.ops.RunBackground(ctx)
+	}()
+
+	// the first round runs at once
+	waitFor(t, func() bool {
+		devs, _ := h.ops.devices.Snapshot()
+
+		return len(devs) == 1
+	})
+
+	cancel()
+
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("RunBackground did not return after its context ended")
+	}
+
+	waitFor(t, func() bool { return runtime.NumGoroutine() <= goroutines })
+}
+
+func TestProfileSyncKeepsAConcurrentChange(t *testing.T) {
+	h := newHarness(t)
+	observe(t, h.ops.devices, seen("192.168.0.10", macA, 0))
+	id := idAt(t, h.ops.devices, "192.168.0.10")
+
+	// hold the profile file, so a background round stops between its snapshot and its write
+	h.ops.rules.mu.Lock()
+
+	var wg sync.WaitGroup
+
+	wg.Go(func() {
+		if _, err := h.ops.syncProfiles(); err != nil {
+			t.Error(err)
+		}
+	})
+
+	waitFor(t, func() bool {
+		if h.ops.profilesMu.TryLock() {
+			h.ops.profilesMu.Unlock()
+
+			return false
+		}
+
+		return true
+	})
+
+	// meanwhile the user sets "kids"; its write must come after the stale one, not before
+	kids := ProfileKids
+	if _, err := h.ops.devices.Update(id, DeviceChange{Profile: &kids}); err != nil {
+		t.Fatal(err)
+	}
+
+	wg.Go(func() {
+		if _, err := h.ops.syncProfiles(); err != nil {
+			t.Error(err)
+		}
+	})
+
+	h.ops.rules.mu.Unlock()
+	wg.Wait()
+
+	if got := h.profilesFile().For(macA, ""); got != rulefile.ProfileKids {
+		t.Fatalf("the kids profile was lost to a stale snapshot: %q", got)
 	}
 }

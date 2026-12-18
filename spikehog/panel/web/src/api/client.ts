@@ -5,6 +5,7 @@ export type ErrorCode =
   | 'unauthorized'
   | 'setup_required'
   | 'already_set_up'
+  | 'bad_setup_code'
   | 'weak_password'
   | 'wrong_password'
   | 'locked'
@@ -28,7 +29,11 @@ export type ErrorCode =
   | 'bad_upstream'
   | 'bad_backup'
   | 'too_large'
+  | 'bad_scope'
+  | 'too_many_tokens'
+  | 'token_not_found'
   | 'cross_origin'
+  | 'bad_host'
   | 'json_required'
   | 'bad_request'
   | 'not_found'
@@ -37,11 +42,11 @@ export type ErrorCode =
   | 'unexpected';
 
 const knownCodes: ReadonlySet<string> = new Set<ErrorCode>([
-  'unauthorized', 'setup_required', 'already_set_up', 'weak_password', 'wrong_password', 'locked',
+  'unauthorized', 'setup_required', 'already_set_up', 'bad_setup_code', 'weak_password', 'wrong_password', 'locked',
   'bad_duration', 'blocky_unavailable', 'stats_disabled', 'querylog_unavailable', 'bad_filter', 'bad_domain',
   'too_broad', 'bad_action', 'too_many_rules', 'rule_not_found', 'read_only_rule', 'bad_name', 'bad_kind',
   'bad_profile', 'device_not_found', 'config_unreadable', 'bad_settings', 'bad_upstream', 'bad_backup',
-  'too_large', 'cross_origin', 'json_required', 'bad_request', 'not_found', 'internal', 'network', 'unexpected',
+  'too_large', 'bad_scope', 'too_many_tokens', 'token_not_found', 'cross_origin', 'bad_host', 'json_required', 'bad_request', 'not_found', 'internal', 'network', 'unexpected',
 ]);
 
 function isErrorCode(v: string): v is ErrorCode {
@@ -73,29 +78,66 @@ export function onUnauthorized(handler: (() => void) | null): void {
 
 type Method = 'GET' | 'POST' | 'PUT' | 'DELETE';
 
+/** How long a request may take before it counts as no answer; a phone off Wi-Fi would wait minutes. */
+export const requestTimeoutMs = 15_000;
+
+export interface RequestOptions {
+  /** Overrides requestTimeoutMs for a request the panel needs longer for (a backup restore). */
+  readonly timeoutMs?: number;
+}
+
 /** Sends a request and returns the parsed JSON body (null for 204), or throws ApiError. */
-export async function request(method: Method, path: string, body?: unknown): Promise<unknown> {
-  const init: RequestInit = { method, credentials: 'same-origin', headers: { Accept: 'application/json' } };
+export async function request(method: Method, path: string, body?: unknown, options: RequestOptions = {}): Promise<unknown> {
+  const controller = new AbortController();
+  const init: RequestInit = {
+    method,
+    credentials: 'same-origin',
+    headers: { Accept: 'application/json' },
+    signal: controller.signal,
+  };
   if (body !== undefined) {
     init.headers = { Accept: 'application/json', 'Content-Type': 'application/json' };
     init.body = JSON.stringify(body);
   }
 
-  let res: Response;
+  /* a timer of our own rather than AbortSignal.timeout, so the answer counts as lost even when fetch
+     ignores the signal, and reading a stalled body is bounded too */
+  const timedOut = new Promise<never>((_, reject) => {
+    controller.signal.addEventListener('abort', () => {
+      reject(new ApiError('network', 0, {}));
+    });
+  });
+  const timer = setTimeout(() => {
+    controller.abort();
+  }, options.timeoutMs ?? requestTimeoutMs);
+
   try {
-    res = await fetch(path, init);
+    return await answer(await Promise.race([send(path, init), timedOut]), timedOut);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function send(path: string, init: RequestInit): Promise<Response> {
+  try {
+    return await fetch(path, init);
   } catch {
     throw new ApiError('network', 0, {});
   }
+}
 
+async function answer(res: Response, timedOut: Promise<never>): Promise<unknown> {
   if (res.status === 204) {
     return null;
   }
 
   let data: unknown;
   try {
-    data = await res.json();
-  } catch {
+    data = await Promise.race([res.json() as Promise<unknown>, timedOut]);
+  } catch (err) {
+    if (err instanceof ApiError) {
+      throw err;
+    }
     throw new ApiError('unexpected', res.status, {});
   }
 

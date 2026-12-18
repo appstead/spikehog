@@ -3,6 +3,7 @@ package panel
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"slices"
 	"sync"
@@ -96,19 +97,18 @@ type deviceUpdate struct {
 	Applied bool       `json:"applied"`
 }
 
+// deviceBody is a PUT /api/devices body; a missing field keeps its value.
 type deviceBody struct {
-	ID      string     `json:"id"`
-	Name    string     `json:"name"`
-	Kind    DeviceKind `json:"kind"`
-	Profile Profile    `json:"profile"`
+	ID      string      `json:"id"`
+	Name    *string     `json:"name"`
+	Kind    *DeviceKind `json:"kind"`
+	Profile *Profile    `json:"profile"`
 }
 
 // handleDevices serves GET /api/devices: every device seen in the last 30 days, named or with a profile,
 // busiest first.
 func (s *Server) handleDevices(w http.ResponseWriter, r *http.Request) {
-	now := time.Now()
-
-	activity, err := s.activity.get(r.Context(), s.queries, now)
+	list, err := s.Devices(r.Context())
 	if err != nil {
 		s.log.Error("Server.handleDevices: reading the query log failed", "error", err)
 		writeError(w, http.StatusServiceUnavailable, "querylog_unavailable", "the query log cannot be read")
@@ -116,35 +116,29 @@ func (s *Server) handleDevices(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	macs, err := s.neighbours()
+	writeJSON(w, http.StatusOK, list)
+}
+
+// Devices lists the devices with their last 24 hours. It only reads: RunBackground records the devices.
+// The only error is an unreadable query log.
+func (o *Ops) Devices(ctx context.Context) (deviceList, error) {
+	now := time.Now()
+
+	activity, err := o.activity.get(ctx, o.queries, now)
 	if err != nil {
-		s.log.Warn("Server.handleDevices: no MAC addresses", "error", err)
+		return deviceList{}, err
 	}
 
-	sightings := make([]Sighting, 0, len(activity))
-	for _, a := range activity {
-		sightings = append(sightings, Sighting{IP: a.IP, MAC: macs[a.IP], First: a.First, Last: a.LastSeen})
-	}
-
-	if err := s.devices.Observe(sightings); err != nil {
-		s.log.Error("Server.handleDevices: saving devices failed", "error", err)
-	}
-
-	// a device without a MAC address keeps its profile by address, so new addresses must reach Blocky
-	if _, err := s.rules.SetProfiles(s.devices.ProfileEntries()); err != nil {
-		s.log.Error("Server.handleDevices: writing profiles failed", "error", err)
-	}
-
-	kidsGroups, err := KidsGroups(s.rules.paths.BlockyConfig)
+	kidsGroups, err := KidsGroups(o.rules.paths.BlockyConfig)
 	if err != nil {
-		s.log.Warn("Server.handleDevices: cannot read Blocky's client groups", "error", err)
+		o.log.Warn("Ops.Devices: cannot read Blocky's client groups", "error", err)
 	}
 
-	stored, owners := s.devices.Snapshot()
+	stored, owners := o.devices.Snapshot()
 	list := buildDeviceList(stored, owners, activity, now)
 	list.KidsGroups = append([]string{}, kidsGroups...)
 
-	writeJSON(w, http.StatusOK, list)
+	return list, nil
 }
 
 // deviceSums are a device's 24-hour counts over all its addresses.
@@ -229,14 +223,16 @@ func buildDeviceList(stored []storedDevice, owners map[string]string, activity [
 	return list
 }
 
-// handleUpdateDevice serves PUT /api/devices {id, name, kind, profile}: what the user sets for a device.
+// handleUpdateDevice serves PUT /api/devices {id, name?, kind?, profile?}: what the user sets for a device.
+// Only the fields sent change, so a stale screen cannot undo a change made elsewhere.
 func (s *Server) handleUpdateDevice(w http.ResponseWriter, r *http.Request) {
 	var body deviceBody
 	if !readJSON(w, r, &body) {
 		return
 	}
 
-	dev, err := s.devices.Update(body.ID, DeviceSettings{Name: body.Name, Kind: body.Kind, Profile: body.Profile})
+	update, err := s.UpdateDevice(r.Context(), body.ID,
+		DeviceChange{Name: body.Name, Kind: body.Kind, Profile: body.Profile}, clientAddr(r))
 
 	switch {
 	case errors.Is(err, ErrBadDeviceName):
@@ -247,32 +243,42 @@ func (s *Server) handleUpdateDevice(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnprocessableEntity, "bad_profile", err.Error())
 	case errors.Is(err, ErrDeviceNotFound):
 		writeError(w, http.StatusNotFound, "device_not_found", err.Error())
+	case errors.Is(err, errProfilesNotSaved):
+		s.log.Error("Server.handleUpdateDevice: writing profiles failed", "error", err)
+		writeError(w, http.StatusInternalServerError, "internal", "profiles cannot be saved")
 	case err != nil:
 		s.log.Error("Server.handleUpdateDevice: saving devices failed", "error", err)
 		writeError(w, http.StatusInternalServerError, "internal", "devices cannot be saved")
 	default:
-		s.respondDeviceUpdate(w, r, dev)
+		writeJSON(w, http.StatusOK, update)
 	}
 }
 
-func (s *Server) respondDeviceUpdate(w http.ResponseWriter, r *http.Request, dev storedDevice) {
-	changed, err := s.rules.SetProfiles(s.devices.ProfileEntries())
-	if err != nil {
-		s.log.Error("Server.handleUpdateDevice: writing profiles failed", "error", err)
-		writeError(w, http.StatusInternalServerError, "internal", "profiles cannot be saved")
+// errProfilesNotSaved: the device was saved, but Blocky's profile file was not written.
+var errProfilesNotSaved = errors.New("profiles cannot be saved")
 
-		return
+// UpdateDevice changes a device's name, kind or profile, and waits a moment for Blocky to use a new profile.
+func (o *Ops) UpdateDevice(ctx context.Context, id string, change DeviceChange, actor string) (deviceUpdate, error) {
+	dev, err := o.devices.Update(id, change)
+	if err != nil {
+		return deviceUpdate{}, err
+	}
+
+	changed, err := o.syncProfiles()
+	if err != nil {
+		return deviceUpdate{}, fmt.Errorf("%w: %w", errProfilesNotSaved, err)
 	}
 
 	applied := true
 	if changed {
-		applied = s.waitApplied(r.Context())
+		applied = o.waitApplied(ctx)
 	}
 
-	s.log.Info("device updated", "device", dev.ID, "profile", dev.profile(), "client", clientAddr(r))
-	writeJSON(w, http.StatusOK, deviceUpdate{
+	o.log.Info("device updated", "device", dev.ID, "profile", dev.profile(), "client", actor)
+
+	return deviceUpdate{
 		ID: dev.ID, Name: dev.Name, Kind: dev.Kind, Profile: dev.profile(), Applied: applied,
-	})
+	}, nil
 }
 
 // systemNeighbours reads the host's neighbour table (host networking): MAC addresses by IP address.

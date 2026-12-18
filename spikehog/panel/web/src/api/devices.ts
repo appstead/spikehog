@@ -39,10 +39,13 @@ export interface DeviceList {
   readonly kidsGroups: readonly string[];
 }
 
-export interface DeviceSettings {
-  readonly name: string;
-  readonly kind: DeviceKind | null;
-  readonly profile: Profile;
+/** What to change on a device; an absent field keeps what the panel has, which another tab may have changed. */
+export interface DeviceChange {
+  /** Empty removes the name. */
+  readonly name?: string;
+  /** null removes the kind. */
+  readonly kind?: DeviceKind | null;
+  readonly profile?: Profile;
 }
 
 export interface DeviceUpdate {
@@ -90,9 +93,14 @@ export async function getDevices(): Promise<DeviceList> {
   };
 }
 
-export async function updateDevice(id: string, set: DeviceSettings): Promise<DeviceUpdate> {
+export async function updateDevice(id: string, change: DeviceChange): Promise<DeviceUpdate> {
   const o = asRecord(
-    await request('PUT', '/api/devices', { id, name: set.name, kind: set.kind ?? '', profile: set.profile }),
+    await request('PUT', '/api/devices', {
+      id,
+      ...(change.name === undefined ? {} : { name: change.name }),
+      ...(change.kind === undefined ? {} : { kind: change.kind ?? '' }),
+      ...(change.profile === undefined ? {} : { profile: change.profile }),
+    }),
   );
 
   return { id: field(o, 'id', isString), applied: field(o, 'applied', isBool) };

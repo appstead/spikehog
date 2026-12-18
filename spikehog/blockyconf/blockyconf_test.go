@@ -155,6 +155,38 @@ func TestPrepareMergesValidSettings(t *testing.T) {
 	}
 }
 
+func TestPreparePassesOnlyTheManagedKeysToBlocky(t *testing.T) {
+	p := testPaths(t)
+	if err := os.MkdirAll(filepath.Dir(p.Settings()), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	raw := []byte("blocking:\n  blockType: nxDomain\nports:\n  http: 0.0.0.0:4000\n")
+	if err := os.WriteFile(p.Settings(), raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	path, hash := Prepare(p, quietLog())
+	if path != p.Merged() {
+		t.Fatalf("path = %s, want the merged directory", path)
+	}
+	if hash != Hash(raw) {
+		t.Error("the hash must be the raw file's, so the supervisor's watch still matches it")
+	}
+
+	got, err := os.ReadFile(filepath.Join(path, panelFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	st, err := ParseSettings(got)
+	if err != nil || st.BlockType != "nxDomain" {
+		t.Errorf("merged settings = %+v (%v), want blockType kept", st, err)
+	}
+	if strings.Contains(string(got), "ports") || strings.Contains(string(got), "4000") {
+		t.Errorf("an unmanaged key reached Blocky:\n%s", got)
+	}
+}
+
 func TestPrepareRejectsInvalidSettings(t *testing.T) {
 	p := testPaths(t)
 	if err := os.MkdirAll(filepath.Dir(p.Settings()), 0o700); err != nil {
