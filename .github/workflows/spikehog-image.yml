@@ -1,8 +1,9 @@
 name: spikehog image
 
 # Builds the multi-arch spikehog image and pushes it to ghcr.io/<owner>/spikehog.
-#   push to main        -> :main, :sha-<short>
-#   tag spikehog-v1.2.3 -> :1.2.3, :1.2, :latest
+#   push to main             -> :main, :sha-<short>
+#   tag spikehog-v1.2.3      -> :1.2.3, :1.2, :latest
+#   tag spikehog-v1.2.3-rc1  -> :1.2.3-rc1 only
 # Our tags carry a "spikehog-" prefix so they never collide with upstream Blocky's v* tags.
 on:
   push:
@@ -15,57 +16,121 @@ on:
 
 permissions:
   contents: read
-  packages: write
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  image:
+  govulncheck:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
 
-      - uses: docker/setup-buildx-action@v3
+      # The Dockerfile's golang image is the one source of the toolchain version, so CI scans what ships.
+      - name: Go version from the Dockerfile
+        id: go
+        run: |
+          v=$(sed -n 's/^FROM .*golang:\([0-9][0-9.]*\)-alpine@sha256:.*/\1/p' spikehog/Dockerfile)
+          if [ -z "$v" ]; then echo "::error::no pinned golang:<version>-alpine in spikehog/Dockerfile"; exit 1; fi
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ steps.go.outputs.version }}
+
+      # govulncheck exits non-zero when a reachable vulnerability is found, which fails the job.
+      - name: govulncheck
+        env:
+          GOTOOLCHAIN: local
+        run: |
+          go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
+          govulncheck ./spikehog/...
+
+  # Pull requests run untrusted code, so they build without a registry token and push nothing.
+  build:
+    if: github.event_name == 'pull_request'
+    needs: govulncheck
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+
+      - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+        with:
+          context: .
+          file: spikehog/Dockerfile
+          platforms: linux/amd64,linux/arm64,linux/arm/v7,linux/arm/v6
+          push: false
+          build-args: |
+            VERSION=pr-${{ github.event.pull_request.number }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  publish:
+    if: github.event_name != 'pull_request'
+    needs: govulncheck
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
 
       - name: Log in to ghcr.io
-        if: github.event_name != 'pull_request'
-        uses: docker/login-action@v3
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - id: meta
-        uses: docker/metadata-action@v5
-        with:
-          images: ghcr.io/${{ github.repository_owner }}/spikehog
-          tags: |
-            type=ref,event=branch
-            type=sha,prefix=sha-
-            type=match,pattern=spikehog-v(\d+\.\d+\.\d+),group=1
-            type=match,pattern=spikehog-v(\d+\.\d+)\.\d+,group=1
-            type=raw,value=latest,enable=${{ startsWith(github.ref, 'refs/tags/spikehog-v') }}
-
+      # version: the image's version without the "v" (1.2.3, 1.2.3-rc1) or the short commit.
+      # stable: true only for a plain release tag, the one that may move :latest.
       - name: Version
         id: version
         run: |
           if [[ "$GITHUB_REF" == refs/tags/spikehog-v* ]]; then
-            echo "version=${GITHUB_REF#refs/tags/spikehog-}" >> "$GITHUB_OUTPUT"
+            echo "version=${GITHUB_REF#refs/tags/spikehog-v}" >> "$GITHUB_OUTPUT"
           else
             echo "version=${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
           fi
+          if [[ "$GITHUB_REF" =~ ^refs/tags/spikehog-v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "stable=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "stable=false" >> "$GITHUB_OUTPUT"
+          fi
           echo "build_time=$(date --iso-8601=seconds)" >> "$GITHUB_OUTPUT"
+
+      - id: meta
+        uses: docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051 # v5.10.0
+        with:
+          images: ghcr.io/${{ github.repository_owner }}/spikehog
+          flavor: |
+            latest=false
+          tags: |
+            type=ref,event=branch
+            type=sha,prefix=sha-,enable=${{ !startsWith(github.ref, 'refs/tags/') }}
+            type=match,pattern=^spikehog-v(\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?)$,group=1
+            type=match,pattern=^spikehog-v(\d+\.\d+)\.\d+$,group=1
+            type=raw,value=latest,enable=${{ steps.version.outputs.stable }}
 
       # The build stage runs natively and cross-compiles, and the final stage
       # is `scratch` with no RUN steps, so no QEMU is needed for the arm targets.
-      - uses: docker/build-push-action@v6
+      - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           context: .
           file: spikehog/Dockerfile
           platforms: linux/amd64,linux/arm64,linux/arm/v7,linux/arm/v6
-          push: ${{ github.event_name != 'pull_request' }}
+          push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           build-args: |
