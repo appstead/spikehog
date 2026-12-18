@@ -21,11 +21,13 @@ type Cache struct {
 }
 
 const (
-	defaultRefresh     = 30 * time.Second
-	defaultMissRefresh = 5 * time.Second
+	defaultRefresh = 30 * time.Second
+	// A new device's first queries come before its neighbour entry; a home-sized dump costs well under a
+	// millisecond, so a short wait keeps a kids device on the default profile for only a moment.
+	defaultMissRefresh = 250 * time.Millisecond
 )
 
-// NewCache reads the system table every 30 s, and 5 s after a miss.
+// NewCache reads the system table every 30 s, and 250 ms after a miss.
 func NewCache() *Cache {
 	return &Cache{Read: Read, Refresh: defaultRefresh, MissRefresh: defaultMissRefresh, Now: time.Now}
 }
