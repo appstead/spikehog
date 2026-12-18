@@ -37,9 +37,12 @@ type ruleSets struct {
 	profiles    rulefile.Profiles
 }
 
+// fileStamp tells file versions apart. The panel replaces a file by renaming a new one over it, so the
+// inode changes even when two same-size writes land within one mtime tick.
 type fileStamp struct {
 	modTime time.Time
 	size    int64
+	inode   uint64
 }
 
 // Resolver answers queries for the user's blocked names itself and sends queries for allowed names past
@@ -53,11 +56,14 @@ type Resolver struct {
 	block   func(dns.Question, *dns.Msg)
 	mac     func(net.IP) string
 	dir     string
+	log     *logrus.Entry
 
 	rules atomic.Pointer[ruleSets]
-	// owned by reload: the files' state when last loaded (allow, deny, profiles)
-	loaded bool
-	stamps [3]fileStamp
+	// owned by reload: the files' state when last loaded (allow, deny, profiles), and the read error
+	// already reported, so a file that stays unreadable is reported once and not on every poll
+	loaded  bool
+	stamps  [3]fileStamp
+	readErr string
 }
 
 // New creates the resolver for the rule files in rulefile.Dir and starts watching them until ctx ends.
@@ -70,6 +76,7 @@ func New(ctx context.Context, cfg config.Blocking, blocking *resolver.BlockingRe
 		enabled: func() bool { return blocking.BlockingStatus().Enabled },
 		bypass:  blocking.GetNext,
 		mac:     neigh.NewCache().MAC,
+		log:     log.PrefixedLog(resolverType),
 	})
 }
 
@@ -80,10 +87,15 @@ type options struct {
 	enabled func() bool
 	bypass  func() resolver.Resolver
 	mac     func(net.IP) string
+	log     *logrus.Entry
 }
 
 func newResolver(ctx context.Context, o options) *Resolver {
-	r := &Resolver{enabled: o.enabled, bypass: o.bypass, block: o.block, mac: o.mac, dir: o.dir}
+	if o.log == nil {
+		o.log = log.PrefixedLog(resolverType)
+	}
+
+	r := &Resolver{enabled: o.enabled, bypass: o.bypass, block: o.block, mac: o.mac, dir: o.dir, log: o.log}
 	r.rules.Store(&ruleSets{})
 	r.reload()
 
@@ -312,9 +324,17 @@ func (r *Resolver) reload() {
 	deny, errD := readOptional(paths[1])
 	profiles, errP := readOptional(paths[2])
 	if err := errors.Join(errA, errD, errP); err != nil {
-		logger().WithError(err).Warn("cannot read the rule files, keeping the current rules")
+		if msg := err.Error(); msg != r.readErr {
+			r.log.WithError(err).Warn("cannot read the rule files, keeping the current rules")
+			r.readErr = msg
+		}
 
 		return
+	}
+
+	if r.readErr != "" {
+		r.log.Info("the rule files can be read again")
+		r.readErr = ""
 	}
 
 	r.rules.Store(&ruleSets{
@@ -327,7 +347,7 @@ func (r *Resolver) reload() {
 	}
 
 	if err := rulefile.WriteApplied(r.dir, rulefile.Version(allow, deny, profiles)); err != nil {
-		logger().WithError(err).Warn("cannot record the applied rules version")
+		r.log.WithError(err).Warn("cannot record the applied rules version")
 	}
 }
 
@@ -337,7 +357,7 @@ func stamp(path string) fileStamp {
 		return fileStamp{}
 	}
 
-	return fileStamp{modTime: info.ModTime(), size: info.Size()}
+	return fileStamp{modTime: info.ModTime(), size: info.Size(), inode: inode(info)}
 }
 
 func readOptional(path string) ([]byte, error) {
@@ -347,10 +367,6 @@ func readOptional(path string) ([]byte, error) {
 	}
 
 	return raw, err
-}
-
-func logger() *logrus.Entry {
-	return log.PrefixedLog(resolverType)
 }
 
 // blockAnswer mirrors the answers of Blocky's block handlers (resolver/blocking_resolver.go) for

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { ago, compact, durationWords, fileSize, percent } from './format';
+import { ago, compact, durationWords, eventTime, fileSize, percent } from './format';
 
 const space = (s: string) => s.replace(/\s/g, ' ');
 
@@ -38,5 +38,35 @@ describe('format', () => {
     expect(durationWords(900)).toBe('15 хвилин');
     expect(durationWords(120)).toBe('2 хвилини');
     expect(durationWords(6 * 3600)).toBe('6 годин');
+  });
+
+  describe('eventTime', () => {
+    // local wall-clock times, so the expectations hold in any time zone (December: no DST change)
+    const now = new Date(2026, 11, 18, 10, 15, 0).getTime();
+
+    it('shows only the time for a row from today', () => {
+      expect(eventTime(new Date(2026, 11, 18, 0, 0, 0).getTime(), now).short).toBe('00:00:00');
+      expect(eventTime(new Date(2026, 11, 18, 9, 5, 7).getTime(), now).short).toBe('09:05:07');
+    });
+
+    it('marks a row from yesterday', () => {
+      expect(eventTime(new Date(2026, 11, 17, 23, 50, 12).getTime(), now).short).toBe('вчора 23:50');
+      expect(eventTime(new Date(2026, 11, 17, 0, 0, 0).getTime(), now).short).toBe('вчора 00:00');
+    });
+
+    it('dates a row from before yesterday', () => {
+      expect(space(eventTime(new Date(2026, 11, 16, 23, 59, 59).getTime(), now).short)).toBe('16 груд. 23:59');
+      expect(space(eventTime(new Date(2026, 11, 12, 8, 30, 0).getTime(), now).short)).toBe('12 груд. 08:30');
+    });
+
+    it('counts yesterday across a month boundary', () => {
+      const firstOfJanuary = new Date(2027, 0, 1, 8, 0, 0).getTime();
+
+      expect(eventTime(new Date(2026, 11, 31, 22, 0, 0).getTime(), firstOfJanuary).short).toBe('вчора 22:00');
+    });
+
+    it('gives the whole local date and time', () => {
+      expect(space(eventTime(new Date(2026, 11, 17, 23, 50, 12).getTime(), now).full)).toBe('17 груд. 2026 р., 23:50:12');
+    });
   });
 });

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"sync"
 	"time"
 )
 
@@ -23,7 +24,9 @@ type Ops struct {
 	neighbours func() (map[string]string, error)
 	// applyWait is how long a rule change waits for Blocky to use it.
 	applyWait time.Duration
-	log       *slog.Logger
+	// profilesMu keeps a profile snapshot and its write together (syncProfiles).
+	profilesMu sync.Mutex
+	log        *slog.Logger
 }
 
 // ErrBadDuration: a pause must last 1 minute to maxPause.

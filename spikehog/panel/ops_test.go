@@ -79,7 +79,8 @@ func TestRemoveRuleOfAnUnknownDomainIsNotFound(t *testing.T) {
 func TestUpdateDeviceOfAnUnknownDeviceIsNotFound(t *testing.T) {
 	h := newHarness(t)
 
-	_, err := h.ops.UpdateDevice(t.Context(), "no-such-device", DeviceSettings{Name: "TV", Profile: ProfileStandard}, "test")
+	_, err := h.ops.UpdateDevice(t.Context(), "no-such-device",
+		changeTo(DeviceSettings{Name: "TV", Profile: ProfileStandard}), "test")
 	if !errors.Is(err, ErrDeviceNotFound) {
 		t.Errorf("UpdateDevice of an unknown device = %v, want ErrDeviceNotFound", err)
 	}

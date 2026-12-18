@@ -1,4 +1,4 @@
-import { Ban, Check, ChevronDown, ListChecks, Pause, Play, Search } from 'lucide-preact';
+import { Ban, Check, ChevronDown, ListChecks, Pause, Play, RotateCcw, Search } from 'lucide-preact';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
 
 import { ApiError } from '../../api/client';
@@ -6,8 +6,8 @@ import { getDevices } from '../../api/devices';
 import type { Device } from '../../api/devices';
 import { getPreferences } from '../../api/preferences';
 import { getQueries, getQueryCounts, statusFilters, windows } from '../../api/queries';
-import type { QueryCounts, QueryEntry, QueryFilter, StatusFilter, Window } from '../../api/queries';
-import { num, timeOfDay } from '../../lib/format';
+import type { QueryCounts, QueryEntry, QueryFilter, QueryPage, StatusFilter, Window } from '../../api/queries';
+import { eventTime, num } from '../../lib/format';
 import { groupTitle, outcome, outcomeLabel } from '../../lib/groups';
 import type { Outcome } from '../../lib/groups';
 import { queryParam, replaceQuery } from '../../lib/router';
@@ -24,6 +24,10 @@ import { showToast } from '../../ui/toast';
 /** Blocky writes the query log every 5 s; live mode asks as often. */
 const livePollMs = 5000;
 const searchDebounceMs = 300;
+/** Live mode keeps at most this many rows, the newest; a tab left open would otherwise grow without end. */
+const maxLiveRows = 500;
+/** The panel's limit on the search text, in bytes (the longest DNS name). */
+const maxSearchBytes = 253;
 
 const statusLabels: Readonly<Record<StatusFilter, string>> = {
   all: 'Усі',
@@ -38,11 +42,29 @@ const windowShort: Readonly<Record<Window, string>> = { '1h': 'за годину
 const pick = <T extends string>(values: readonly T[], v: string | null, fallback: T): T =>
   values.find((x) => x === v) ?? fallback;
 
+const allQueries: QueryFilter = { status: 'all', client: null, q: '', window: '24h' };
+
+const ipv4 = /^\d{1,3}(\.\d{1,3}){3}$/;
+const ipv6 = /^[\da-f:.]+(%[\w.-]+)?$/i;
+
+/** Looks like an IP address, as the panel requires of a client; a stale link may carry a name instead. */
+function isAddress(s: string): boolean {
+  if (ipv4.test(s)) {
+    return s.split('.').every((part) => Number(part) <= 255);
+  }
+
+  return s.includes(':') && ipv6.test(s);
+}
+
+/** The filter a link asks for; a part the panel would refuse falls back to showing everything. */
 function filterFromURL(): QueryFilter {
+  const client = queryParam('client')?.trim() ?? '';
+  const q = queryParam('q') ?? '';
+
   return {
     status: pick(statusFilters, queryParam('status'), 'all'),
-    client: queryParam('client'),
-    q: queryParam('q') ?? '',
+    client: isAddress(client) ? client : null,
+    q: new TextEncoder().encode(q.trim().toLowerCase()).length <= maxSearchBytes ? q : '',
     window: pick(windows, queryParam('window'), '24h'),
   };
 }
@@ -50,7 +72,32 @@ function filterFromURL(): QueryFilter {
 type List =
   | { readonly kind: 'loading' }
   | { readonly kind: 'error'; readonly error: unknown }
+  /** more: an older page is on its way, asked for with the cursor next. */
   | { readonly kind: 'ok'; readonly items: readonly QueryEntry[]; readonly next: string | null; readonly more: boolean };
+
+type Shown = Extract<List, { kind: 'ok' }>;
+
+/** Puts a live page on top of the list, or starts over from it when the list cannot be continued. */
+function mergeLive(prev: Shown, page: QueryPage): Shown {
+  const top = prev.items[0]?.id ?? 0;
+  const newest = page.items[0]?.id ?? 0;
+  const fresh = page.items.filter((e) => e.id > top);
+  // the log was cleared and its ids start over below ours, or a full page of new entries may hide a gap
+  const restart = newest < top || (fresh.length === page.items.length && page.nextCursor !== null);
+  if (restart) {
+    return { kind: 'ok', items: page.items, next: page.nextCursor, more: false };
+  }
+
+  const items = [...fresh, ...prev.items];
+  // an older page on its way continues from prev.next, so the list keeps its tail until it arrives
+  const last = prev.more || items.length <= maxLiveRows ? undefined : items[maxLiveRows - 1];
+  if (last === undefined) {
+    return { ...prev, items };
+  }
+
+  // the cursor is exclusive (older than it), so the next page starts right after the last row kept
+  return { ...prev, items: items.slice(0, maxLiveRows), next: String(last.id) };
+}
 
 export function Journal() {
   const [filter, setFilter] = useState<QueryFilter>(filterFromURL);
@@ -63,6 +110,8 @@ export function Journal() {
   // addresses stay hidden until the preference says otherwise, so a shared screen never flashes them
   const [hide, setHide] = useState(true);
   const seq = useRef(0);
+  // every replace starts a new list; an older page asked for under another one is dropped
+  const generation = useRef(0);
 
   useEffect(() => {
     getDevices().then((d) => {
@@ -87,24 +136,20 @@ export function Journal() {
 
   const load = useCallback(async (f: QueryFilter, mode: 'replace' | 'live') => {
     const mine = ++seq.current;
+    if (mode === 'replace') {
+      ++generation.current;
+    }
     try {
       const [page, c] = await Promise.all([getQueries(f), getQueryCounts(f)]);
       if (mine !== seq.current) {
         return;
       }
       setCounts(c);
-      setList((prev) => {
-        if (mode === 'live' && prev.kind === 'ok') {
-          const top = prev.items[0]?.id ?? 0;
-          const fresh = page.items.filter((e) => e.id > top);
-          // a full page of new entries may hide a gap: start over from the newest page
-          if (fresh.length < page.items.length || page.nextCursor === null) {
-            return { ...prev, items: [...fresh, ...prev.items] };
-          }
-        }
-
-        return { kind: 'ok', items: page.items, next: page.nextCursor, more: false };
-      });
+      setList((prev) =>
+        mode === 'live' && prev.kind === 'ok'
+          ? mergeLive(prev, page)
+          : { kind: 'ok', items: page.items, next: page.nextCursor, more: false },
+      );
     } catch (error) {
       if (mine === seq.current && mode === 'replace') {
         setList({ kind: 'error', error });
@@ -151,20 +196,21 @@ export function Journal() {
     };
   }, [search, filter.q]);
 
+  // live ticks may land while the older page loads: each answer is applied to the latest list
   const loadMore = async () => {
-    if (list.kind !== 'ok' || list.next === null) {
+    if (list.kind !== 'ok' || list.next === null || list.more) {
       return;
     }
+    const cursor = list.next;
+    const mine = generation.current;
     setList({ ...list, more: true });
-    const mine = ++seq.current;
+    const ours = (prev: List): prev is Shown => mine === generation.current && prev.kind === 'ok' && prev.next === cursor;
     try {
-      const page = await getQueries(filter, list.next);
-      if (mine === seq.current) {
-        setList({ kind: 'ok', items: [...list.items, ...page.items], next: page.nextCursor, more: false });
-      }
+      const page = await getQueries(filter, cursor);
+      setList((prev) => (ours(prev) ? { ...prev, items: [...prev.items, ...page.items], next: page.nextCursor, more: false } : prev));
     } catch (error) {
-      if (mine === seq.current) {
-        setList({ ...list, more: false });
+      if (mine === generation.current) {
+        setList((prev) => (ours(prev) ? { ...prev, more: false } : prev));
         showToast({ tone: 'error', text: errorText(error) });
       }
     }
@@ -174,7 +220,14 @@ export function Journal() {
     setFilter((f) => ({ ...f, ...patch }));
   };
 
+  const resetFilter = () => {
+    setSearch('');
+    setFilter(allQueries);
+  };
+
   const total = counts === null ? null : counts[filter.status];
+  // rows re-render with every live tick, which keeps "today" and "вчора" current
+  const now = Date.now();
   const deviceOptions = devices.filter((d) => d.queriesDay > 0 || d.name !== null);
 
   return (
@@ -267,6 +320,14 @@ export function Journal() {
           <div class="journal-pad">
             {list.error instanceof ApiError && list.error.code === 'querylog_unavailable' ? (
               <Alert tone="error">Журнал зараз не читається. Перевірте, що DNS-сервер spikehog працює, і оновіть сторінку.</Alert>
+            ) : list.error instanceof ApiError && list.error.code === 'bad_filter' ? (
+              <div class="load-error">
+                <Alert tone="error">Цей фільтр журнал не приймає — можливо, посилання застаріло.</Alert>
+                <button type="button" class="button button-secondary" onClick={resetFilter}>
+                  <RotateCcw size={16} aria-hidden="true" />
+                  Скинути фільтри
+                </button>
+              </div>
             ) : (
               <LoadError text={errorText(list.error)} onRetry={() => void load(filter, 'replace')} />
             )}
@@ -291,6 +352,7 @@ export function Journal() {
                   <Row
                     key={e.id}
                     entry={e}
+                    now={now}
                     device={byIP.get(e.clientIp) ?? null}
                     hide={hide}
                     open={open === e.id}
@@ -342,6 +404,8 @@ function deviceName(e: QueryEntry, device: Device | null, hide: boolean): string
 
 type RowProps = {
   readonly entry: QueryEntry;
+  /** Epoch ms, to tell today's rows from older ones. */
+  readonly now: number;
   readonly device: Device | null;
   /** Show no IP address: the name, or unnamedDevice. */
   readonly hide: boolean;
@@ -350,8 +414,9 @@ type RowProps = {
   readonly onChanged: () => void;
 };
 
-function Row({ entry: e, device, hide, open, onToggle, onChanged }: RowProps) {
+function Row({ entry: e, now, device, hide, open, onToggle, onChanged }: RowProps) {
   const o = outcome(e);
+  const when = eventTime(e.time, now);
   const name = deviceName(e, device, hide);
   const blocked = e.status === 'blocked';
   const detailsId = `query-${String(e.id)}`;
@@ -359,7 +424,11 @@ function Row({ entry: e, device, hide, open, onToggle, onChanged }: RowProps) {
   return (
     <>
       <tr class={open ? 'journal-row journal-row-open' : 'journal-row'} onClick={onToggle}>
-        <td class="mono muted col-time">{timeOfDay(e.time)}</td>
+        <td class="mono muted col-time">
+          <time dateTime={new Date(e.time).toISOString()} title={when.full}>
+            {when.short}
+          </time>
+        </td>
         <td class="col-device">
           <span class="journal-device">
             <DeviceIcon kind={device?.kind ?? null} size={14} />

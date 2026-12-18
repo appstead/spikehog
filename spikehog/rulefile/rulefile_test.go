@@ -1,8 +1,30 @@
 package rulefile
 
 import (
+	"path/filepath"
 	"testing"
 )
+
+func TestDirFollowsTheDataDirectoryThePanelWritesTo(t *testing.T) {
+	dataDir := filepath.FromSlash("/x")
+	t.Setenv(EnvDataDir, dataDir)
+
+	want := filepath.Join(dataDir, "rules")
+	if got := Dir(); got != want {
+		t.Errorf("Dir() = %s, want %s", got, want)
+	}
+	if got := DirIn(dataDir); got != want {
+		t.Errorf("DirIn(%s) = %s, want %s", dataDir, got, want)
+	}
+}
+
+func TestDirDefaultsToTheImagesDataVolume(t *testing.T) {
+	t.Setenv(EnvDataDir, "")
+
+	if got, want := Dir(), filepath.Join(DefaultDataDir, "rules"); got != want {
+		t.Errorf("Dir() = %s, want %s", got, want)
+	}
+}
 
 func TestMatch(t *testing.T) {
 	s := Parse(Render([]string{"ads.example.com", "*.tracker.example"}))

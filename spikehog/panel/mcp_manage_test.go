@@ -142,7 +142,7 @@ func TestMCPUpdateDeviceKeepsWhatIsNotGiven(t *testing.T) {
 	devs, _ := h.ops.devices.Snapshot()
 	id := devs[0].ID
 
-	if _, err := h.ops.devices.Update(id, DeviceSettings{Name: "Phone", Kind: KindPhone}); err != nil {
+	if _, err := h.ops.devices.Update(id, changeTo(DeviceSettings{Name: "Phone", Kind: KindPhone})); err != nil {
 		t.Fatal(err)
 	}
 

@@ -184,12 +184,7 @@ func (s *Server) addConfigTools(srv *mcp.Server) {
 		*mcp.CallToolResult, deviceUpdate, error,
 	) {
 		up, err := mcpWrite(s, req, "update_device", func(actor string) (deviceUpdate, error) {
-			set, err := s.deviceChange(in)
-			if err != nil {
-				return deviceUpdate{}, err
-			}
-
-			return s.UpdateDevice(ctx, in.ID, set, actor)
+			return s.UpdateDevice(ctx, in.ID, deviceChange(in), actor)
 		})
 
 		return nil, up, err
@@ -240,23 +235,13 @@ func (s *Server) allowDomain(ctx context.Context, in allowInput, actor string) (
 	return rc, err
 }
 
-// deviceChange is what the device keeps, with the input's name and profile on top.
-func (s *Server) deviceChange(in updateDeviceInput) (DeviceSettings, error) {
-	devices, _ := s.devices.Snapshot()
-
-	i := slices.IndexFunc(devices, func(d storedDevice) bool { return d.ID == in.ID })
-	if i < 0 {
-		return DeviceSettings{}, ErrDeviceNotFound
-	}
-
-	set := DeviceSettings{Name: devices[i].Name, Kind: devices[i].Kind, Profile: devices[i].Profile}
-	if in.Name != nil {
-		set.Name = *in.Name
-	}
-
+// deviceChange is the input's name and profile; what it leaves out stays as it is.
+func deviceChange(in updateDeviceInput) DeviceChange {
+	change := DeviceChange{Name: in.Name}
 	if in.Profile != "" {
-		set.Profile = Profile(in.Profile)
+		p := Profile(in.Profile)
+		change.Profile = &p
 	}
 
-	return set, nil
+	return change
 }

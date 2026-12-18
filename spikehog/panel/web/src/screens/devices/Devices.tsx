@@ -2,7 +2,7 @@ import { ChevronDown, ChevronRight, Lock, Pencil, Search, ShieldCheck, Wifi } fr
 import { useState } from 'preact/hooks';
 
 import { deviceKinds, getDevices, maxDeviceName, updateDevice } from '../../api/devices';
-import type { Device, DeviceKind, DeviceSettings, Profile } from '../../api/devices';
+import type { Device, DeviceChange, DeviceKind, Profile } from '../../api/devices';
 import { ago, num, percent } from '../../lib/format';
 import { plural } from '../../lib/plural';
 import { navigate } from '../../lib/router';
@@ -33,14 +33,10 @@ const kidsHint =
 const noKidsGroups =
   'У вашому config.yml немає групи для дитячих пристроїв — зараз діє лише безпечний пошук. Додайте spikehog-kids у clientGroupsBlock.';
 
-function settingsOf(d: Device): DeviceSettings {
-  return { name: d.name ?? '', kind: d.kind, profile: d.profile };
-}
-
-/** Saves a device's settings and says what happened; resolves to true on success. */
-async function save(d: Device, set: DeviceSettings, done: string): Promise<boolean> {
+/** Saves what changed on a device and says what happened; resolves to true on success. */
+async function save(d: Device, change: DeviceChange, done: string): Promise<boolean> {
   try {
-    const res = await updateDevice(d.id, set);
+    const res = await updateDevice(d.id, change);
     showToast({
       tone: 'success',
       text: res.applied ? done : 'Збережено. Застосується, щойно spikehog відповість.',
@@ -188,7 +184,7 @@ function NewDeviceBanner({ device, onSaved, onLater }: { readonly device: Device
       return;
     }
     setBusy(true);
-    if (await save(device, { ...settingsOf(device), name: name.trim() }, `Збережено: «${name.trim()}».`)) {
+    if (await save(device, { name: name.trim() }, `Збережено: «${name.trim()}».`)) {
       onSaved();
     }
     setBusy(false);
@@ -241,7 +237,7 @@ function DeviceCard({ device: d, onSaved }: { readonly device: Device; readonly 
   const setProfile = async (profile: Profile) => {
     setBusy(true);
     const done = profile === 'kids' ? kidsHint : `«${deviceTitle(d)}»: профіль «Стандартний».`;
-    if (await save(d, { ...settingsOf(d), profile }, done)) {
+    if (await save(d, { profile }, done)) {
       onSaved();
     }
     setBusy(false);
@@ -332,9 +328,19 @@ function EditDevice({ device: d, onDone }: { readonly device: Device; readonly o
 
   const submit = async (e: Event) => {
     e.preventDefault();
-    setBusy(true);
     const trimmed = name.trim();
-    const ok = await save(d, { ...settingsOf(d), name: trimmed, kind }, trimmed === '' ? 'Назву прибрано.' : `Збережено: «${trimmed}».`);
+    // only what this form changed: the rest may have been changed elsewhere since the list loaded
+    const change: DeviceChange = {
+      ...(trimmed === (d.name ?? '') ? {} : { name: trimmed }),
+      ...(kind === d.kind ? {} : { kind }),
+    };
+    if (change.name === undefined && change.kind === undefined) {
+      onDone(false);
+
+      return;
+    }
+    setBusy(true);
+    const ok = await save(d, change, trimmed === '' ? 'Назву прибрано.' : `Збережено: «${trimmed}».`);
     setBusy(false);
     if (ok) {
       onDone(true);

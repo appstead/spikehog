@@ -2,14 +2,23 @@
 #
 # Two containers from one image: the DNS server (Blocky) and the web panel. They share the data volume.
 # Host networking lets spikehog see each device's real IP address, so the query log and per-device rules
-# work. It needs port 53 (DNS) and 8080 (panel) free on the host; install.sh checks port 53 and frees it
+# work. It needs port 53 (DNS) and 8080 (panel) free on the host; install.sh checks both and frees port 53
 # from systemd-resolved if needed.
+
+# Docker keeps container logs without a size limit by default; on a small board they would fill the disk.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: 10m
+    max-file: "3"
+
 services:
   spikehog:
     image: ${SPIKEHOG_IMAGE:-ghcr.io/appstead/spikehog:latest}
     container_name: spikehog
     network_mode: host
     restart: unless-stopped
+    logging: *logging
     environment:
       TZ: ${TZ:-UTC}
     volumes:
@@ -24,9 +33,12 @@ services:
     container_name: spikehog-panel
     network_mode: host
     restart: unless-stopped
+    logging: *logging
     entrypoint: ["/app/spikehog-panel"]
     environment:
       TZ: ${TZ:-UTC}
+      # host names the panel answers to besides IP addresses, localhost and local names (comma-separated)
+      SPIKEHOG_PANEL_HOSTS: ${SPIKEHOG_PANEL_HOSTS:-}
     volumes:
       # read-only: the panel shows the rules in allowlist.txt and denylist.txt
       - ./config:/app/config:ro

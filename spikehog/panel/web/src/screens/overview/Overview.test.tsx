@@ -1,8 +1,9 @@
-import { cleanup, render, screen } from '@testing-library/preact';
+import { cleanup, fireEvent, render, screen } from '@testing-library/preact';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { fakeApi } from '../../test/fakeApi';
-import { fail, overviewRoutes } from '../../test/fixtures';
+import { fail, ok, overviewRoutes } from '../../test/fixtures';
+import { Toasts } from '../../ui/toast';
 import { Overview } from './Overview';
 
 afterEach(() => {
@@ -30,5 +31,26 @@ describe('Overview', () => {
 
     expect(await screen.findByText(/Статистику вимкнено в config\.yml/)).toBeTruthy();
     expect(screen.queryByText('Активність мережі')).toBeNull();
+  });
+
+  it('allows a top blocked domain once however fast it is clicked', async () => {
+    const calls = fakeApi({
+      ...overviewRoutes(),
+      'POST /api/rules': ok({ rule: { domain: 'app-measurement.com', action: 'allow', source: 'panel' }, applied: true }),
+    });
+    render(
+      <>
+        <Overview />
+        <Toasts />
+      </>,
+    );
+
+    const allow = await screen.findByRole('button', { name: 'Дозволити app-measurement.com' });
+    fireEvent.click(allow);
+    fireEvent.click(allow);
+
+    expect(await screen.findByText('Розблоковано на всіх пристроях.')).toBeTruthy();
+    expect(calls.filter((c) => c.key === 'POST /api/rules')).toHaveLength(1);
+    expect(screen.getAllByRole('button', { name: 'Скасувати' })).toHaveLength(1);
   });
 });

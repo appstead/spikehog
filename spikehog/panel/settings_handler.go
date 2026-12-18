@@ -88,6 +88,33 @@ type settingsChange struct {
 type settingsStore struct {
 	mu    sync.Mutex
 	paths blockyconf.Paths
+	// probe checks custom upstreams before they are saved; nil is probeUpstreams(upstreamProbeTimeout).
+	probe upstreamProbe
+
+	// viewMu guards the last view Blocky's loader gave, keyed by settingsKey: the loader writes a scratch
+	// directory, which a read should not do on an SD card.
+	viewMu  sync.Mutex
+	viewKey string
+	view    settingsView
+}
+
+// settingsKey identifies config.yml and settings.yml by their content.
+func settingsKey(userConfig, settings []byte) string {
+	return blockyconf.Hash(userConfig) + blockyconf.Hash(settings)
+}
+
+func (s *settingsStore) cachedView(key string) (settingsView, bool) {
+	s.viewMu.Lock()
+	defer s.viewMu.Unlock()
+
+	return s.view, s.viewKey == key
+}
+
+func (s *settingsStore) rememberView(key string, view settingsView) {
+	s.viewMu.Lock()
+	defer s.viewMu.Unlock()
+
+	s.viewKey, s.view = key, view
 }
 
 // errBadSettings is a change Blocky would not accept; its text is for the log only.
@@ -179,10 +206,15 @@ func (o *Ops) ChangeSettings(ctx context.Context, change settingsChange) (settin
 		return settingsView{}, &SettingsError{Code: code, Message: err.Error()}
 	}
 
-	if _, err := o.loadWith(next); err != nil {
+	cfg, err := o.loadWith(next)
+	if err != nil {
 		o.log.Warn("Ops.ChangeSettings: Blocky would reject the settings", "error", err)
 
 		return settingsView{}, &SettingsError{Code: codeBadSettings, Message: "the DNS server cannot run with these settings"}
+	}
+
+	if err := o.checkCustomUpstreams(ctx, change, cfg); err != nil {
+		return settingsView{}, err
 	}
 
 	if err := writeFileAtomic(o.settings.paths.Settings(), next, secretFileMode); err != nil {
@@ -289,16 +321,24 @@ func upstreamsFor(provider string, servers []string) ([]string, string, error) {
 	return out, "", nil
 }
 
+// loadWith checks settings with Blocky's loader, on top of config.yml.
 func (o *Ops) loadWith(settings []byte) (*config.Config, error) {
 	userConfig, err := os.ReadFile(o.settings.paths.UserConfig())
 	if err != nil {
 		return nil, fmt.Errorf("read config.yml: %w", err)
 	}
 
+	return o.load(userConfig, settings)
+}
+
+// load runs Blocky's loader and keeps the view of what it accepted, so that reads need not run it again.
+func (o *Ops) load(userConfig, settings []byte) (*config.Config, error) {
 	cfg, err := loadBlockyConfig(userConfig, settings, o.settings.paths.CheckDir())
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", errBadSettings, err)
 	}
+
+	o.settings.rememberView(settingsKey(userConfig, settings), viewOf(cfg))
 
 	return cfg, nil
 }
@@ -306,16 +346,48 @@ func (o *Ops) loadWith(settings []byte) (*config.Config, error) {
 // settingsView shows what Blocky runs with. Settings it rejects leave it on config.yml alone, so then the
 // view is config.yml's, and the apply state says so.
 func (o *Ops) settingsView(ctx context.Context, settings []byte) (settingsView, error) {
-	cfg, err := o.loadWith(settings)
+	view, err := o.loadedView(settings)
+	if err != nil {
+		return settingsView{}, err
+	}
+
+	view.LogBytes = fileSizes(o.cfg.QueryLogPath(), o.cfg.QueryLogPath()+"-wal")
+	view.Apply = o.applyState(ctx, settings)
+
+	return view, nil
+}
+
+// loadedView is the part of the view that comes from Blocky's loader; it runs only when config.yml or
+// settings changed since it last ran.
+func (o *Ops) loadedView(settings []byte) (settingsView, error) {
+	userConfig, err := os.ReadFile(o.settings.paths.UserConfig())
+	if err != nil {
+		return settingsView{}, fmt.Errorf("read config.yml: %w", err)
+	}
+
+	key := settingsKey(userConfig, settings)
+	if view, ok := o.settings.cachedView(key); ok {
+		return view, nil
+	}
+
+	cfg, err := o.load(userConfig, settings)
 	if errors.Is(err, errBadSettings) {
 		o.log.Warn("Ops.settingsView: the saved settings are invalid; showing config.yml", "error", err)
 
-		cfg, err = o.loadWith(nil)
+		cfg, err = o.load(userConfig, nil)
 	}
 	if err != nil {
 		return settingsView{}, err
 	}
 
+	view := viewOf(cfg)
+	o.settings.rememberView(key, view)
+
+	return view, nil
+}
+
+// viewOf is what the settings screen shows of a config Blocky loaded.
+func viewOf(cfg *config.Config) settingsView {
 	servers := make([]string, 0, len(cfg.Upstreams.Groups[upstreamDefaultGroup]))
 	for _, u := range cfg.Upstreams.Groups[upstreamDefaultGroup] {
 		servers = append(servers, u.String())
@@ -329,9 +401,7 @@ func (o *Ops) settingsView(ctx context.Context, settings []byte) (settingsView, 
 		Rebinding:        cfg.RebindingProtection.Enable,
 		Prefetching:      cfg.Caching.Prefetching,
 		LogRetentionDays: cfg.QueryLog.LogRetentionDays,
-		LogBytes:         fileSizes(o.cfg.QueryLogPath(), o.cfg.QueryLogPath()+"-wal"),
-		Apply:            o.applyState(ctx, settings),
-	}, nil
+	}
 }
 
 const upstreamDefaultGroup = "default"

@@ -39,11 +39,19 @@ curl -fsSL https://raw.githubusercontent.com/appstead/spikehog/main/spikehog/ins
 
 The installer:
 
-1. checks the CPU architecture, Docker and Docker Compose;
-2. checks that port 53 is free. On Ubuntu and Debian, `systemd-resolved` holds it: the installer
-   asks, then turns its stub listener off (`install.sh uninstall` turns it back on);
-3. puts `docker-compose.yml` and `config/` into `/opt/spikehog`, keeping your config on a reinstall;
-4. starts spikehog, waits until it answers, and prints the address to give the router.
+1. checks the CPU architecture, Docker and Docker Compose (the v2 plugin, or `docker-compose` 1.27 or
+   newer), and that the machine's address is a private one: spikehog is for a home network, and on a public
+   address it would be an open resolver (`SPIKEHOG_ALLOW_PUBLIC=1` overrides this);
+2. checks that ports 53 and 8080 are free. On Ubuntu and Debian, `systemd-resolved` holds port 53: the
+   installer asks, and turns its stub listener off only after the image is downloaded
+   (`sh /opt/spikehog/install.sh uninstall` turns it back on);
+3. puts `docker-compose.yml`, `config/` and a copy of `install.sh` into `/opt/spikehog`, keeping your
+   config on a reinstall;
+4. starts spikehog, waits until it answers, and prints the address to give the router and the one-time
+   setup code the panel asks for with the first password.
+
+It installs one release: the files and the image come from the same version (`SPIKEHOG_VERSION`, by
+default the one the installer was released with).
 
 No Docker yet? `curl -fsSL https://get.docker.com | sh`.
 
@@ -87,13 +95,19 @@ In `/opt/spikehog`:
 | `docker compose restart` | apply changes to the files above |
 | `docker compose logs -f` | live log |
 | `docker compose pull && docker compose up -d` | update |
-| `http://<address>:8080` | the web panel; the first visit asks for a password. Rules added there are kept in the data volume (`/app/data/rules/`) and work right away |
-| `docker compose exec panel /app/spikehog-panel reset-password` | forgot the panel password: the next visit asks for a new one |
+| `http://<address>:8080` | the web panel; the first visit asks for a password and the setup code the installer printed. Rules added there are kept in the data volume (`/app/data/rules/`) and work right away |
+| `docker compose exec panel /app/spikehog-panel setup-code` | show the setup code again (also in `docker compose logs panel`) |
+| `docker compose exec panel /app/spikehog-panel reset-password` | forgot the panel password: prints a new setup code, and the next visit asks for a new password |
 | `curl http://127.0.0.1:4000/metrics` | statistics in Prometheus format, on the spikehog machine only |
 | `http://127.0.0.1:4000/` | Blocky's REST API and its docs, on the spikehog machine only: it has no password, so the network reaches spikehog through the panel |
-| `sh install.sh uninstall [--purge]` | remove; `--purge` also deletes the config and the query log |
+| `sh /opt/spikehog/install.sh uninstall [--purge]` | remove; `--purge` also deletes the config and the query log |
 
 When you uninstall, set the router's DHCP DNS back to automatic.
+
+The panel answers only when it is opened by an IP address, `localhost`, a one-word name or a local name
+(`*.local`, `*.lan`, `*.home.arpa`, `*.internal`): this stops other websites from reaching it through DNS
+rebinding. To open it by another name, list it in `SPIKEHOG_PANEL_HOSTS` (comma-separated, `*.example.com`
+for subdomains) in `/opt/spikehog/.env`, then `docker compose up -d`.
 
 ## Use it from an AI assistant
 
@@ -182,13 +196,17 @@ cd spikehog/panel/web && npm ci && npm run dev
 Try the installer against a local image: `SPIKEHOG_SRC=$PWD/spikehog SPIKEHOG_IMAGE=spikehog:dev sh spikehog/install.sh`.
 
 Checks for spikehog's code: `golangci-lint run ./spikehog/...`, `go test -race ./spikehog/...`, `sh -n spikehog/install.sh`,
-and for the UI `npm run check` in `spikehog/panel/web`.
+`sh spikehog/install_test.sh`, and for the UI `npm run check` in `spikehog/panel/web`.
 Blocky's own: `make test`, `make lint` (see [README.blocky.md](README.blocky.md)). Agent rules and the full gate list: [CLAUDE.md](CLAUDE.md).
 
 ### Releases
 
-Push a `spikehog-vX.Y.Z` tag: the workflow publishes `:X.Y.Z`, `:X.Y` and `:latest`. Every push to
-`main` publishes `:main`. The prefix keeps our tags apart from Blocky's `v*` tags.
+Set `SPIKEHOG_VERSION` in `spikehog/install.sh` to the new version, merge, then push the
+`spikehog-vX.Y.Z` tag: the workflow publishes `:X.Y.Z`, `:X.Y` and `:latest` (a pre-release such as
+`spikehog-v1.0.0-rc1` publishes only `:1.0.0-rc1`). Every push to `main` publishes `:main`. The prefix keeps
+our tags apart from Blocky's `v*` tags. The installer fetches its files from the tag, so a version is
+installable only once its tag is pushed. The Go and Node base images are pinned by digest in
+`spikehog/Dockerfile`; CI runs `govulncheck` with that Go version.
 
 ### Keeping up with Blocky
 

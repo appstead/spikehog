@@ -97,11 +97,12 @@ type deviceUpdate struct {
 	Applied bool       `json:"applied"`
 }
 
+// deviceBody is a PUT /api/devices body; a missing field keeps its value.
 type deviceBody struct {
-	ID      string     `json:"id"`
-	Name    string     `json:"name"`
-	Kind    DeviceKind `json:"kind"`
-	Profile Profile    `json:"profile"`
+	ID      string      `json:"id"`
+	Name    *string     `json:"name"`
+	Kind    *DeviceKind `json:"kind"`
+	Profile *Profile    `json:"profile"`
 }
 
 // handleDevices serves GET /api/devices: every device seen in the last 30 days, named or with a profile,
@@ -118,33 +119,14 @@ func (s *Server) handleDevices(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, list)
 }
 
-// Devices lists the devices with their last 24 hours. It also records devices seen for the first time, and
-// gives Blocky the addresses of devices with a profile. The only error is an unreadable query log.
+// Devices lists the devices with their last 24 hours. It only reads: RunBackground records the devices.
+// The only error is an unreadable query log.
 func (o *Ops) Devices(ctx context.Context) (deviceList, error) {
 	now := time.Now()
 
 	activity, err := o.activity.get(ctx, o.queries, now)
 	if err != nil {
 		return deviceList{}, err
-	}
-
-	macs, err := o.neighbours()
-	if err != nil {
-		o.log.Warn("Ops.Devices: no MAC addresses", "error", err)
-	}
-
-	sightings := make([]Sighting, 0, len(activity))
-	for _, a := range activity {
-		sightings = append(sightings, Sighting{IP: a.IP, MAC: macs[a.IP], First: a.First, Last: a.LastSeen})
-	}
-
-	if err := o.devices.Observe(sightings); err != nil {
-		o.log.Error("Ops.Devices: saving devices failed", "error", err)
-	}
-
-	// a device without a MAC address keeps its profile by address, so new addresses must reach Blocky
-	if _, err := o.rules.SetProfiles(o.devices.ProfileEntries()); err != nil {
-		o.log.Error("Ops.Devices: writing profiles failed", "error", err)
 	}
 
 	kidsGroups, err := KidsGroups(o.rules.paths.BlockyConfig)
@@ -241,7 +223,8 @@ func buildDeviceList(stored []storedDevice, owners map[string]string, activity [
 	return list
 }
 
-// handleUpdateDevice serves PUT /api/devices {id, name, kind, profile}: what the user sets for a device.
+// handleUpdateDevice serves PUT /api/devices {id, name?, kind?, profile?}: what the user sets for a device.
+// Only the fields sent change, so a stale screen cannot undo a change made elsewhere.
 func (s *Server) handleUpdateDevice(w http.ResponseWriter, r *http.Request) {
 	var body deviceBody
 	if !readJSON(w, r, &body) {
@@ -249,7 +232,7 @@ func (s *Server) handleUpdateDevice(w http.ResponseWriter, r *http.Request) {
 	}
 
 	update, err := s.UpdateDevice(r.Context(), body.ID,
-		DeviceSettings{Name: body.Name, Kind: body.Kind, Profile: body.Profile}, clientAddr(r))
+		DeviceChange{Name: body.Name, Kind: body.Kind, Profile: body.Profile}, clientAddr(r))
 
 	switch {
 	case errors.Is(err, ErrBadDeviceName):
@@ -274,14 +257,14 @@ func (s *Server) handleUpdateDevice(w http.ResponseWriter, r *http.Request) {
 // errProfilesNotSaved: the device was saved, but Blocky's profile file was not written.
 var errProfilesNotSaved = errors.New("profiles cannot be saved")
 
-// UpdateDevice sets a device's name, kind and profile, and waits a moment for Blocky to use a new profile.
-func (o *Ops) UpdateDevice(ctx context.Context, id string, set DeviceSettings, actor string) (deviceUpdate, error) {
-	dev, err := o.devices.Update(id, set)
+// UpdateDevice changes a device's name, kind or profile, and waits a moment for Blocky to use a new profile.
+func (o *Ops) UpdateDevice(ctx context.Context, id string, change DeviceChange, actor string) (deviceUpdate, error) {
+	dev, err := o.devices.Update(id, change)
 	if err != nil {
 		return deviceUpdate{}, err
 	}
 
-	changed, err := o.rules.SetProfiles(o.devices.ProfileEntries())
+	changed, err := o.syncProfiles()
 	if err != nil {
 		return deviceUpdate{}, fmt.Errorf("%w: %w", errProfilesNotSaved, err)
 	}

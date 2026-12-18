@@ -267,4 +267,39 @@ describe('Settings', () => {
     expect(await screen.findByText('Пароль змінено. Інші сесії завершено.')).toBeTruthy();
     expect(calls.at(-1)?.body).toEqual({ current: 'old password!', next: 'a much longer password' });
   });
+
+  it('refuses a new password over 72 bytes before sending it', async () => {
+    const calls = fakeApi({ ...routes(), 'POST /api/password': ok({ authenticated: true, minPasswordLength: 10 }) });
+    page();
+
+    const form = (await screen.findByRole('button', { name: 'Змінити пароль' })).closest('form');
+    if (form === null) {
+      throw new Error('no password form');
+    }
+    // 40 Cyrillic letters: long enough in characters, 80 bytes in UTF-8
+    fireEvent.input(within(form).getByLabelText('Поточний пароль'), { target: { value: 'old password!' } });
+    fireEvent.input(within(form).getByLabelText('Новий пароль'), { target: { value: 'ж'.repeat(40) } });
+    fireEvent.click(within(form).getByRole('button', { name: 'Змінити пароль' }));
+
+    expect(await screen.findByText(/Новий пароль задовгий: до 72 байтів/)).toBeTruthy();
+    expect(calls.some((c) => c.key === 'POST /api/password')).toBe(false);
+  });
+
+  it('counts a new password in characters, not UTF-16 units', async () => {
+    const calls = fakeApi({ ...routes(), 'POST /api/password': ok({ authenticated: true, minPasswordLength: 10 }) });
+    page();
+
+    const form = (await screen.findByRole('button', { name: 'Змінити пароль' })).closest('form');
+    if (form === null) {
+      throw new Error('no password form');
+    }
+    // 5 emoji are 10 UTF-16 units but 5 characters, as the panel counts them
+    fireEvent.input(within(form).getByLabelText('Поточний пароль'), { target: { value: 'old password!' } });
+    fireEvent.input(within(form).getByLabelText('Новий пароль'), { target: { value: '🔒🔒🔒🔒🔒' } });
+    fireEvent.click(within(form).getByRole('button', { name: 'Змінити пароль' }));
+
+    expect(await screen.findByText('Новий пароль — щонайменше 10 символів.')).toBeTruthy();
+    expect(calls.some((c) => c.key === 'POST /api/password')).toBe(false);
+  });
 });
+

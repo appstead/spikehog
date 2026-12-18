@@ -98,6 +98,8 @@ type QueryPage struct {
 type QueryLog struct {
 	path string
 	db   *sql.DB
+	// maxClients bounds Activity: the most recently active client addresses are kept.
+	maxClients int
 }
 
 // NewQueryLog prepares a reader for the log at path. The file may not exist yet.
@@ -109,7 +111,7 @@ func NewQueryLog(path string) (*QueryLog, error) {
 
 	db.SetMaxOpenConns(queryLogMaxConns)
 
-	return &QueryLog{path: path, db: db}, nil
+	return &QueryLog{path: path, db: db, maxClients: maxDevices}, nil
 }
 
 // Close releases the database handle.
@@ -408,7 +410,8 @@ type DeviceActivity struct {
 	First, LastSeen time.Time
 }
 
-// Activity sums up the queries of each client address since the given time (inclusive, to the second).
+// Activity sums up the queries of each client address since the given time (inclusive, to the second), for
+// the maxClients addresses that queried last.
 func (q *QueryLog) Activity(ctx context.Context, since time.Time) ([]DeviceActivity, error) {
 	if _, err := os.Stat(q.path); errors.Is(err, os.ErrNotExist) {
 		return nil, nil
@@ -427,10 +430,11 @@ func (q *QueryLog) Activity(ctx context.Context, since time.Time) ([]DeviceActiv
 			FROM log_entries
 			WHERE rowid >= ?
 			GROUP BY client_ip
+			ORDER BY last_id DESC
 			LIMIT ?
 		) g
 		JOIN log_entries f ON f.rowid = g.first_id
-		JOIN log_entries l ON l.rowid = g.last_id`, blockyBlocked, low, maxDevices)
+		JOIN log_entries l ON l.rowid = g.last_id`, blockyBlocked, low, q.maxClients)
 	if err != nil {
 		return nil, fmt.Errorf("query log activity: %w", err)
 	}

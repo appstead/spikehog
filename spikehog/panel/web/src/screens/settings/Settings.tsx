@@ -13,6 +13,7 @@ import { changeSettings, getSettings, maxCustomServers } from '../../api/setting
 import type { ApplyState, Provider, Settings as SettingsData, SettingsChange } from '../../api/settings';
 import { getSystem } from '../../api/system';
 import { fileSize, num } from '../../lib/format';
+import { lengthProblem } from '../../lib/password';
 import { plural } from '../../lib/plural';
 import { navigate } from '../../lib/router';
 import { useLoad } from '../../lib/useLoad';
@@ -444,6 +445,15 @@ function HideAddressesRow() {
   );
 }
 
+function newPasswordText(problem: 'too_short' | 'too_long', min: number): string {
+  switch (problem) {
+    case 'too_short':
+      return `Новий пароль — щонайменше ${String(min)} символів.`;
+    case 'too_long':
+      return 'Новий пароль задовгий: до 72 байтів (близько 36 літер кирилицею).';
+  }
+}
+
 function PasswordCard() {
   const [session] = useLoad(getSession);
   const [current, setCurrent] = useState('');
@@ -454,8 +464,9 @@ function PasswordCard() {
 
   const submit = async (e: Event) => {
     e.preventDefault();
-    if (next.length < min) {
-      setProblem(`Новий пароль — щонайменше ${String(min)} символів.`);
+    const length = lengthProblem(next, min);
+    if (length !== null) {
+      setProblem(newPasswordText(length, min));
 
       return;
     }
@@ -476,7 +487,7 @@ function PasswordCard() {
         const sec = optionalNumber(err.body, 'retryAfterSec') ?? 60;
         setProblem(`Забагато неправильних спроб. Спробуйте через ${String(sec)} с.`);
       } else if (err instanceof ApiError && err.code === 'weak_password') {
-        setProblem(`Новий пароль — щонайменше ${String(min)} символів.`);
+        setProblem(newPasswordText('too_short', min));
       } else {
         setProblem(errorText(err));
       }

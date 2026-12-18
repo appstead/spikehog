@@ -20,9 +20,12 @@ export async function getSession(): Promise<Session> {
   return parseSession(await request('GET', '/api/session'));
 }
 
-/** Sets the first password; the answer starts a session. */
-export async function setup(password: string): Promise<Session> {
-  return parseSession(await request('POST', '/api/setup', { password }));
+/**
+ * Sets the first password; the answer starts a session. code is the one-time setup code the installer
+ * printed, which proves the sender has access to the server.
+ */
+export async function setup(password: string, code: string): Promise<Session> {
+  return parseSession(await request('POST', '/api/setup', { password, code }));
 }
 
 export type LoginResult =

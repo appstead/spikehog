@@ -14,6 +14,11 @@ import (
 // checks settings with Blocky's own loader before saving them; a Blocky that still cannot start with them
 // is caught by the Supervisor. It returns the path and the hash of the settings it read.
 func Prepare(p Paths, log *slog.Logger) (path, hash string) {
+	return prepare(p, log, nil)
+}
+
+// prepare is Prepare that also rejects a merged config validate fails; a nil validate skips the check.
+func prepare(p Paths, log *slog.Logger, validate func(configPath string) error) (path, hash string) {
 	settings, err := ReadSettings(p)
 	if err != nil {
 		log.Error("blockyconf.Prepare: the panel's settings cannot be read; starting with config.yml alone",
@@ -25,7 +30,7 @@ func Prepare(p Paths, log *slog.Logger) (path, hash string) {
 	hash = Hash(settings)
 	marker := Marker{Hash: hash}
 
-	path, err = merge(p, settings)
+	path, err = merge(p, settings, validate)
 	if err != nil {
 		log.Error("blockyconf.Prepare: the panel's settings are not applied; starting with config.yml alone",
 			"error", err)
@@ -46,7 +51,7 @@ func Reject(p Paths, hash, reason string) error {
 	return writeMarker(p, Marker{Hash: hash, Rejected: true, Error: reason})
 }
 
-func merge(p Paths, settings []byte) (string, error) {
+func merge(p Paths, settings []byte, validate func(configPath string) error) (string, error) {
 	if len(bytes.TrimSpace(settings)) == 0 {
 		return p.UserConfig(), nil
 	}
@@ -56,7 +61,15 @@ func merge(p Paths, settings []byte) (string, error) {
 		return p.UserConfig(), fmt.Errorf("read %s: %w", p.UserConfig(), err)
 	}
 
-	if _, err := ParseSettings(settings); err != nil {
+	st, err := ParseSettings(settings)
+	if err != nil {
+		return p.UserConfig(), err
+	}
+
+	// only the keys the panel manages reach Blocky: a hand-edited key such as ports.http must not
+	// override config.yml
+	managed, err := st.Marshal()
+	if err != nil {
 		return p.UserConfig(), err
 	}
 
@@ -64,8 +77,14 @@ func merge(p Paths, settings []byte) (string, error) {
 		return p.UserConfig(), fmt.Errorf("create %s: %w", p.Merged(), err)
 	}
 
-	if err := WriteConfigDir(p.Merged(), userConfig, settings); err != nil {
+	if err := WriteConfigDir(p.Merged(), userConfig, managed); err != nil {
 		return p.UserConfig(), err
+	}
+
+	if validate != nil {
+		if err := validate(p.Merged()); err != nil {
+			return p.UserConfig(), fmt.Errorf("blocky cannot load config.yml with these settings: %w", err)
+		}
 	}
 
 	return p.Merged(), nil

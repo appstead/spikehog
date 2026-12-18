@@ -161,3 +161,44 @@ func waitRefreshed(t *testing.T, h *harness) map[string]any {
 
 	return nil
 }
+
+func TestListsRefreshRunsOneAtATime(t *testing.T) {
+	h := loggedIn(t)
+
+	gate := make(chan struct{})
+	h.blocky.mu.Lock()
+	h.blocky.refreshGate = gate
+	h.blocky.mu.Unlock()
+
+	for range 2 {
+		res, body := h.do(http.MethodPost, "/api/lists/refresh", "{}")
+		expectStatus(t, res, http.StatusAccepted)
+		if body["running"] != true {
+			t.Fatalf("a refresh asked for while one runs: %v", body)
+		}
+	}
+
+	waitFor(t, func() bool {
+		h.blocky.mu.Lock()
+		defer h.blocky.mu.Unlock()
+
+		return h.blocky.refreshes == 1
+	})
+
+	if _, body := h.do(http.MethodGet, "/api/lists", ""); body["refresh"].(map[string]any)["finishedAt"] != nil {
+		t.Fatalf("finishedAt before the refresh ends: %v", body["refresh"])
+	}
+
+	close(gate)
+
+	if refresh := waitRefreshed(t, h); refresh["failed"] != false || refresh["finishedAt"] == nil {
+		t.Fatalf("after the refresh: %v", refresh)
+	}
+
+	h.blocky.mu.Lock()
+	defer h.blocky.mu.Unlock()
+
+	if h.blocky.refreshes != 1 {
+		t.Fatalf("Blocky got %d refreshes, want 1", h.blocky.refreshes)
+	}
+}

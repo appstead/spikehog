@@ -76,7 +76,7 @@ func (s *Server) verifyMCPToken(_ context.Context, secret string, r *http.Reques
 
 	tok, ok := s.tokens.Verify(secret, time.Now())
 	if !ok {
-		left := s.mcpLimiter.Fail(addr)
+		left, _ := s.mcpLimiter.Fail(addr)
 		s.log.Warn("Server.verifyMCPToken: wrong access token", "client", addr, "attemptsLeft", left)
 
 		return nil, auth.ErrInvalidToken
