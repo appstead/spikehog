@@ -89,6 +89,51 @@ In `/opt/spikehog`:
 
 When you uninstall, set the router's DHCP DNS back to automatic.
 
+## Use it from an AI assistant
+
+The panel speaks the [Model Context Protocol](https://modelcontextprotocol.io) at `http://<address>:8080/mcp`,
+so Claude and other MCP clients can answer questions about the network ("why does this site not open on my
+phone?", "what did the TV talk to last night?") and, if you let them, change it.
+
+1. In the panel, **Налаштування → Доступ для AI-асистентів → Новий токен**. **Читання** lets the assistant
+   read status, the journal, devices, rules, lists and settings; **Керування** also lets it pause protection,
+   allow or block domains, change device profiles, refresh the lists and change settings. Copy the token: it
+   is shown once.
+2. Connect the assistant.
+
+   **Claude Code** — the panel shows this line, ready to paste:
+
+   ```sh
+   claude mcp add --transport http spikehog http://<address>:8080/mcp --header "Authorization: Bearer <token>"
+   ```
+
+   **Claude Desktop** reads local servers from `claude_desktop_config.json`; the
+   [`mcp-remote`](https://www.npmjs.com/package/mcp-remote) bridge (needs Node.js) connects it to spikehog:
+
+   ```json
+   {
+     "mcpServers": {
+       "spikehog": {
+         "command": "npx",
+         "args": ["mcp-remote", "http://<address>:8080/mcp", "--transport", "http-only", "--allow-http",
+                  "--header", "Authorization:${SPIKEHOG_AUTH}"],
+         "env": { "SPIKEHOG_AUTH": "Bearer <token>" }
+       }
+     }
+   }
+   ```
+
+Then ask in your own words, or start from one of spikehog's prompts: `diagnose-site` (a domain and,
+optionally, a device's address) and `network-report` (24h or 7d).
+
+- `/mcp` does not exist until the first token does, and revoking a token in the panel ends its access at once;
+  `reset-password` revokes them all.
+- Every change through a **Керування** token is logged with the token's name (`mcp write`). The tools that change
+  something are marked as such, so clients like Claude Code ask you before calling them, and allowing a domain
+  from the phishing or malware lists needs an explicit confirmation on top.
+- The panel is plain HTTP inside your network, like its password: keep tokens to devices you trust, and use
+  **Читання** unless you want the assistant to change things.
+
 ## What spikehog adds
 
 Everything spikehog-specific lives outside Blocky's source, so upstream changes merge cleanly. The one
@@ -97,7 +142,7 @@ exception is a single entry in Blocky's resolver chain (`server/server.go`) for 
 | Path | |
 |---|---|
 | [`spikehog/config/`](spikehog/config) | default config and list files |
-| [`spikehog/panel/`](spikehog/panel), [`spikehog/cmd/spikehog-panel/`](spikehog/cmd/spikehog-panel) | the web panel: password, sessions, pause, statistics, query log, rules, blocklists and their refresh, devices and their profiles; the only way into Blocky's API from the network |
+| [`spikehog/panel/`](spikehog/panel), [`spikehog/cmd/spikehog-panel/`](spikehog/cmd/spikehog-panel) | the web panel: password, sessions, pause, statistics, query log, rules, blocklists and their refresh, devices and their profiles, access tokens and `/mcp` for AI assistants; the only way into Blocky's API from the network |
 | [`spikehog/rulesresolver/`](spikehog/rulesresolver), [`spikehog/rulefile/`](spikehog/rulefile) | applies the rules and device profiles made in the panel inside the DNS server within a second, without reloading the blocklists; the kids profile adds the 18+ list and safe search |
 | [`spikehog/neigh/`](spikehog/neigh) | reads the host's neighbour table, so a device is known by its MAC address across IPv4, IPv6 and DHCP changes |
 | [`spikehog/blockyconf/`](spikehog/blockyconf), [`spikehog/cmd/spikehog-dns/`](spikehog/cmd/spikehog-dns) | starts the DNS server with `config.yml` plus the panel's settings and restarts it when they change; back on `config.yml` alone if it cannot run with them |
@@ -108,7 +153,7 @@ exception is a single entry in Blocky's resolver chain (`server/server.go`) for 
 
 The panel's web UI: first-run wizard (password, router setup, check), overview, journal with allow/block in
 one click, lists and own rules, devices with the kids profile, settings (DNS provider, block answer, list
-refresh, journal retention, password). Settings changed in the panel are kept in the data volume
+refresh, journal retention, password, tokens for AI assistants). Settings changed in the panel are kept in the data volume
 (`/app/data/panel/settings.yml`) and override the same keys of `config/config.yml`; the DNS server restarts
 with them by itself in a couple of seconds. Planned: a phishing resolver with
 Ukrainian feeds (CERT-UA) and look-alike detection for local brands, and an Android app.

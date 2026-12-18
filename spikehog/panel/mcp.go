@@ -34,6 +34,7 @@ func (s *Server) mcpHandler() http.Handler {
 		Instructions: mcpInstructions,
 	})
 	s.addMCPTools(srv)
+	addMCPPrompts(srv)
 
 	stream := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return srv }, &mcp.StreamableHTTPOptions{
 		Stateless:           true,
