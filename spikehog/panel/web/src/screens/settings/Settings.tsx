@@ -25,6 +25,7 @@ import { LoadError, PageHeader, Skeleton } from '../../ui/Page';
 import { PasswordField } from '../../ui/PasswordField';
 import { Segmented } from '../../ui/Segmented';
 import { showToast } from '../../ui/toast';
+import { AssistantsCard } from './AssistantsCard';
 
 /** While the DNS server restarts with new settings the screen asks this often. */
 const applyPollMs = 1500;
@@ -104,7 +105,7 @@ export function Settings() {
 
   return (
     <>
-      <PageHeader title="Налаштування" subtitle="DNS-сервер, блокування, журнал і доступ до панелі" />
+      <PageHeader title="Налаштування" subtitle="DNS-сервер, блокування, журнал, доступ до панелі й AI-асистенти" />
       {apply !== null && <ApplyNotice state={apply} />}
       {/* a restore changes what every card shows: a new key loads them all again */}
       <div class="settings-grid" key={generation}>
@@ -119,6 +120,9 @@ export function Settings() {
             }}
           />
         </div>
+      </div>
+      <div class="settings-wide">
+        <AssistantsCard />
       </div>
     </>
   );

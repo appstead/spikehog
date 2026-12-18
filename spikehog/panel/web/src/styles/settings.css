@@ -393,3 +393,117 @@
   gap: var(--space-sm);
   justify-content: flex-end;
 }
+
+/* ---- access for AI assistants */
+
+.settings-wide {
+  margin-top: var(--space-lg);
+}
+
+.token-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.token-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 120px 200px auto;
+  align-items: center;
+  gap: var(--space-lg);
+  padding: var(--space-md) var(--space-md) var(--space-md) var(--space-lg);
+  border: 1px solid var(--color-neutral-border);
+  border-radius: var(--radius-md);
+}
+
+.token-row .badge {
+  justify-self: start;
+}
+
+.token-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.token-used {
+  font: var(--text-caption);
+  font-weight: 400;
+  color: var(--color-text-secondary);
+}
+
+.dialog-wide {
+  width: min(520px, calc(100vw - 2 * var(--space-lg)));
+}
+
+.dialog-icon-brand {
+  color: var(--color-brand-text);
+  background: var(--color-brand-soft);
+}
+
+.dialog-icon-allowed {
+  color: var(--color-status-allowed-text);
+  background: var(--color-status-allowed-soft);
+}
+
+.token-form,
+.token-created {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-lg);
+  margin-top: var(--space-xl);
+}
+
+.token-form .dialog-actions {
+  margin-top: 0;
+}
+
+.token-scope {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
+  min-width: 0;
+  padding: 0;
+  border: 0;
+}
+
+.token-scope legend {
+  margin-bottom: var(--space-sm);
+  padding: 0;
+}
+
+.copy-field {
+  display: flex;
+  align-items: center;
+  gap: var(--space-md);
+  padding: var(--space-xs) var(--space-xs) var(--space-xs) var(--space-md);
+  border: 1px solid var(--color-neutral-border);
+  border-radius: var(--radius-md);
+  background: var(--color-neutral-background);
+}
+
+.copy-field-block {
+  align-items: flex-start;
+  padding: var(--space-md);
+}
+
+.copy-value {
+  flex: 1;
+  min-width: 0;
+  font: var(--text-mono);
+  color: var(--color-text-primary);
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+
+@media (max-width: 720px) {
+  .token-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .token-used {
+    grid-column: 1;
+  }
+}
