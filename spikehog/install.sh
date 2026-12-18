@@ -6,7 +6,7 @@
 #   sh /opt/spikehog/install.sh uninstall [--purge]
 #
 # Environment overrides:
-#   SPIKEHOG_VERSION  release to install: its files and its image  (default 0.2.0)
+#   SPIKEHOG_VERSION  release to install: its files and its image  (default 0.2.1)
 #   SPIKEHOG_DIR    install directory              (default /opt/spikehog)
 #   SPIKEHOG_IMAGE  container image                (default ghcr.io/appstead/spikehog:$SPIKEHOG_VERSION)
 #   SPIKEHOG_REF    git ref to fetch files from    (default spikehog-v$SPIKEHOG_VERSION)
@@ -17,7 +17,7 @@
 
 set -eu
 
-SPIKEHOG_VERSION=${SPIKEHOG_VERSION:-0.2.0}
+SPIKEHOG_VERSION=${SPIKEHOG_VERSION:-0.2.1}
 SPIKEHOG_DIR=${SPIKEHOG_DIR:-/opt/spikehog}
 SPIKEHOG_IMAGE=${SPIKEHOG_IMAGE:-ghcr.io/appstead/spikehog:$SPIKEHOG_VERSION}
 SPIKEHOG_REF=${SPIKEHOG_REF:-spikehog-v$SPIKEHOG_VERSION}
