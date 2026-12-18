@@ -10,11 +10,14 @@ export interface Call {
   readonly body: unknown;
 }
 
+/** A reply worked out per request, from its body and full "METHOD /path?query" key; a promise answers when it settles. */
+export type FakeRoute = FakeReply | ((body: unknown, key: string) => FakeReply | Promise<FakeReply>);
+
 /**
  * Replaces fetch with answers by "METHOD /path?query", falling back to "METHOD /path"; a function reply sees
- * the request body. Calls keep the full URL.
+ * the request body and key. Calls keep the full URL.
  */
-export function fakeApi(routes: Record<string, FakeReply | ((body: unknown) => FakeReply)>): Call[] {
+export function fakeApi(routes: Record<string, FakeRoute>): Call[] {
   const calls: Call[] = [];
 
   vi.stubGlobal('fetch', (input: string, init?: RequestInit) => {
@@ -27,10 +30,9 @@ export function fakeApi(routes: Record<string, FakeReply | ((body: unknown) => F
       return Promise.reject(new TypeError(`no fake for ${key}`));
     }
 
-    const reply = typeof route === 'function' ? route(body) : route;
-    const text = reply.body === undefined ? null : JSON.stringify(reply.body);
-
-    return Promise.resolve(new Response(text, { status: reply.status }));
+    return Promise.resolve(typeof route === 'function' ? route(body, key) : route).then(
+      (reply) => new Response(reply.body === undefined ? null : JSON.stringify(reply.body), { status: reply.status }),
+    );
   });
 
   return calls;

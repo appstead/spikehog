@@ -14,6 +14,7 @@ import { groupTitle } from '../../lib/groups';
 import { plural } from '../../lib/plural';
 import { navigate } from '../../lib/router';
 import type { Route } from '../../lib/router';
+import { useInFlight } from '../../lib/useInFlight';
 import { useLoad } from '../../lib/useLoad';
 import type { Load } from '../../lib/useLoad';
 import { PauseMenu } from '../../shell/PauseMenu';
@@ -200,6 +201,7 @@ function CardHead({ title, subtitle, more }: CardHeadProps) {
 
 function TopBlocked({ items, onChanged }: { readonly items: readonly { name: string; count: number }[]; readonly onChanged: () => void }) {
   const [allowed, setAllowed] = useState<ReadonlySet<string>>(new Set());
+  const allowing = useInFlight();
 
   if (items.length === 0) {
     return <p class="empty-note">За добу нічого не заблоковано.</p>;
@@ -223,10 +225,11 @@ function TopBlocked({ items, onChanged }: { readonly items: readonly { name: str
               type="button"
               class="button button-secondary button-small row-action"
               aria-label={`Дозволити ${it.name}`}
+              disabled={allowing.has(it.name)}
               onClick={() => {
-                void applyRule(it.name, 'allow', onChanged).then((ok) => {
-                  if (ok) {
-                    setAllowed(new Set([...allowed, it.name]));
+                void allowing.run(it.name, async () => {
+                  if (await applyRule(it.name, 'allow', onChanged)) {
+                    setAllowed((prev) => new Set([...prev, it.name]));
                   }
                 });
               }}

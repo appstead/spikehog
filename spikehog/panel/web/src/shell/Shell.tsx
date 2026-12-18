@@ -8,8 +8,9 @@ import { navigate, routePaths } from '../lib/router';
 import type { Route } from '../lib/router';
 import { effectiveTheme, toggleTheme } from '../lib/theme';
 import { narrowQuery, useMedia } from '../lib/useMedia';
+import { errorText } from '../ui/errors';
 import { Logo } from '../ui/Logo';
-import { Toasts } from '../ui/toast';
+import { showToast, Toasts } from '../ui/toast';
 import { ProtectionCard } from './ProtectionCard';
 
 export const routeTitles: Readonly<Record<Route, string>> = {
@@ -42,9 +43,11 @@ export function Shell({ route, onLoggedOut, children }: ShellProps) {
   const leave = async () => {
     try {
       await logout();
-    } finally {
-      onLoggedOut();
+    } catch (err) {
+      // the session may still be valid on the server: say so, and leave this screen anyway
+      showToast({ tone: 'error', text: errorText(err) });
     }
+    onLoggedOut();
   };
 
   const themeButton = (

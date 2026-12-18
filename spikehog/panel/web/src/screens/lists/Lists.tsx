@@ -1,6 +1,7 @@
 import { Ban, Check, FileText, Plus, RefreshCw, ShieldAlert, ShieldCheck, Trash2 } from 'lucide-preact';
 import { useEffect, useState } from 'preact/hooks';
 
+import { ApiError } from '../../api/client';
 import { getLists, refreshLists } from '../../api/lists';
 import type { ListGroup, Lists as ListsData } from '../../api/lists';
 import { listRules, removeRule, setRule } from '../../api/rules';
@@ -8,6 +9,7 @@ import type { Rule, RuleAction } from '../../api/rules';
 import { ago, num, shortDate } from '../../lib/format';
 import { groupDescription, groupTitle, threatsGroup } from '../../lib/groups';
 import { plural } from '../../lib/plural';
+import { useInFlight } from '../../lib/useInFlight';
 import { useLoad } from '../../lib/useLoad';
 import { Alert } from '../../ui/Alert';
 import { Badge } from '../../ui/Badge';
@@ -159,6 +161,7 @@ function MyRules() {
   const [input, setInput] = useState('');
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
+  const removing = useInFlight();
   const applying = state.kind === 'ok' && state.data.applying;
 
   useEffect(() => {
@@ -208,6 +211,8 @@ function MyRules() {
     }
   };
 
+  const ruleKey = (r: Rule) => `${r.action}:${r.domain}`;
+
   const remove = async (r: Rule) => {
     try {
       const change = await removeRule(r.domain, r.action);
@@ -225,6 +230,12 @@ function MyRules() {
         },
       });
     } catch (err) {
+      // removed already, from another tab or an assistant: the list just catches up
+      if (err instanceof ApiError && err.code === 'rule_not_found') {
+        reload();
+
+        return;
+      }
       showToast({ tone: 'error', text: ruleErrorText(err) });
     }
   };
@@ -312,7 +323,13 @@ function MyRules() {
                   <FileText size={16} />
                 </span>
               ) : (
-                <button type="button" class="icon-button" aria-label={`Видалити ${r.domain}`} onClick={() => void remove(r)}>
+                <button
+                  type="button"
+                  class="icon-button"
+                  aria-label={`Видалити ${r.domain}`}
+                  disabled={removing.has(ruleKey(r))}
+                  onClick={() => void removing.run(ruleKey(r), () => remove(r))}
+                >
                   <Trash2 size={16} />
                 </button>
               )}

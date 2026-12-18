@@ -36,6 +36,35 @@ export function timeOfDay(ms: number): string {
   return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
 }
 
+const dateTime = new Intl.DateTimeFormat('uk-UA', { dateStyle: 'medium', timeStyle: 'medium' });
+
+export interface EventTime {
+  /** For a row: 21:42:09 today, вчора 23:50 yesterday, 14 груд. 23:50 before that; local time. */
+  readonly short: string;
+  /** The whole local date and time: 18 груд. 2026 р., 23:50:12. */
+  readonly full: string;
+}
+
+/** When an event happened, short enough for a row; the day shows unless it is today (local days). */
+export function eventTime(ms: number, now: number): EventTime {
+  const d = new Date(ms);
+  const today = new Date(now);
+  const todayStart = new Date(today.getFullYear(), today.getMonth(), today.getDate()).getTime();
+  const yesterdayStart = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1).getTime();
+  const hm = `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+
+  let short: string;
+  if (ms >= todayStart) {
+    short = timeOfDay(ms);
+  } else if (ms >= yesterdayStart) {
+    short = `вчора ${hm}`;
+  } else {
+    short = `${shortDate(ms)} ${hm}`;
+  }
+
+  return { short, full: dateTime.format(ms) };
+}
+
 /** 21:00, local time. */
 export function hourLabel(ms: number): string {
   return `${pad(new Date(ms).getHours())}:00`;

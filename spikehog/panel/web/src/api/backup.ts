@@ -6,6 +6,9 @@ export const backupURL = '/api/backup';
 /** The panel refuses a larger backup; checked here too, to say so before sending it. */
 export const maxBackupBytes = 4 << 20;
 
+/** A restore rewrites rules, devices and settings, and a big file crosses a slow Wi-Fi: it may take longer. */
+const restoreTimeoutMs = 60_000;
+
 /** What a backup file holds, to say so before it is restored; null when it is not a spikehog backup. */
 export interface BackupSummary {
   readonly rules: number;
@@ -32,7 +35,7 @@ export interface RestoreResult {
 
 /** Restores a parsed backup file as it is; the panel checks every part before it writes any. */
 export async function restoreBackup(backup: unknown): Promise<RestoreResult> {
-  const o = asRecord(await request('POST', backupURL, backup));
+  const o = asRecord(await request('POST', backupURL, backup, { timeoutMs: restoreTimeoutMs }));
 
   return {
     rules: field(o, 'rules', isNumber),

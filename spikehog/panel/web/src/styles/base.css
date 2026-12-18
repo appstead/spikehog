@@ -123,6 +123,14 @@ code {
   font: 600 13px/1.4 var(--font-sans);
 }
 
+.field-hint {
+  margin: 0;
+  color: var(--color-text-muted);
+  font: var(--text-caption);
+  font-weight: 400;
+  line-height: 1.5;
+}
+
 .input {
   display: flex;
   align-items: center;
@@ -515,6 +523,11 @@ code {
 .protection-down {
   background: var(--color-status-blocked-soft);
   color: var(--color-status-blocked-text);
+}
+
+.protection-unknown {
+  background: var(--color-neutral-background);
+  color: var(--color-text-secondary);
 }
 
 .account {

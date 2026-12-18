@@ -44,7 +44,7 @@ describe('Devices', () => {
 
     expect(await screen.findByText('Збережено: «Телефон гостя».')).toBeTruthy();
     expect(calls.find((c) => c.key === 'PUT /api/devices')?.body).toEqual({
-      id: 'ffeeddccbbaa', name: 'Телефон гостя', kind: '', profile: 'standard',
+      id: 'ffeeddccbbaa', name: 'Телефон гостя',
     });
   });
 
@@ -78,7 +78,7 @@ describe('Devices', () => {
 
     expect(await screen.findByText(/Дитячий: блокує вміст 18\+/)).toBeTruthy();
     expect(calls.find((c) => c.key === 'PUT /api/devices')?.body).toEqual({
-      id: tablet.id, name: 'Планшет', kind: 'tablet', profile: 'kids',
+      id: tablet.id, profile: 'kids',
     });
   });
 
@@ -102,4 +102,56 @@ describe('Devices', () => {
     expect(location.pathname).toBe('/journal');
     expect(location.search).toBe('?client=192.168.0.131');
   });
+
+  it('sends only the new name on a rename, so a profile set elsewhere stays', async () => {
+    const calls = fakeApi({
+      'GET /api/devices': ok(devicesBody()),
+      'PUT /api/devices': ok({ id: tablet.id, applied: true }),
+    });
+    page();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Перейменувати «Планшет» (192.168.0.131)' }));
+    const form = screen.getByLabelText('Назва').closest('form');
+    if (form === null) {
+      throw new Error('no edit form');
+    }
+    fireEvent.input(within(form).getByLabelText('Назва'), { target: { value: 'Планшет доньки' } });
+    fireEvent.click(within(form).getByRole('button', { name: 'Зберегти' }));
+
+    expect(await screen.findByText('Збережено: «Планшет доньки».')).toBeTruthy();
+    const body = calls.find((c) => c.key === 'PUT /api/devices')?.body;
+    expect(body).toEqual({ id: tablet.id, name: 'Планшет доньки' });
+    expect(body).not.toHaveProperty('profile');
+  });
+
+  it('sends only the kind when only the kind changed', async () => {
+    const calls = fakeApi({
+      'GET /api/devices': ok(devicesBody()),
+      'PUT /api/devices': ok({ id: tablet.id, applied: true }),
+    });
+    page();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Перейменувати «Планшет» (192.168.0.131)' }));
+    const form = screen.getByLabelText('Тип').closest('form');
+    if (form === null) {
+      throw new Error('no edit form');
+    }
+    fireEvent.change(within(form).getByLabelText('Тип'), { target: { value: '' } });
+    fireEvent.click(within(form).getByRole('button', { name: 'Зберегти' }));
+
+    expect(await screen.findByText('Збережено: «Планшет».')).toBeTruthy();
+    expect(calls.find((c) => c.key === 'PUT /api/devices')?.body).toEqual({ id: tablet.id, kind: '' });
+  });
+
+  it('sends nothing when the edit changed nothing', async () => {
+    const calls = fakeApi({ 'GET /api/devices': ok(devicesBody()) });
+    page();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Перейменувати «Планшет» (192.168.0.131)' }));
+    fireEvent.click(within(screen.getByLabelText('Назва').closest('form') ?? document.body).getByRole('button', { name: 'Зберегти' }));
+
+    expect(screen.queryByLabelText('Тип')).toBeNull();
+    expect(calls.some((c) => c.key === 'PUT /api/devices')).toBe(false);
+  });
 });
+
