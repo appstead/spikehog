@@ -42,9 +42,11 @@ password, sessions, and the endpoints the web UI needs. It runs as its own proce
 
 ## Data and secrets
 
-- Panel state lives in `Config.PanelDir()` (`auth.json`, `rules.json`, `devices.json`, `settings.yml`,
-  `preferences.json` — the panel's own choices, which restart nothing), written with
+- Panel state lives in `Config.PanelDir()` (`auth.json`, `tokens.json`, `rules.json`, `devices.json`,
+  `settings.yml`, `preferences.json` — the panel's own choices, which restart nothing), written with
   `writeFileAtomic` and mode `0600`.
+- Access tokens for AI assistants (`tokens.go`) are stored as SHA-256 hashes; the secret is shown once,
+  in the `POST /api/tokens` answer. `reset-password` revokes them all.
 - The password is a bcrypt hash; it is never logged, echoed or returned. Session tokens are stored as
   SHA-256 hashes; cookies are `HttpOnly`, `SameSite=Strict`.
 - Login attempts go through `LoginLimiter`; keep it in front of any new password check.
