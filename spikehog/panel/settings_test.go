@@ -8,11 +8,13 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/miekg/dns"
 
+	"github.com/0xERR0R/blocky/config"
 	"github.com/0xERR0R/blocky/spikehog/blockyconf"
 )
 
@@ -136,6 +138,7 @@ func TestSettingsChangeIsSavedAndApplied(t *testing.T) {
 func TestSettingsCustomServers(t *testing.T) {
 	h := loggedIn(t)
 	h.withShippedConfig()
+	h.ops.settings.probe = func(context.Context, *config.Config) error { return nil } // tests have no internet
 
 	res, body := h.do(http.MethodPut, "/api/settings",
 		`{"provider":"custom","servers":[" 1.1.1.1 ","tcp-tls:dns.example.org:853"]}`)
@@ -351,5 +354,106 @@ func TestCheckWithoutDNS(t *testing.T) {
 	_, body := h.do(http.MethodGet, "/api/check", "")
 	if d, _ := body["dns"].(map[string]any); d["ok"] != false {
 		t.Errorf("dns = %v, want not answering", d)
+	}
+}
+
+// silentDNS is a UDP socket that takes queries and never answers, like a mistyped server address.
+func silentDNS(t *testing.T) string {
+	t.Helper()
+
+	var lc net.ListenConfig
+
+	pc, err := lc.ListenPacket(t.Context(), "udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = pc.Close() })
+
+	return pc.LocalAddr().String()
+}
+
+func TestSettingsRefuseCustomServersThatNeverAnswer(t *testing.T) {
+	h := loggedIn(t)
+	h.withShippedConfig()
+	h.ops.settings.probe = probeUpstreams(100 * time.Millisecond)
+
+	silent := silentDNS(t)
+
+	res, body := h.do(http.MethodPut, "/api/settings", `{"provider":"custom","servers":["`+silent+`"]}`)
+	expectStatus(t, res, http.StatusUnprocessableEntity)
+	if body["error"] != codeBadUpstream {
+		t.Fatalf("error = %v, want bad_upstream", body["error"])
+	}
+
+	if _, err := os.Stat(h.settingsPaths().Settings()); !os.IsNotExist(err) {
+		t.Fatalf("servers that never answer were saved: %v", err)
+	}
+
+	// one server that answers is enough
+	res, body = h.do(http.MethodPut, "/api/settings",
+		`{"provider":"custom","servers":["`+silent+`","`+answeringDNS(t)+`"]}`)
+	expectStatus(t, res, http.StatusOK)
+	if servers, _ := body["servers"].([]any); len(servers) != 2 {
+		t.Fatalf("servers = %v", body["servers"])
+	}
+}
+
+func TestMCPChangeSettingsRefusesServersThatNeverAnswer(t *testing.T) {
+	h := newHarness(t)
+	h.withShippedConfig()
+	h.ops.settings.probe = probeUpstreams(100 * time.Millisecond)
+	session := h.mcpClient(h.mcpManageToken())
+
+	res := callToolWith(t, session, "change_settings",
+		map[string]any{"provider": "custom", "servers": []string{silentDNS(t)}}, nil)
+	if !res.IsError || !strings.Contains(toolText(res), "none of the DNS servers answers") {
+		t.Fatalf("change_settings: %v %q", res.IsError, toolText(res))
+	}
+}
+
+func TestSettingsPresetsAreNotProbed(t *testing.T) {
+	h := loggedIn(t)
+	h.withShippedConfig()
+	h.ops.settings.probe = func(context.Context, *config.Config) error { return errNoUpstreamAnswers }
+
+	res, _ := h.do(http.MethodPut, "/api/settings", `{"provider":"google"}`)
+	expectStatus(t, res, http.StatusOK)
+}
+
+func TestSettingsReadsDoNotWriteToDisk(t *testing.T) {
+	h := loggedIn(t)
+	h.withShippedConfig()
+	check := h.settingsPaths().CheckDir()
+
+	res, _ := h.do(http.MethodGet, "/api/settings", "")
+	expectStatus(t, res, http.StatusOK)
+
+	if err := os.RemoveAll(check); err != nil {
+		t.Fatal(err)
+	}
+
+	for range 2 {
+		res, body := h.do(http.MethodGet, "/api/settings", "")
+		expectStatus(t, res, http.StatusOK)
+		if body["blockType"] != blockTypeZeroIP {
+			t.Fatalf("blockType = %v", body["blockType"])
+		}
+	}
+
+	if _, err := os.Stat(check); !os.IsNotExist(err) {
+		t.Fatalf("a read with unchanged files ran Blocky's loader in a scratch directory: %v", err)
+	}
+
+	// a file edited by hand is seen at once
+	p := h.settingsPaths()
+	if err := os.MkdirAll(filepath.Dir(p.Settings()), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p.Settings(), []byte("blocking:\n  blockType: nxDomain\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, body := h.do(http.MethodGet, "/api/settings", ""); body["blockType"] != blockTypeNXDomain {
+		t.Fatalf("after settings.yml changed: blockType = %v", body["blockType"])
 	}
 }
