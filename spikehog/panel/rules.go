@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/netip"
 	"net/url"
 	"os"
@@ -192,15 +193,10 @@ func (r *Rules) Set(domain string, action RuleAction) (rule Rule, replaced RuleA
 	}
 
 	sr := storedRule{Domain: domain, Action: action, AddedAt: r.now().UTC()}
+	before := maps.Clone(r.rules)
 	r.rules[domain] = sr
 
-	if err := r.save(); err != nil {
-		if exists {
-			r.rules[domain] = old
-		} else {
-			delete(r.rules, domain)
-		}
-
+	if err := r.saveOrRestore(before); err != nil {
 		return Rule{}, "", false, err
 	}
 
@@ -234,15 +230,10 @@ func (r *Rules) Remove(domain string, action RuleAction) error {
 		return ErrRuleNotFound
 	}
 
+	before := maps.Clone(r.rules)
 	delete(r.rules, domain)
 
-	if err := r.save(); err != nil {
-		r.rules[domain] = old
-
-		return err
-	}
-
-	return nil
+	return r.saveOrRestore(before)
 }
 
 // Stored returns the panel's own rules (not config/'s), by domain.
@@ -294,16 +285,10 @@ func (r *Rules) Replace(rules []Rule) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
-	old := r.rules
+	before := r.rules
 	r.rules = next
 
-	if err := r.save(); err != nil {
-		r.rules = old
-
-		return err
-	}
-
-	return nil
+	return r.saveOrRestore(before)
 }
 
 func (r *Rules) inConfigFile(domain string, action RuleAction) bool {
@@ -315,6 +300,23 @@ func (r *Rules) inConfigFile(domain string, action RuleAction) bool {
 	domains, err := readRuleFile(path, r.max)
 
 	return err == nil && slices.Contains(domains, domain)
+}
+
+// saveOrRestore saves r.rules. When that fails it puts before back and saves that again, so that neither
+// rules.json nor the rule files keep a change the caller reports as failed. Callers hold r.mu.
+func (r *Rules) saveOrRestore(before map[string]storedRule) error {
+	err := r.save()
+	if err == nil {
+		return nil
+	}
+
+	r.rules = before
+
+	if restoreErr := r.save(); restoreErr != nil {
+		return errors.Join(err, fmt.Errorf("restore the previous rules: %w", restoreErr))
+	}
+
+	return err
 }
 
 // save writes rules.json, the source of truth, then Blocky's files. Callers hold r.mu.
@@ -338,7 +340,8 @@ func (r *Rules) save() error {
 	return r.render()
 }
 
-// render writes the rule files from r.rules when their content changed, and records their version.
+// render writes the rule files from r.rules when their content changed, and records their version. It
+// writes every file it can even when one fails, so a restore after a failure leaves none half moved.
 // Callers hold r.mu (or own r, while loading).
 func (r *Rules) render() error {
 	content := map[RuleAction][]byte{}
@@ -360,6 +363,8 @@ func (r *Rules) render() error {
 		rulefile.ProfilesFile: r.profiles,
 	}
 
+	var errs []error
+
 	for name, data := range files {
 		path := filepath.Join(r.paths.Dir, name)
 
@@ -368,8 +373,12 @@ func (r *Rules) render() error {
 		}
 
 		if err := writeFileAtomic(path, data, ruleFileMode); err != nil {
-			return err
+			errs = append(errs, err)
 		}
+	}
+
+	if len(errs) > 0 {
+		return errors.Join(errs...)
 	}
 
 	r.version = rulefile.Version(content[ActionAllow], content[ActionBlock], r.profiles)
