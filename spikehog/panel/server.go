@@ -35,8 +35,10 @@ type Server struct {
 	tokens   *Tokens
 	sessions *Sessions
 	limiter  *LoginLimiter
-	prefs    *preferencesStore
-	ui       fs.FS
+	// mcpLimiter throttles wrong access tokens, apart from wrong passwords.
+	mcpLimiter *LoginLimiter
+	prefs      *preferencesStore
+	ui         fs.FS
 }
 
 // Deps are the parts the server is built from.
@@ -75,12 +77,13 @@ func NewServer(cfg Config, deps Deps) *Server {
 			applyWait:  applyWait,
 			log:        deps.Log,
 		},
-		auth:     deps.Auth,
-		tokens:   deps.Tokens,
-		sessions: NewSessions(cfg.SessionTTL),
-		limiter:  NewLoginLimiter(),
-		prefs:    newPreferencesStore(cfg.PanelDir()),
-		ui:       deps.UI,
+		auth:       deps.Auth,
+		tokens:     deps.Tokens,
+		sessions:   NewSessions(cfg.SessionTTL),
+		limiter:    NewLoginLimiter(),
+		mcpLimiter: NewLoginLimiter(),
+		prefs:      newPreferencesStore(cfg.PanelDir()),
+		ui:         deps.UI,
 	}
 }
 
@@ -134,6 +137,8 @@ func (s *Server) Handler() http.Handler {
 			writeError(w, http.StatusNotFound, "not_found", "no such endpoint")
 		})
 	})
+
+	r.With(noStore).Handle(mcpPath, s.mcpHandler())
 
 	r.Handle("/*", s.uiHandler())
 

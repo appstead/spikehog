@@ -1,6 +1,7 @@
 package panel
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"io"
@@ -30,6 +31,8 @@ type fakeBlocky struct {
 	refreshFails bool
 	// restarting answers every request with an error, like a Blocky that is starting up.
 	restarting bool
+	// blockedNames are the names /api/query answers as blocked, with Blocky's reason.
+	blockedNames map[string]string
 }
 
 // paused is the duration Blocky was last disabled for; empty if never.
@@ -71,6 +74,8 @@ func (f *fakeBlocky) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		_, _ = w.Write([]byte(`{"summary":{"queries":42},"lists":{"denylist":{"ads":236632,"threats":0}}}`))
+	case "/api/query":
+		f.query(w, r)
 	case "/api/lists/refresh":
 		if r.Method != http.MethodPost {
 			http.Error(w, "POST only", http.StatusMethodNotAllowed)
@@ -86,6 +91,29 @@ func (f *fakeBlocky) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// query answers POST /api/query: a name in blockedNames is blocked, any other resolves.
+func (f *fakeBlocky) query(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Query string `json:"query"`
+		Type  string `json:"type"`
+	}
+	if r.Method != http.MethodPost || json.NewDecoder(r.Body).Decode(&body) != nil || body.Type != "A" {
+		http.Error(w, "bad query", http.StatusBadRequest)
+
+		return
+	}
+
+	res := QueryResult{Reason: "RESOLVED (https://dns.quad9.net/dns-query)", Response: "A (1.2.3.4)",
+		ResponseType: "RESOLVED", ReturnCode: "NOERROR"}
+	if reason, ok := f.blockedNames[strings.TrimSuffix(body.Query, ".")]; ok {
+		res = QueryResult{Reason: reason, Response: "A (0.0.0.0)", ResponseType: "BLOCKED", ReturnCode: "NOERROR"}
+	}
+
+	if err := json.NewEncoder(w).Encode(res); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+	}
+}
+
 type harness struct {
 	t       *testing.T
 	cfg     Config
@@ -96,6 +124,30 @@ type harness struct {
 	macs    *fakeNeighbours
 	// ops is the server's Ops, for tests that call the operations without HTTP.
 	ops *Ops
+	// tokens is the server's access tokens.
+	tokens *Tokens
+	// logs is what the server logged.
+	logs *logBuffer
+}
+
+// logBuffer collects log lines from the server's goroutines.
+type logBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (l *logBuffer) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	return l.buf.Write(p)
+}
+
+func (l *logBuffer) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	return l.buf.String()
 }
 
 // fakeNeighbours stands in for the host's neighbour table.
@@ -161,6 +213,7 @@ func newHarnessWith(t *testing.T, configure func(*Config)) *harness {
 	}
 
 	macs := &fakeNeighbours{}
+	logs := &logBuffer{}
 
 	tokens, err := LoadTokens(cfg.PanelDir(), slog.New(slog.DiscardHandler))
 	if err != nil {
@@ -176,7 +229,7 @@ func newHarnessWith(t *testing.T, configure func(*Config)) *harness {
 		Devices:    devices,
 		Neighbours: macs.read,
 		UI:         ui,
-		Log:        slog.New(slog.DiscardHandler),
+		Log:        slog.New(slog.NewTextHandler(logs, nil)),
 	})
 	s.applyWait = 300 * time.Millisecond
 	s.activity.ttl = 0 // tests change the query log between requests
@@ -186,7 +239,7 @@ func newHarnessWith(t *testing.T, configure func(*Config)) *harness {
 
 	jar, _ := cookiejar.New(nil)
 
-	return &harness{t: t, cfg: cfg, dataDir: cfg.DataDir, srv: srv, client: &http.Client{Jar: jar}, macs: macs, blocky: fb, ops: s.Ops}
+	return &harness{t: t, cfg: cfg, dataDir: cfg.DataDir, srv: srv, client: &http.Client{Jar: jar}, macs: macs, blocky: fb, ops: s.Ops, tokens: tokens, logs: logs}
 }
 
 // result is a finished response: the body is already read and closed.

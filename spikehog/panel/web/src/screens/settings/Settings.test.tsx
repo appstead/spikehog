@@ -36,6 +36,7 @@ const routes = () => ({
   'GET /api/system': ok(systemBody),
   'GET /api/session': session({ authenticated: true }),
   'GET /api/preferences': ok({ hideAddresses: false }),
+  'GET /api/tokens': ok({ tokens: [] }),
 });
 
 const backup = {

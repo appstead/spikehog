@@ -44,7 +44,7 @@ Run from the repository root.
 | compile | `go build ./... && go vet ./spikehog/...` |
 | test | `go test -race ./spikehog/...` · one test: `go test ./spikehog/panel -run TestLoginLockout` · Blocky code: `make test` |
 | web | `cd spikehog/panel/web && npm run check` (tsc, eslint, vitest) and `npm run build` |
-| shell | `sh -n spikehog/install.sh && shellcheck -s sh spikehog/install.sh` |
+| shell | `sh -n spikehog/install.sh && shellcheck -s sh spikehog/install.sh` (and `spikehog/integrations/**/*.sh`) |
 | build | `docker build -f spikehog/Dockerfile -t spikehog:dev .` |
 
 Upstream CI (`makefile.yml`) runs build, test, race, docker-build, e2e-test, goreleaser, lint and
@@ -72,6 +72,7 @@ spikehog/
   rulefile/            rule files shared by the panel (writes) and rulesresolver (reads)
   rulesresolver/       Blocky resolver for the panel's rules and device profiles, above blocking (server/server.go)
   neigh/               the host's neighbour table (IP → MAC, netlink), for the panel and rulesresolver
+  integrations/        for AI assistants: claude-code/skills/spikehog-install (SKILL.md + preflight.sh, POSIX sh)
   docs/                plans/ and audits/ of this fork
 .github/workflows/spikehog-image.yml   image build; every other workflow is Blocky's
 ```
@@ -82,7 +83,8 @@ spikehog/
   stay conflict-free. Details: `.claude/rules/fork.md`.
 - **Blocky's HTTP API is reached only through the panel.** It has no auth (anyone could switch blocking
   off), so it listens on localhost; every panel endpoint except `/healthz`, `/api/session`, `/api/setup`
-  and `/api/login` requires a session. Reference: `spikehog/panel/server.go`.
+  and `/api/login` requires a session; `/mcp` (for AI assistants) requires an access token instead, and
+  does not exist while no token does. Reference: `spikehog/panel/server.go`, `spikehog/panel/mcp.go`.
 - **DNS keeps working when the panel fails.** The panel is a separate process; nothing in the DNS path
   depends on it.
 - **`install.sh` stays POSIX `sh`.** It runs as `curl … | sh` on Alpine, Debian and NAS systems.

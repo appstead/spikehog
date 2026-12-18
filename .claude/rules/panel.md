@@ -14,6 +14,9 @@ password, sessions, and the endpoints the web UI needs. It runs as its own proce
 - JSON only, under `/api/`. Errors are `{"error": "<stable_code>", "message": "<English text>"}`; the UI
   branches on `error`, never on `message`, and shows its own Ukrainian text.
 - Every new endpoint goes inside the `requireSession` group unless it is part of logging in.
+- `/mcp` (`mcp.go`) is the one door without a session: an access token from `tokens.go` (bearer), wrong
+  tokens throttled by their own `LoginLimiter`, 404 while no token exists. Its tools call `Ops`, like the
+  handlers; a tool error the assistant reads goes through `toolError`, which keeps internals in the log.
 - Writes are `POST` (or `PUT`/`DELETE`) with `Content-Type: application/json`; `sameOriginWrites` relies
   on that for CSRF protection — never add a write that accepts form data or a `GET` that changes state.
 - Bodies are read with `readJSON` (size limit, unknown fields rejected). Validate ranges at the handler
