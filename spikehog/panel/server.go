@@ -90,7 +90,7 @@ func NewServer(cfg Config, deps Deps) *Server {
 // Handler returns the root HTTP handler.
 func (s *Server) Handler() http.Handler {
 	r := chi.NewRouter()
-	r.Use(securityHeaders)
+	r.Use(securityHeaders, s.checkHost)
 
 	r.Get("/healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("ok")) })
 
@@ -165,9 +165,32 @@ type passwordBody struct {
 	Password string `json:"password"`
 }
 
+type setupBody struct {
+	Password string `json:"password"`
+	// Code is the one-time setup code from the server's console (setup_code.go).
+	Code string `json:"code"`
+}
+
 func (s *Server) handleSetup(w http.ResponseWriter, r *http.Request) {
-	var body passwordBody
+	var body setupBody
 	if !readJSON(w, r, &body) {
+		return
+	}
+
+	if s.auth.IsSetUp() {
+		writeError(w, http.StatusConflict, "already_set_up", "password is already set")
+
+		return
+	}
+
+	addr := clientAddr(r)
+	if wait := s.limiter.Attempt(addr); wait > 0 {
+		writeLocked(w, wait)
+
+		return
+	}
+
+	if !s.checkSetupCode(w, addr, body.Code) {
 		return
 	}
 
@@ -186,8 +209,45 @@ func (s *Server) handleSetup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	s.limiter.Succeed(addr)
+	if err := removeSetupCode(s.cfg.PanelDir()); err != nil {
+		// the code no longer opens anything: setup refuses once a password exists
+		s.log.Error("Server.handleSetup: keeping a used setup code", "error", err)
+	}
+
 	s.log.Info("panel password set")
 	s.startSession(w, r, http.StatusCreated)
+}
+
+// checkSetupCode compares the code with the stored one and answers the request when they differ.
+func (s *Server) checkSetupCode(w http.ResponseWriter, addr, code string) bool {
+	stored, err := readSetupCode(s.cfg.PanelDir())
+	if err != nil {
+		s.serverError(w, "setup", err)
+
+		return false
+	}
+
+	if setupCodeMatches(stored, code) {
+		return true
+	}
+
+	left, lockedFor := s.limiter.Fail(addr)
+	s.log.Warn("Server.handleSetup: wrong setup code", "client", addr, "attemptsLeft", left)
+
+	if left == 0 {
+		writeLocked(w, lockedFor)
+
+		return false
+	}
+
+	writeJSON(w, http.StatusForbidden, loginError{
+		Error:        "bad_setup_code",
+		Message:      "wrong setup code; `spikehog-panel setup-code` on the server shows it",
+		AttemptsLeft: &left,
+	})
+
+	return false
 }
 
 type loginError struct {
@@ -200,12 +260,6 @@ type loginError struct {
 func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	addr := clientAddr(r)
 
-	if wait := s.limiter.Locked(addr); wait > 0 {
-		writeLocked(w, wait)
-
-		return
-	}
-
 	var body passwordBody
 	if !readJSON(w, r, &body) {
 		return
@@ -217,12 +271,18 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if wait := s.limiter.Attempt(addr); wait > 0 {
+		writeLocked(w, wait)
+
+		return
+	}
+
 	if !s.auth.Verify(body.Password) {
-		left := s.limiter.Fail(addr)
+		left, lockedFor := s.limiter.Fail(addr)
 		s.log.Warn("panel login failed", "client", addr, "attemptsLeft", left)
 
 		if left == 0 {
-			writeLocked(w, loginLockout)
+			writeLocked(w, lockedFor)
 
 			return
 		}
@@ -262,24 +322,24 @@ type changePasswordBody struct {
 func (s *Server) handlePassword(w http.ResponseWriter, r *http.Request) {
 	addr := clientAddr(r)
 
-	if wait := s.limiter.Locked(addr); wait > 0 {
-		writeLocked(w, wait)
-
-		return
-	}
-
 	var body changePasswordBody
 	if !readJSON(w, r, &body) {
 		return
 	}
 
+	if wait := s.limiter.Attempt(addr); wait > 0 {
+		writeLocked(w, wait)
+
+		return
+	}
+
 	switch err := s.auth.Change(body.Current, body.Next); {
 	case errors.Is(err, errWrongPassword):
-		left := s.limiter.Fail(addr)
+		left, lockedFor := s.limiter.Fail(addr)
 		s.log.Warn("panel password change: wrong current password", "client", addr, "attemptsLeft", left)
 
 		if left == 0 {
-			writeLocked(w, loginLockout)
+			writeLocked(w, lockedFor)
 
 			return
 		}

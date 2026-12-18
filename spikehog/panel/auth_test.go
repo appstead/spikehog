@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 )
@@ -98,35 +99,87 @@ func TestSessions(t *testing.T) {
 	}
 }
 
-func TestLoginLimiter(t *testing.T) {
-	now := time.Unix(1_000_000, 0)
-	l := NewLoginLimiter()
-	l.now = func() time.Time { return now }
-
-	for want := loginMaxFailures - 1; want > 0; want-- {
-		if got := l.Fail("10.0.0.5"); got != want {
-			t.Fatalf("attempts left %d, want %d", got, want)
-		}
+func TestAtMostTwoBcryptChecksRunAtOnce(t *testing.T) {
+	a, err := LoadAuth(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
 	}
-	if l.Locked("10.0.0.5") != 0 {
-		t.Fatal("must not be locked before the last failure")
-	}
-	if got := l.Fail("10.0.0.5"); got != 0 {
-		t.Fatalf("last failure must lock, got %d left", got)
-	}
-	if l.Locked("10.0.0.5") != loginLockout || l.Locked("10.0.0.6") != 0 {
-		t.Fatal("lockout must apply to that address only")
+	if err := a.Setup("correct horse battery"); err != nil {
+		t.Fatal(err)
 	}
 
-	now = now.Add(loginLockout)
-	if l.Locked("10.0.0.5") != 0 {
-		t.Fatal("lockout must end")
+	var (
+		mu            sync.Mutex
+		running, peak int
+		entered       = make(chan struct{}, 16)
+		release       = make(chan struct{})
+		callers       = 6
+		wg            sync.WaitGroup
+	)
+	a.compare = func(_, _ []byte) error {
+		mu.Lock()
+		running++
+		peak = max(peak, running)
+		mu.Unlock()
+
+		entered <- struct{}{}
+		<-release
+
+		mu.Lock()
+		running--
+		mu.Unlock()
+
+		return nil
 	}
-	if got := l.Fail("10.0.0.5"); got != loginMaxFailures-1 {
-		t.Fatalf("counter must restart after a lockout, got %d", got)
+
+	for range callers {
+		wg.Go(func() { a.Verify("correct horse battery") })
 	}
-	l.Succeed("10.0.0.5")
-	if got := l.Fail("10.0.0.5"); got != loginMaxFailures-1 {
-		t.Fatalf("success must reset the counter, got %d", got)
+
+	for range maxConcurrentBcrypt {
+		<-entered
+	}
+	// a third check would enter now if nothing held it back; the wait only bounds how long we look
+	select {
+	case <-entered:
+		t.Fatal("a third bcrypt check started while two were running")
+	case <-time.After(100 * time.Millisecond):
+	}
+
+	close(release)
+	wg.Wait()
+
+	if peak != maxConcurrentBcrypt {
+		t.Fatalf("peak concurrent bcrypt checks %d, want %d", peak, maxConcurrentBcrypt)
+	}
+	if len(entered) != callers-maxConcurrentBcrypt {
+		t.Fatalf("%d queued checks ran, want %d", len(entered), callers-maxConcurrentBcrypt)
+	}
+}
+
+func TestWriteFileAtomicReplacesTheFileWhole(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "state", "rules.json")
+
+	if err := writeFileAtomic(path, []byte(`{"v":1}`), secretFileMode); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeFileAtomic(path, []byte(`{"v":2}`), secretFileMode); err != nil {
+		t.Fatal(err)
+	}
+
+	raw, err := os.ReadFile(path)
+	if err != nil || string(raw) != `{"v":2}` {
+		t.Fatalf("content %q, %v; want the second write", raw, err)
+	}
+
+	info, err := os.Stat(path)
+	if err != nil || info.Mode().Perm() != secretFileMode {
+		t.Fatalf("mode %v, %v; want %v", info.Mode().Perm(), err, os.FileMode(secretFileMode))
+	}
+
+	entries, err := os.ReadDir(filepath.Dir(path))
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("directory holds %v, %v; want only the file, no temp files", entries, err)
 	}
 }

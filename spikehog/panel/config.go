@@ -6,6 +6,7 @@ package panel
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 )
 
@@ -33,19 +34,36 @@ type Config struct {
 	DNSAddr string
 	// SessionTTL is how long a login stays valid.
 	SessionTTL time.Duration
+	// AllowedHosts are host names the panel answers to besides IP addresses and local names
+	// (SPIKEHOG_PANEL_HOSTS, comma-separated, lower case); "*.example.com" allows its subdomains.
+	AllowedHosts []string
 }
 
 // ConfigFromEnv reads the configuration from environment variables, falling back
 // to the defaults used by the docker image.
 func ConfigFromEnv() Config {
 	return Config{
-		Listen:     envOr("SPIKEHOG_PANEL_LISTEN", defaultListen),
-		BlockyURL:  envOr("SPIKEHOG_BLOCKY_URL", defaultBlockyURL),
-		DataDir:    envOr("SPIKEHOG_DATA_DIR", defaultDataDir),
-		ConfigDir:  envOr("SPIKEHOG_CONFIG_DIR", defaultConfigDir),
-		DNSAddr:    envOr("SPIKEHOG_DNS_ADDR", defaultDNSAddr),
-		SessionTTL: defaultSessionTTL,
+		Listen:       envOr("SPIKEHOG_PANEL_LISTEN", defaultListen),
+		BlockyURL:    envOr("SPIKEHOG_BLOCKY_URL", defaultBlockyURL),
+		DataDir:      envOr("SPIKEHOG_DATA_DIR", defaultDataDir),
+		ConfigDir:    envOr("SPIKEHOG_CONFIG_DIR", defaultConfigDir),
+		DNSAddr:      envOr("SPIKEHOG_DNS_ADDR", defaultDNSAddr),
+		SessionTTL:   defaultSessionTTL,
+		AllowedHosts: parseHostList(os.Getenv("SPIKEHOG_PANEL_HOSTS")),
 	}
+}
+
+// parseHostList splits a comma-separated list of host names into lower-case names without a final dot.
+func parseHostList(raw string) []string {
+	var hosts []string
+
+	for entry := range strings.SplitSeq(raw, ",") {
+		if h := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(entry)), "."); h != "" {
+			hosts = append(hosts, h)
+		}
+	}
+
+	return hosts
 }
 
 // QueryLogPath is Blocky's SQLite query log (queryLog.target in config.yml).

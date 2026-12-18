@@ -280,7 +280,8 @@ func (h *harness) request(method, path, contentType, body string, header http.He
 	return res
 }
 
-// do sends a JSON request (or a bodyless GET).
+// do sends a JSON request (or a bodyless GET). A setup without a "code" gets the server's setup code, as
+// its owner would type it; tests of the code itself send their bodies with request.
 func (h *harness) do(method, path, body string) (result, map[string]any) {
 	h.t.Helper()
 
@@ -289,9 +290,39 @@ func (h *harness) do(method, path, body string) (result, map[string]any) {
 		contentType = "application/json"
 	}
 
+	if method == http.MethodPost && path == "/api/setup" {
+		body = h.withSetupCode(body)
+	}
+
 	res := h.request(method, path, contentType, body, nil)
 
 	return res, res.body
+}
+
+// withSetupCode adds the setup code `spikehog-panel serve` would have created to a setup body without one.
+func (h *harness) withSetupCode(body string) string {
+	h.t.Helper()
+
+	var fields map[string]any
+	if err := json.Unmarshal([]byte(body), &fields); err != nil {
+		return body
+	}
+	if _, ok := fields["code"]; ok {
+		return body
+	}
+
+	code, _, err := EnsureSetupCode(h.cfg.PanelDir())
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	fields["code"] = code
+
+	raw, err := json.Marshal(fields)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+
+	return string(raw)
 }
 
 func expectStatus(t *testing.T, res result, want int) {
@@ -511,7 +542,7 @@ func TestBlockyDown(t *testing.T) {
 	defer srv.Close()
 
 	jar, _ := cookiejar.New(nil)
-	h := &harness{t: t, srv: srv, client: &http.Client{Jar: jar}}
+	h := &harness{t: t, cfg: cfg, srv: srv, client: &http.Client{Jar: jar}}
 	h.do(http.MethodPost, "/api/setup", `{"password":"correct horse battery"}`)
 
 	resp, body := h.do(http.MethodGet, "/api/status", "")
@@ -593,4 +624,81 @@ func TestPreferences(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(h.cfg.PanelDir(), "settings.yml")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("a preference must not touch the DNS server's settings")
 	}
+}
+
+func TestSetupNeedsTheCodeFromTheServer(t *testing.T) {
+	h := newHarness(t)
+	code, _, err := EnsureSetupCode(h.cfg.PanelDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, body := range []string{
+		`{"password":"take over the panel"}`,
+		`{"password":"take over the panel","code":""}`,
+		`{"password":"take over the panel","code":"AAAAA-AAAAA"}`,
+	} {
+		res := h.request(http.MethodPost, "/api/setup", "application/json", body, nil)
+		expectStatus(t, res, http.StatusForbidden)
+		if res.body["error"] != "bad_setup_code" {
+			t.Fatalf("setup with %s: %v", body, res.body)
+		}
+	}
+
+	if _, err := os.Stat(filepath.Join(h.cfg.PanelDir(), authFileName)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("a refused setup must store no password: %v", err)
+	}
+	if _, body := h.do(http.MethodGet, "/api/session", ""); body["setupRequired"] != true {
+		t.Fatalf("after refused setups: %v", body)
+	}
+
+	typed := strings.ToLower(strings.ReplaceAll(code, "-", " "))
+	res := h.request(http.MethodPost, "/api/setup", "application/json",
+		`{"password":"correct horse battery","code":"`+typed+`"}`, nil)
+	expectStatus(t, res, http.StatusCreated)
+
+	if _, err := os.Stat(filepath.Join(h.cfg.PanelDir(), setupCodeFileName)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the setup code must be gone once used: %v", err)
+	}
+	res, _ = h.do(http.MethodGet, "/api/status", "")
+	expectStatus(t, res, http.StatusOK)
+}
+
+func TestSetupWithoutAStoredCodeIsRefused(t *testing.T) {
+	h := newHarness(t)
+
+	res := h.request(http.MethodPost, "/api/setup", "application/json", `{"password":"correct horse battery","code":""}`, nil)
+
+	expectStatus(t, res, http.StatusForbidden)
+	if res.body["error"] != "bad_setup_code" {
+		t.Fatalf("setup with no code on the server: %v", res.body)
+	}
+}
+
+func TestSetupCodeGuessingLocksTheClientOut(t *testing.T) {
+	h := newHarness(t)
+	code, _, err := EnsureSetupCode(h.cfg.PanelDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	wrong := `{"password":"correct horse battery","code":"AAAAA-AAAAA"}`
+
+	for want := loginMaxFailures - 1; want > 0; want-- {
+		res := h.request(http.MethodPost, "/api/setup", "application/json", wrong, nil)
+		expectStatus(t, res, http.StatusForbidden)
+		if res.body["attemptsLeft"] != float64(want) {
+			t.Fatalf("attemptsLeft %v, want %d", res.body["attemptsLeft"], want)
+		}
+	}
+
+	res := h.request(http.MethodPost, "/api/setup", "application/json", wrong, nil)
+	expectStatus(t, res, http.StatusTooManyRequests)
+	if res.body["error"] != "locked" || res.body["retryAfterSec"] != float64(60) || res.header.Get("Retry-After") != "60" {
+		t.Fatalf("lockout answer: %v %s", res.body, res.header.Get("Retry-After"))
+	}
+
+	// even the right code waits out the lockout
+	res = h.request(http.MethodPost, "/api/setup", "application/json",
+		`{"password":"correct horse battery","code":"`+code+`"}`, nil)
+	expectStatus(t, res, http.StatusTooManyRequests)
 }
