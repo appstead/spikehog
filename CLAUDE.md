@@ -44,7 +44,7 @@ Run from the repository root.
 | compile | `go build ./... && go vet ./spikehog/...` |
 | test | `go test -race ./spikehog/...` · one test: `go test ./spikehog/panel -run TestLoginLockout` · Blocky code: `make test` |
 | web | `cd spikehog/panel/web && npm run check` (tsc, eslint, vitest) and `npm run build` |
-| shell | `sh -n spikehog/install.sh && shellcheck -s sh spikehog/install.sh` |
+| shell | `sh -n spikehog/install.sh && shellcheck -s sh spikehog/install.sh` (and `spikehog/integrations/**/*.sh`) |
 | build | `docker build -f spikehog/Dockerfile -t spikehog:dev .` |
 
 Upstream CI (`makefile.yml`) runs build, test, race, docker-build, e2e-test, goreleaser, lint and
@@ -72,6 +72,7 @@ spikehog/
   rulefile/            rule files shared by the panel (writes) and rulesresolver (reads)
   rulesresolver/       Blocky resolver for the panel's rules and device profiles, above blocking (server/server.go)
   neigh/               the host's neighbour table (IP → MAC, netlink), for the panel and rulesresolver
+  integrations/        for AI assistants: claude-code/skills/spikehog-install (SKILL.md + preflight.sh, POSIX sh)
   docs/                plans/ and audits/ of this fork
 .github/workflows/spikehog-image.yml   image build; every other workflow is Blocky's
 ```

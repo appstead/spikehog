@@ -47,6 +47,12 @@ The installer:
 
 No Docker yet? `curl -fsSL https://get.docker.com | sh`.
 
+With [Claude Code](https://claude.com/claude-code): copy
+[`spikehog/integrations/claude-code/skills/spikehog-install/`](spikehog/integrations/claude-code/skills/spikehog-install)
+to `~/.claude/skills/` and ask it to install spikehog on `pi@192.168.0.42` (your machine's SSH address). It
+logs in with your SSH key, checks the machine, runs the installer once you agree, checks that DNS answers and
+walks you through the router; passwords stay with you.
+
 Or by hand: copy [`spikehog/docker-compose.yml`](spikehog/docker-compose.yml) and
 [`spikehog/config/`](spikehog/config) to a folder and run `docker compose up -d` there.
 
@@ -149,6 +155,7 @@ exception is a single entry in Blocky's resolver chain (`server/server.go`) for 
 | [`spikehog/Dockerfile`](spikehog/Dockerfile) | the image: the `spikehog`, `spikehog-dns` and `spikehog-panel` binaries, default config, `/app/data` for the query log, list cache and panel state |
 | [`spikehog/docker-compose.yml`](spikehog/docker-compose.yml) | DNS server and panel as two containers, host networking so the log shows each device's own address |
 | [`spikehog/install.sh`](spikehog/install.sh) | the installer |
+| [`spikehog/integrations/claude-code/`](spikehog/integrations/claude-code) | a Claude Code skill that installs spikehog on a machine over SSH |
 | [`.github/workflows/spikehog-image.yml`](.github/workflows/spikehog-image.yml) | multi-arch image to `ghcr.io/appstead/spikehog` |
 
 The panel's web UI: first-run wizard (password, router setup, check), overview, journal with allow/block in
