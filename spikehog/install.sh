@@ -347,7 +347,16 @@ install_files() {
   save_installer
 
   tz=$(cat /etc/timezone 2>/dev/null || readlink /etc/localtime 2>/dev/null | sed 's|.*/zoneinfo/||' || true)
-  printf 'SPIKEHOG_IMAGE=%s\nTZ=%s\n' "$SPIKEHOG_IMAGE" "${tz:-UTC}" | $SUDO tee "$SPIKEHOG_DIR/.env" > /dev/null
+  write_env "${tz:-UTC}"
+}
+
+# write_env <tz>: SPIKEHOG_IMAGE and TZ come from this install; every other line of an existing .env (such
+# as SPIKEHOG_PANEL_HOSTS) is the user's and is kept, so a reinstall or an update does not undo it.
+write_env() {
+  env_file="$SPIKEHOG_DIR/.env"
+  kept=$($SUDO cat "$env_file" 2> /dev/null | grep -v -e '^SPIKEHOG_IMAGE=' -e '^TZ=' || true)
+  { printf 'SPIKEHOG_IMAGE=%s\nTZ=%s\n' "$SPIKEHOG_IMAGE" "$1"; [ -z "$kept" ] || printf '%s\n' "$kept"; } \
+    | $SUDO tee "$env_file" > /dev/null
 }
 
 # A copy in the install directory, so `uninstall` works after `curl | sh`, which leaves no file behind.

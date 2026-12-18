@@ -203,7 +203,7 @@ other websites from reaching it through DNS rebinding. To open it by another nam
 ## Update and uninstall
 
 Update: run the installer again. It installs the release it comes with (files and image), and keeps
-your config and the data volume:
+your config, your own lines in `.env` (such as `SPIKEHOG_PANEL_HOSTS`) and the data volume:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/appstead/spikehog/main/spikehog/install.sh | sh
