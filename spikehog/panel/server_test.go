@@ -26,9 +26,11 @@ type fakeBlocky struct {
 	enabled   bool
 	pausedFor string
 	stats     bool
-	// refreshes counts list refreshes; refreshFails makes them fail.
+	// refreshes counts list refreshes; refreshFails makes them fail. A refresh waits for refreshGate, when
+	// set, to close: a download that takes a while.
 	refreshes    int
 	refreshFails bool
+	refreshGate  chan struct{}
 	// restarting answers every request with an error, like a Blocky that is starting up.
 	restarting bool
 	// blockedNames are the names /api/query answers as blocked, with Blocky's reason.
@@ -83,6 +85,14 @@ func (f *fakeBlocky) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		f.refreshes++
+		if gate := f.refreshGate; gate != nil {
+			f.mu.Unlock() // other calls go on while the lists download
+			select {
+			case <-gate:
+			case <-r.Context().Done():
+			}
+			f.mu.Lock()
+		}
 		if f.refreshFails {
 			http.Error(w, "download failed", http.StatusInternalServerError)
 		}
