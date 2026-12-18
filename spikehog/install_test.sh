@@ -75,6 +75,18 @@ lacks "public, no on the terminal" "$(public)" "rc=0"
 for v in 1.25.0 1.26.2 1.9.0; do compose_v1_too_old "$v" || fail "compose $v: want too old"; done
 for v in 1.27.0 1.29.2 2.20.3 v2.20.3 ''; do compose_v1_too_old "$v" && fail "compose $v: want accepted"; done
 
+# ---- write_env: the install's own keys are replaced, the user's lines are kept
+mkdir -p "$SPIKEHOG_DIR"
+printf 'SPIKEHOG_IMAGE=ghcr.io/appstead/spikehog:0.1.0\nTZ=UTC\nSPIKEHOG_PANEL_HOSTS=dns.example.net\n' > "$SPIKEHOG_DIR/.env"
+SPIKEHOG_IMAGE=ghcr.io/appstead/spikehog:0.2.0
+write_env Europe/Kyiv
+eq "write_env over an existing .env" \
+  "$(printf 'SPIKEHOG_IMAGE=ghcr.io/appstead/spikehog:0.2.0\nTZ=Europe/Kyiv\nSPIKEHOG_PANEL_HOSTS=dns.example.net')" \
+  "$(cat "$SPIKEHOG_DIR/.env")"
+rm -f "$SPIKEHOG_DIR/.env"
+write_env UTC
+eq "write_env without a .env" "$(printf 'SPIKEHOG_IMAGE=ghcr.io/appstead/spikehog:0.2.0\nTZ=UTC')" "$(cat "$SPIKEHOG_DIR/.env")"
+
 # ---- check_port: who holds the port
 run_check() { # run_check <port> <container>; prints output and "rc=N" and "resolved=N"
   ( check_port "$1" "$2" "test service"; echo "rc=$? resolved=$NEED_RESOLVED" ) 2>&1
