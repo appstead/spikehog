@@ -532,7 +532,7 @@ func validHostname(s string) bool {
 func RulesPathsFor(cfg Config) RulesPaths {
 	return RulesPaths{
 		State:        filepath.Join(cfg.PanelDir(), "rules.json"),
-		Dir:          filepath.Join(cfg.DataDir, "rules"),
+		Dir:          rulefile.DirIn(cfg.DataDir),
 		ConfigAllow:  filepath.Join(cfg.ConfigDir, "allowlist.txt"),
 		ConfigDeny:   filepath.Join(cfg.ConfigDir, "denylist.txt"),
 		BlockyConfig: filepath.Join(cfg.ConfigDir, "config.yml"),
