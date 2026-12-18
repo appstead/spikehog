@@ -27,26 +27,15 @@ const (
 		"frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
 )
 
-// Server is the panel's HTTP API plus the static web UI.
+// Server is the panel's HTTP API plus the static web UI: sessions, the password and HTTP on top of Ops.
 type Server struct {
-	cfg       Config
-	auth      *Auth
-	sessions  *Sessions
-	limiter   *LoginLimiter
-	blocky    *Blocky
-	queries   *QueryLog
-	rules     *Rules
-	devices   *Devices
-	activity  *activityCache
-	refresher *listRefresher
-	settings  *settingsStore
-	prefs     *preferencesStore
-	// neighbours maps IP addresses to MAC addresses (the host's neighbour table)
-	neighbours func() (map[string]string, error)
-	// applyWait is how long a rule change waits for Blocky to use it.
-	applyWait time.Duration
-	ui        fs.FS
-	log       *slog.Logger
+	*Ops
+
+	auth     *Auth
+	sessions *Sessions
+	limiter  *LoginLimiter
+	prefs    *preferencesStore
+	ui       fs.FS
 }
 
 // Deps are the parts the server is built from.
@@ -71,22 +60,24 @@ func NewServer(cfg Config, deps Deps) *Server {
 	}
 
 	return &Server{
-		cfg:        cfg,
-		auth:       deps.Auth,
-		sessions:   NewSessions(cfg.SessionTTL),
-		limiter:    NewLoginLimiter(),
-		blocky:     deps.Blocky,
-		queries:    deps.Queries,
-		rules:      deps.Rules,
-		devices:    deps.Devices,
-		activity:   &activityCache{ttl: activityTTL},
-		refresher:  &listRefresher{},
-		settings:   &settingsStore{paths: blockyconf.Paths{ConfigDir: cfg.ConfigDir, DataDir: cfg.DataDir}},
-		prefs:      newPreferencesStore(cfg.PanelDir()),
-		neighbours: neighbours,
-		applyWait:  applyWait,
-		ui:         deps.UI,
-		log:        deps.Log,
+		Ops: &Ops{
+			cfg:        cfg,
+			blocky:     deps.Blocky,
+			queries:    deps.Queries,
+			rules:      deps.Rules,
+			devices:    deps.Devices,
+			activity:   &activityCache{ttl: activityTTL},
+			refresher:  &listRefresher{},
+			settings:   &settingsStore{paths: blockyconf.Paths{ConfigDir: cfg.ConfigDir, DataDir: cfg.DataDir}},
+			neighbours: neighbours,
+			applyWait:  applyWait,
+			log:        deps.Log,
+		},
+		auth:     deps.Auth,
+		sessions: NewSessions(cfg.SessionTTL),
+		limiter:  NewLoginLimiter(),
+		prefs:    newPreferencesStore(cfg.PanelDir()),
+		ui:       deps.UI,
 	}
 }
 
@@ -353,15 +344,9 @@ func sessionToken(r *http.Request) string {
 
 // ---- protection status & pause
 
-type protectionStatus struct {
-	// Enabled is false while blocking is paused or switched off.
-	Enabled bool `json:"enabled"`
-	// ResumesInSec is set during a timed pause.
-	ResumesInSec int `json:"resumesInSec,omitempty"`
-}
-
 func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
-	s.writeStatus(w, r)
+	st, err := s.Status(r.Context())
+	s.writeStatus(w, st, err)
 }
 
 type pauseBody struct {
@@ -374,54 +359,40 @@ func (s *Server) handlePause(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	d := time.Duration(body.Minutes) * time.Minute
-	if d <= 0 || d > maxPause {
+	st, err := s.Pause(r.Context(), body.Minutes, clientAddr(r))
+	if errors.Is(err, ErrBadDuration) {
 		writeError(w, http.StatusUnprocessableEntity, "bad_duration", "minutes must be between 1 and 1440")
 
 		return
 	}
 
-	if err := s.blocky.Pause(r.Context(), d); err != nil {
-		s.blockyError(w, "pause", err)
-
-		return
-	}
-
-	s.log.Info("protection paused", "minutes", body.Minutes, "client", clientAddr(r))
-	s.writeStatus(w, r)
+	s.writeStatus(w, st, err)
 }
 
 func (s *Server) handleResume(w http.ResponseWriter, r *http.Request) {
-	if err := s.blocky.Resume(r.Context()); err != nil {
-		s.blockyError(w, "resume", err)
-
-		return
-	}
-
-	s.log.Info("protection resumed", "client", clientAddr(r))
-	s.writeStatus(w, r)
+	st, err := s.Resume(r.Context(), clientAddr(r))
+	s.writeStatus(w, st, err)
 }
 
-func (s *Server) writeStatus(w http.ResponseWriter, r *http.Request) {
-	st, err := s.blocky.Status(r.Context())
+func (s *Server) writeStatus(w http.ResponseWriter, st protectionStatus, err error) {
 	if err != nil {
-		s.blockyError(w, "status", err)
+		s.writeBlockyError(w, err)
 
 		return
 	}
 
-	writeJSON(w, http.StatusOK, protectionStatus{Enabled: st.Enabled, ResumesInSec: st.AutoEnableInSec})
+	writeJSON(w, http.StatusOK, st)
 }
 
 func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
-	raw, err := s.blocky.Stats(r.Context())
+	raw, err := s.Stats(r.Context())
 	if errors.Is(err, ErrStatsDisabled) {
 		writeError(w, http.StatusServiceUnavailable, "stats_disabled", "enable `statistics` in config.yml")
 
 		return
 	}
 	if err != nil {
-		s.blockyError(w, "stats", err)
+		s.writeBlockyError(w, err)
 
 		return
 	}
@@ -545,6 +516,17 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 func (s *Server) serverError(w http.ResponseWriter, what string, err error) {
 	s.log.Error("panel "+what+" failed", "error", err)
 	writeError(w, http.StatusInternalServerError, "internal", "internal error")
+}
+
+// writeBlockyError answers a failed Ops call that reached Blocky; anything else is an internal error.
+func (s *Server) writeBlockyError(w http.ResponseWriter, err error) {
+	if be, ok := errors.AsType[*BlockyError](err); ok {
+		s.blockyError(w, be.Op, be.Err)
+
+		return
+	}
+
+	s.serverError(w, "operation", err)
 }
 
 func (s *Server) blockyError(w http.ResponseWriter, what string, err error) {

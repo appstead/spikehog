@@ -87,7 +87,7 @@ func (l *listRefresher) start(
 
 // handleLists serves GET /api/lists: config.yml's denylist groups, their sizes and the refresh state.
 func (s *Server) handleLists(w http.ResponseWriter, r *http.Request) {
-	lc, err := ReadListConfig(s.rules.paths.BlockyConfig)
+	view, err := s.Lists(r.Context())
 	if err != nil {
 		s.log.Error("Server.handleLists: reading config.yml failed", "error", err)
 		writeError(w, http.StatusInternalServerError, "config_unreadable", "config.yml cannot be read")
@@ -95,35 +95,52 @@ func (s *Server) handleLists(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if p := s.panelRefreshPeriod(); p != nil {
-		lc.RefreshPeriod = *p
-	}
-
-	counts, err := s.blocky.ListCounts(r.Context())
-	if err != nil && !errors.Is(err, ErrStatsDisabled) {
-		s.log.Warn("Server.handleLists: list sizes unavailable", "error", err)
-	}
-
-	writeJSON(w, http.StatusOK, listsView{
-		Groups:           listGroups(lc, counts),
-		RefreshPeriodSec: int(max(lc.RefreshPeriod, 0) / time.Second),
-		Refresh:          s.refresher.State(),
-	})
+	writeJSON(w, http.StatusOK, view)
 }
 
 // handleRefreshLists serves POST /api/lists/refresh: Blocky downloads every list again, in the background.
 func (s *Server) handleRefreshLists(w http.ResponseWriter, r *http.Request) {
-	state := s.refresher.start(r.Context(), func(ctx context.Context) error {
-		err := s.blocky.RefreshLists(ctx)
+	writeJSON(w, http.StatusAccepted, s.RefreshLists(r.Context(), clientAddr(r)))
+}
+
+// Lists is config.yml's denylist groups, their sizes and the last refresh. The only error is an unreadable
+// config.yml; sizes are left out while Blocky cannot tell them.
+func (o *Ops) Lists(ctx context.Context) (listsView, error) {
+	lc, err := ReadListConfig(o.rules.paths.BlockyConfig)
+	if err != nil {
+		return listsView{}, err
+	}
+
+	if p := o.panelRefreshPeriod(); p != nil {
+		lc.RefreshPeriod = *p
+	}
+
+	counts, err := o.blocky.ListCounts(ctx)
+	if err != nil && !errors.Is(err, ErrStatsDisabled) {
+		o.log.Warn("Ops.Lists: list sizes unavailable", "error", err)
+	}
+
+	return listsView{
+		Groups:           listGroups(lc, counts),
+		RefreshPeriodSec: int(max(lc.RefreshPeriod, 0) / time.Second),
+		Refresh:          o.refresher.State(),
+	}, nil
+}
+
+// RefreshLists starts downloading every list again, unless a refresh is running, and returns at once.
+func (o *Ops) RefreshLists(ctx context.Context, actor string) RefreshState {
+	state := o.refresher.start(ctx, func(ctx context.Context) error {
+		err := o.blocky.RefreshLists(ctx)
 		if err != nil {
-			s.log.Error("Server.handleRefreshLists: list refresh failed", "error", err)
+			o.log.Error("Ops.RefreshLists: list refresh failed", "error", err)
 		}
 
 		return err
 	}, time.Now)
 
-	s.log.Info("lists refresh requested", "client", clientAddr(r))
-	writeJSON(w, http.StatusAccepted, state)
+	o.log.Info("lists refresh requested", "client", actor)
+
+	return state
 }
 
 func listGroups(lc ListConfig, counts ListCounts) []ListGroup {
@@ -164,10 +181,10 @@ func listGroups(lc ListConfig, counts ListCounts) []ListGroup {
 }
 
 // panelRefreshPeriod is the refresh period set in the panel's settings, which wins over config.yml's.
-func (s *Server) panelRefreshPeriod() *time.Duration {
-	raw, err := blockyconf.ReadSettings(s.settings.paths)
+func (o *Ops) panelRefreshPeriod() *time.Duration {
+	raw, err := blockyconf.ReadSettings(o.settings.paths)
 	if err != nil {
-		s.log.Warn("Server.panelRefreshPeriod: settings unreadable", "error", err)
+		o.log.Warn("Ops.panelRefreshPeriod: settings unreadable", "error", err)
 
 		return nil
 	}
