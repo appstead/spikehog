@@ -14,6 +14,7 @@ password, sessions, and the endpoints the web UI needs. It runs as its own proce
 - JSON only, under `/api/`. Errors are `{"error": "<stable_code>", "message": "<English text>"}`; the UI
   branches on `error`, never on `message`, and shows its own Ukrainian text.
 - Every new endpoint goes inside the `requireSession` group unless it is part of logging in.
+- `checkHost` (`hosts.go`) wraps every route but `/healthz`: keep new routes behind it.
 - `/mcp` (`mcp.go`) is the one door without a session: an access token from `tokens.go` (bearer), wrong
   tokens throttled by their own `LoginLimiter`, 404 while no token exists. Its tools call `Ops`, like the
   handlers; a tool error the assistant reads goes through `toolError`, which keeps internals in the log.
@@ -35,10 +36,13 @@ password, sessions, and the endpoints the web UI needs. It runs as its own proce
   Blocky's lists for a rule change.
 - Device profiles: `panel/devices.json` is the source of truth; `Rules.SetProfiles` writes
   `rules/profiles.txt` and joins it to the same version. MAC addresses come from `spikehog/neigh`
-  (`Deps.Neighbours` in tests).
+  (`Deps.Neighbours` in tests). `Ops.RunBackground` observes devices and syncs profiles once a minute;
+  `GET /api/devices` only reads. Every profile write goes through `Ops.syncProfiles`.
 - `config/` is mounted read-only; the panel never writes it. Settings Blocky reads at start go to
   `panel/settings.yml` (format and paths: `spikehog/blockyconf`), checked first with Blocky's own loader
-  (`loadBlockyConfig`); `spikehog-dns` restarts Blocky with them. Never make the panel restart Blocky
+  (`loadBlockyConfig`); custom upstreams must answer a test query first (`upstream_probe.go`: miekg/dns,
+  not Blocky's `resolver` package, which doubles the panel's memory). `spikehog-dns` restarts Blocky with
+  them. Never make the panel restart Blocky
   itself (no docker socket). `GET /api/lists` reads its denylist groups;
   a list refresh (`POST /api/lists/refresh`) runs in the background, one at a time, since Blocky answers
   only when every download is done.
@@ -46,13 +50,14 @@ password, sessions, and the endpoints the web UI needs. It runs as its own proce
 ## Data and secrets
 
 - Panel state lives in `Config.PanelDir()` (`auth.json`, `tokens.json`, `rules.json`, `devices.json`,
-  `settings.yml`, `preferences.json` — the panel's own choices, which restart nothing), written with
-  `writeFileAtomic` and mode `0600`.
+  `settings.yml`, `preferences.json` — the panel's own choices, which restart nothing; `setup-code` while
+  no password is set), written with `writeFileAtomic` (fsynced) and mode `0600`.
 - Access tokens for AI assistants (`tokens.go`) are stored as SHA-256 hashes; the secret is shown once,
   in the `POST /api/tokens` answer. `reset-password` revokes them all.
 - The password is a bcrypt hash; it is never logged, echoed or returned. Session tokens are stored as
   SHA-256 hashes; cookies are `HttpOnly`, `SameSite=Strict`.
-- Login attempts go through `LoginLimiter`; keep it in front of any new password check.
+- Password and setup-code checks go through `LoginLimiter.Attempt` (per client, IPv6 by /64, plus a
+  global cap); keep it in front of any new password check. bcrypt runs at most two at a time (`Auth`).
 
 ## Web UI
 

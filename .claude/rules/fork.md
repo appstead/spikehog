@@ -16,7 +16,11 @@ merge conflict, so the boundary below is strict.
   a bug that blocks spikehog): keep the edit as small as one call or one line, put the logic in a new
   file under `spikehog/`, and say in the reply that a Blocky file changed and why.
 - Blocky files spikehog edits today: `server/server.go` (one chain entry for `spikehog/rulesresolver`,
-  plus its import and the §4b notice). Keep this list current.
+  plus its import and the §4b notice); `go.mod` / `go.sum` (dependencies only: spikehog's own, such as
+  the MCP go-sdk, and indirect ones it promotes to direct). Keep this list current; check it with
+  `git diff --stat upstream/main...HEAD -- . ':!spikehog' ':!.claude'`.
+- That diff also shows Dependabot's version bumps in Blocky's workflows (and `actions.lock`), the renamed
+  `README.blocky.md`, and the files listed as spikehog's own above; none of them is a spikehog feature edit.
 - A fix to a bug in Blocky's own behaviour goes upstream as a PR too; say so to the user.
 - The Go module path stays `github.com/0xERR0R/blocky`; spikehog packages import as
   `github.com/0xERR0R/blocky/spikehog/...`.
