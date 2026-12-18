@@ -103,7 +103,7 @@ A three-step wizard starts:
 3. **Check**: waits until the blocklists are loaded, this device's queries reach spikehog and
    other devices show up. You can skip it: devices appear in the panel by themselves.
 
-<p align="center"><img src="spikehog/docs/assets/screens/setup.jpg" alt="The first-run wizard: setting the panel password" width="760"></p>
+<p align="center"><img src="spikehog/docs/assets/screens/setup.jpg" alt="The first-run wizard: the setup code and the panel password" width="760"></p>
 
 ## Point the network at it
 
