@@ -13,6 +13,7 @@ import { errorText } from '../../ui/errors';
 import { LoadError, PageHeader, Skeleton } from '../../ui/Page';
 import { Segmented } from '../../ui/Segmented';
 import { showToast } from '../../ui/toast';
+import { DevicesTransfer } from './DevicesTransfer';
 
 /** Devices come and go; the screen follows them this often. */
 const pollMs = 30_000;
@@ -94,7 +95,9 @@ export function Devices() {
       <PageHeader
         title="Пристрої"
         subtitle={`${num(counts.all)} ${plural(counts.all, 'пристрій', 'пристрої', 'пристроїв')} у мережі · ${num(counts.online)} зараз онлайн`}
-      />
+      >
+        <DevicesTransfer onImported={reload} />
+      </PageHeader>
 
       {newcomer !== undefined && (
         <NewDeviceBanner

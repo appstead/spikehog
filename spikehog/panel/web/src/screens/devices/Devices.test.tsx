@@ -1,10 +1,20 @@
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/preact';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { fakeApi } from '../../test/fakeApi';
-import { devicesBody, ok, stranger, tablet } from '../../test/fixtures';
+import { devicesBody, fail, ok, stranger, tablet } from '../../test/fixtures';
 import { Toasts } from '../../ui/toast';
 import { Devices } from './Devices';
+
+// jsdom has <dialog> but not its modal methods
+beforeAll(() => {
+  HTMLDialogElement.prototype.showModal = function showModal(this: HTMLDialogElement) {
+    this.setAttribute('open', '');
+  };
+  HTMLDialogElement.prototype.close = function close(this: HTMLDialogElement) {
+    this.removeAttribute('open');
+  };
+});
 
 afterEach(() => {
   cleanup();
@@ -153,5 +163,104 @@ describe('Devices', () => {
     expect(screen.queryByLabelText('Тип')).toBeNull();
     expect(calls.some((c) => c.key === 'PUT /api/devices')).toBe(false);
   });
-});
+  describe('export and import', () => {
+    const devicesFile = {
+      format: 'spikehog-devices',
+      version: 1,
+      devices: [
+        { mac: '3c:28:6d:11:22:b0', name: 'Планшет', profile: 'kids' },
+        { mac: '54:dd:4f:00:00:36', name: 'Galaxy S25+' },
+        { addresses: { '192.168.0.167': '2026-12-19T20:00:00Z' }, name: 'Samsung AU8000' },
+      ],
+    };
 
+    const chooseFile = (content: string) => {
+      const input = document.querySelector<HTMLInputElement>('input[type=file]');
+      if (input === null) {
+        throw new Error('no file input');
+      }
+      fireEvent.change(input, { target: { files: [new File([content], 'devices.json', { type: 'application/json' })] } });
+    };
+
+    it('exports the devices as a download', async () => {
+      fakeApi({ 'GET /api/devices': ok(devicesBody()) });
+      page();
+
+      const link = await screen.findByRole('link', { name: 'Експорт' });
+      expect(link.getAttribute('href')).toBe('/api/devices/export');
+      expect(link.hasAttribute('download')).toBe(true);
+    });
+
+    it('imports a devices file once it is confirmed, says what changed and shows the new names', async () => {
+      const calls = fakeApi({
+        'GET /api/devices': ok(devicesBody()),
+        'POST /api/devices/import': ok({ added: 1, updated: 2 }),
+      });
+      page();
+      await screen.findByRole('button', { name: 'Імпорт' });
+
+      chooseFile(JSON.stringify(devicesFile));
+
+      const dialog = await screen.findByRole('dialog', { name: 'Імпортувати пристрої?' });
+      expect(within(dialog).getByText(/У файлі 3 пристрої/)).toBeTruthy();
+      expect(within(dialog).getByText(/Правила й налаштування не зміняться/)).toBeTruthy();
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Імпортувати' }));
+
+      expect(await screen.findByText('Пристрої імпортовано: оновлено 2, додано 1.')).toBeTruthy();
+      expect(calls.find((c) => c.key === 'POST /api/devices/import')?.body).toEqual(devicesFile);
+      expect(calls.filter((c) => c.key === 'GET /api/devices').length).toBeGreaterThan(1);
+      expect(screen.queryByRole('dialog')).toBeNull();
+    });
+
+    it('takes a full backup too, sending it for its devices', async () => {
+      const calls = fakeApi({
+        'GET /api/devices': ok(devicesBody()),
+        'POST /api/devices/import': ok({ added: 0, updated: 1 }),
+      });
+      page();
+      await screen.findByRole('button', { name: 'Імпорт' });
+
+      const backup = {
+        format: 'spikehog-backup',
+        version: 1,
+        rules: [{ domain: 'ads.example', action: 'block' }],
+        devices: [devicesFile.devices[0]],
+      };
+      chooseFile(JSON.stringify(backup));
+
+      const dialog = await screen.findByRole('dialog', { name: 'Імпортувати пристрої?' });
+      expect(within(dialog).getByText(/У файлі 1 пристрій/)).toBeTruthy();
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Імпортувати' }));
+
+      expect(await screen.findByText('Пристрої імпортовано: оновлено 1, додано 0.')).toBeTruthy();
+      expect(calls.some((c) => c.key === 'POST /api/backup')).toBe(false);
+    });
+
+    it('refuses a file that is no devices file, or one without devices, without sending it', async () => {
+      const calls = fakeApi({ 'GET /api/devices': ok(devicesBody()) });
+      page();
+      await screen.findByRole('button', { name: 'Імпорт' });
+
+      chooseFile('{"devices": []}');
+      expect(await screen.findByText(/Це не файл пристроїв spikehog/)).toBeTruthy();
+
+      chooseFile(JSON.stringify({ ...devicesFile, devices: [] }));
+      expect(await screen.findByText('У цьому файлі немає пристроїв.')).toBeTruthy();
+
+      expect(screen.queryByRole('dialog')).toBeNull();
+      expect(calls.some((c) => c.key === 'POST /api/devices/import')).toBe(false);
+    });
+
+    it('says why the panel refused the file and keeps the question open', async () => {
+      fakeApi({ 'GET /api/devices': ok(devicesBody()), 'POST /api/devices/import': fail(422, 'bad_devices') });
+      page();
+      await screen.findByRole('button', { name: 'Імпорт' });
+
+      chooseFile(JSON.stringify(devicesFile));
+      fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Імпортувати' }));
+
+      expect(await screen.findByText(/Цей файл не вдалося імпортувати/)).toBeTruthy();
+      expect(screen.getByRole('dialog')).toBeTruthy();
+    });
+  });
+});

@@ -536,10 +536,10 @@ func (d *Devices) Customized() []BackupDevice {
 
 // Import applies the settings of backup devices: to the device with the same MAC address (a device known
 // by its address only: the same address), else to a new device. Other devices keep theirs. Nothing
-// changes when a device is invalid or the file cannot be written.
-func (d *Devices) Import(in []BackupDevice) error {
+// changes when a device is invalid or the file cannot be written. It returns how many devices were new.
+func (d *Devices) Import(in []BackupDevice) (int, error) {
 	if len(in) > d.max {
-		return fmt.Errorf("at most %d devices", d.max)
+		return 0, fmt.Errorf("at most %d devices", d.max)
 	}
 
 	devs := make([]storedDevice, 0, len(in))
@@ -547,7 +547,7 @@ func (d *Devices) Import(in []BackupDevice) error {
 	for _, b := range in {
 		dev, err := b.stored()
 		if err != nil {
-			return err
+			return 0, err
 		}
 
 		devs = append(devs, dev)
@@ -558,11 +558,18 @@ func (d *Devices) Import(in []BackupDevice) error {
 
 	old, oldSaved := d.cloneAll(), maps.Clone(d.saved)
 
+	added := 0
+
 	for i := range devs {
-		if err := d.importOne(&devs[i]); err != nil {
+		isNew, err := d.importOne(&devs[i])
+		if err != nil {
 			d.devices, d.saved = old, oldSaved
 
-			return err
+			return 0, err
+		}
+
+		if isNew {
+			added++
 		}
 	}
 
@@ -571,10 +578,10 @@ func (d *Devices) Import(in []BackupDevice) error {
 	if err := d.save(); err != nil {
 		d.devices, d.saved = old, oldSaved
 
-		return err
+		return 0, err
 	}
 
-	return nil
+	return added, nil
 }
 
 // stored validates b and returns it as a device without an ID.
@@ -618,8 +625,8 @@ func (b BackupDevice) stored() (storedDevice, error) {
 	return dev, nil
 }
 
-// importOne gives dev's settings to the device it is, or adds it. Callers hold d.mu.
-func (d *Devices) importOne(dev *storedDevice) error {
+// importOne gives dev's settings to the device it is, or adds it and reports so. Callers hold d.mu.
+func (d *Devices) importOne(dev *storedDevice) (bool, error) {
 	same := d.byMAC(dev.MAC)
 
 	if dev.MAC == "" {
@@ -635,19 +642,19 @@ func (d *Devices) importOne(dev *storedDevice) error {
 	if same != nil {
 		same.Name, same.Kind, same.Profile = dev.Name, dev.Kind, dev.Profile
 
-		return nil
+		return false, nil
 	}
 
 	id, err := newDeviceID()
 	if err != nil {
-		return err
+		return false, err
 	}
 
 	dev.ID = id
 	d.devices[id] = dev
 	d.saved[id] = dev.LastSeen
 
-	return nil
+	return true, nil
 }
 
 // cloneAll copies every device, for a rollback. Callers hold d.mu.
