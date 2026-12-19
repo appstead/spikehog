@@ -650,8 +650,9 @@ func (d *Devices) owners() map[string]*storedDevice {
 	return out
 }
 
-// ProfileEntries lists the clients rulesresolver gives a non-standard profile: a device by its MAC
-// address, or by the addresses it owns when its MAC address is unknown.
+// ProfileEntries lists the clients rulesresolver gives a non-standard profile: a device by its MAC address
+// and by the addresses it owns. The DNS server often lacks a client's MAC address (its own host, or a
+// neighbour entry that expired), and a kids device must not go unfiltered then.
 func (d *Devices) ProfileEntries() []rulefile.ProfileEntry {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -659,7 +660,7 @@ func (d *Devices) ProfileEntries() []rulefile.ProfileEntry {
 	var out []rulefile.ProfileEntry
 
 	for addr, dev := range d.owners() {
-		if dev.profile() == ProfileKids && dev.MAC == "" {
+		if dev.profile() == ProfileKids {
 			out = append(out, rulefile.ProfileEntry{Profile: rulefile.ProfileKids, Client: addr})
 		}
 	}

@@ -178,9 +178,29 @@ func TestProfileEntries(t *testing.T) {
 	update(t, d, idAt(t, d, "192.168.0.10"), DeviceSettings{Profile: ProfileKids})
 	update(t, d, idAt(t, d, "192.168.0.20"), DeviceSettings{Profile: ProfileKids})
 
-	want := []rulefile.ProfileEntry{{Profile: rulefile.ProfileKids, Client: "192.168.0.20"}, {Profile: rulefile.ProfileKids, Client: macA}}
+	kids := func(client string) rulefile.ProfileEntry {
+		return rulefile.ProfileEntry{Profile: rulefile.ProfileKids, Client: client}
+	}
+	// by address too: the DNS server does not always know the client's MAC address
+	want := []rulefile.ProfileEntry{kids("192.168.0.10"), kids("192.168.0.20"), kids(v6A), kids(macA)}
 	if got := d.ProfileEntries(); !slices.Equal(got, want) {
-		t.Fatalf("by MAC when known, else by address: got %v, want %v", got, want)
+		t.Fatalf("by MAC and by the addresses the device owns: got %v, want %v", got, want)
+	}
+}
+
+func TestAKidsDeviceIsFilteredWhenTheDNSServerCannotSeeItsMAC(t *testing.T) {
+	d, _ := testDevices(t)
+
+	observe(t, d, seen("192.168.0.10", macA, 0))
+	update(t, d, idAt(t, d, "192.168.0.10"), DeviceSettings{Profile: ProfileKids})
+
+	// what the DNS server reads; its neighbour table has no entry for the client's next query
+	profiles := rulefile.ParseProfiles(rulefile.RenderProfiles(d.ProfileEntries()))
+	if got := profiles.For("", "192.168.0.10"); got != rulefile.ProfileKids {
+		t.Fatalf("a query without a known MAC address got profile %q, want kids", got)
+	}
+	if got := profiles.For(macA, "192.168.0.99"); got != rulefile.ProfileKids {
+		t.Fatalf("by MAC on a new address: got %q, want kids", got)
 	}
 }
 
@@ -512,7 +532,9 @@ func TestDeviceRenameWithoutProfileKeepsKids(t *testing.T) {
 		t.Fatalf("a rename must keep the profile: %v", body)
 	}
 
-	if got := h.ops.devices.ProfileEntries(); len(got) != 1 || got[0].Client != macA {
+	if got := h.ops.devices.ProfileEntries(); !slices.ContainsFunc(got, func(e rulefile.ProfileEntry) bool {
+		return e.Client == macA && e.Profile == rulefile.ProfileKids
+	}) {
 		t.Fatalf("profiles after the rename: %v", got)
 	}
 }
