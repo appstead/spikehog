@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- spikehog's DNS server: spikehog-dns runs Blocky and restarts it when the panel's settings change. -->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>io.github.appstead.spikehog.dns</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/opt/spikehog/bin/spikehog-dns</string>
+  </array>
+  <!-- macOS lets any user listen on port 53, so the server needs no root -->
+  <key>UserName</key>
+  <string>_spikehog</string>
+  <key>GroupName</key>
+  <string>_spikehog</string>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <true/>
+  <key>ThrottleInterval</key>
+  <integer>5</integer>
+  <!-- launchd's default of 256 open files is too few for a DNS server's sockets and list downloads -->
+  <key>SoftResourceLimits</key>
+  <dict>
+    <key>NumberOfFiles</key>
+    <integer>8192</integer>
+  </dict>
+  <key>HardResourceLimits</key>
+  <dict>
+    <key>NumberOfFiles</key>
+    <integer>8192</integer>
+  </dict>
+  <key>StandardOutPath</key>
+  <string>/Library/Logs/spikehog/dns.log</string>
+  <key>StandardErrorPath</key>
+  <string>/Library/Logs/spikehog/dns.log</string>
+</dict>
+</plist>

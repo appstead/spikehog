@@ -1,6 +1,7 @@
 #!/bin/sh
 # spikehog installer — runs spikehog in Docker on a Linux machine in your home network
-# (Raspberry Pi, mini-PC, old laptop, NAS).
+# (Raspberry Pi, mini-PC, old laptop, NAS). On macOS it hands over to macos/install.sh, which runs
+# spikehog natively.
 #
 #   curl -fsSL https://raw.githubusercontent.com/appstead/spikehog/main/spikehog/install.sh | sh
 #   sh /opt/spikehog/install.sh uninstall [--purge]
@@ -13,7 +14,7 @@
 #   SPIKEHOG_SRC    local spikehog/ folder to copy files from instead of downloading
 #   SPIKEHOG_YES=1  answer "yes" to every question (non-interactive)
 #   SPIKEHOG_ALLOW_PUBLIC=1  install even when this machine's address is not a home-network one
-#   SPIKEHOG_FORCE=1  skip the "Linux only" check (testing only)
+#   SPIKEHOG_FORCE=1  skip the "Linux only" check and use Docker on macOS too (testing only)
 
 set -eu
 
@@ -93,7 +94,7 @@ check_platform() {
     if [ "$SPIKEHOG_FORCE" = 1 ]; then
       warn "$os is not supported for real use: Docker runs in a VM there, so every device shows up as one IP. Continuing (SPIKEHOG_FORCE=1)."
     else
-      die "spikehog runs on a Linux host (Raspberry Pi, mini-PC, NAS, server). On $os Docker runs inside a VM, which hides each device's IP; use SPIKEHOG_FORCE=1 only to try it out."
+      die "spikehog runs on a Linux host (Raspberry Pi, mini-PC, NAS, server) or on macOS. On $os Docker runs inside a VM, which hides each device's IP; use SPIKEHOG_FORCE=1 only to try it out."
     fi
   fi
 
@@ -458,6 +459,25 @@ ${B}Manage${N} (in ${SPIKEHOG_DIR}):
 EOF
 }
 
+# ---------- macOS
+
+# macos_installer <args>: runs macos/install.sh from the same release, with this release's version.
+macos_installer() {
+  info "macOS: spikehog runs natively here (launchd services, no Docker)"
+  dir=$(mktemp -d)
+  if [ -n "$SPIKEHOG_SRC" ]; then
+    cp "$SPIKEHOG_SRC/macos/install.sh" "$dir/install.sh" || die "could not copy $SPIKEHOG_SRC/macos/install.sh"
+  else
+    curl -fsSL --connect-timeout 15 --max-time 120 -o "$dir/install.sh" "$RAW_BASE/macos/install.sh" \
+      || die "could not download $RAW_BASE/macos/install.sh"
+  fi
+  status=0
+  SPIKEHOG_VERSION=$SPIKEHOG_VERSION SPIKEHOG_YES=$SPIKEHOG_YES SPIKEHOG_ALLOW_PUBLIC=$SPIKEHOG_ALLOW_PUBLIC \
+    sh "$dir/install.sh" "$@" || status=$?
+  rm -rf "$dir"
+  exit "$status"
+}
+
 # ---------- uninstall
 
 uninstall() {
@@ -496,6 +516,9 @@ uninstall() {
 
 # install_test.sh sources this file for its functions; it sets SPIKEHOG_INSTALL_SOURCED=1.
 if [ "${SPIKEHOG_INSTALL_SOURCED:-0}" != 1 ]; then
+  if [ "$(uname -s)" = Darwin ] && [ "$SPIKEHOG_FORCE" != 1 ]; then
+    macos_installer "$@"
+  fi
   case ${1:-install} in
     install)
       check_platform
