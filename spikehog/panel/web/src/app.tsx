@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from 'preact/hooks';
 import { onUnauthorized } from './api/client';
 import { getSession } from './api/session';
 import type { Session } from './api/session';
+import { PlatformContext } from './lib/platform';
 import { navigate, useRoute } from './lib/router';
 import type { Route } from './lib/router';
 import { Login } from './screens/Login';
@@ -63,6 +64,20 @@ export function App() {
       break;
   }
 
+  return (
+    <PlatformContext.Provider value={state.session.platform}>
+      <Screens state={state} route={route} load={load} />
+    </PlatformContext.Provider>
+  );
+}
+
+type ScreensProps = {
+  readonly state: Extract<State, { kind: 'ready' }>;
+  readonly route: Route;
+  readonly load: (notice?: string) => Promise<void>;
+};
+
+function Screens({ state, route, load }: ScreensProps) {
   const { session } = state;
 
   if (session.setupRequired) {

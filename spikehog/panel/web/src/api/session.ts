@@ -1,9 +1,12 @@
-import { ApiError, asRecord, field, isBool, isNumber, optionalNumber, request } from './client';
+import { platforms } from '../lib/platform';
+import type { Platform } from '../lib/platform';
+import { ApiError, asRecord, field, isBool, isNumber, oneOf, optionalNumber, request } from './client';
 
 export interface Session {
   readonly setupRequired: boolean;
   readonly authenticated: boolean;
   readonly minPasswordLength: number;
+  readonly platform: Platform;
 }
 
 export function parseSession(v: unknown): Session {
@@ -13,6 +16,7 @@ export function parseSession(v: unknown): Session {
     setupRequired: o.setupRequired === undefined ? false : field(o, 'setupRequired', isBool),
     authenticated: field(o, 'authenticated', isBool),
     minPasswordLength: field(o, 'minPasswordLength', isNumber),
+    platform: field(o, 'platform', oneOf(platforms)),
   };
 }
 

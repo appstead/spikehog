@@ -7,4 +7,6 @@ const (
 	ConfigDir = "/app/config"
 	// DataDir is the data volume Blocky and the panel share.
 	DataDir = "/app/data"
+	// Platform tells the web UI which commands run spikehog's maintenance here.
+	Platform = "docker"
 )

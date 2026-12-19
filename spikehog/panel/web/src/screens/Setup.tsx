@@ -4,6 +4,7 @@ import { useState } from 'preact/hooks';
 import { ApiError, optionalNumber } from '../api/client';
 import { setup } from '../api/session';
 import { passwordProblem, passwordStrength, strengthLabel } from '../lib/password';
+import { useCommands } from '../lib/platform';
 import { clock } from '../lib/plural';
 import type { PasswordProblem } from '../lib/password';
 import { Alert } from '../ui/Alert';
@@ -52,6 +53,7 @@ function failureProblem(err: unknown, minPasswordLength: number): Problem {
 }
 
 export function Setup({ minPasswordLength, onDone, onAlreadySetUp }: SetupProps) {
+  const commands = useCommands();
   const [code, setCode] = useState('');
   const [password, setPassword] = useState('');
   const [repeat, setRepeat] = useState('');
@@ -130,7 +132,7 @@ export function Setup({ minPasswordLength, onDone, onAlreadySetUp }: SetupProps)
           </div>
           <p class="field-hint" id="setup-code-hint">
             Його показав інсталятор. Загубили — виконайте на сервері:{' '}
-            <code>docker exec spikehog-panel /app/spikehog-panel setup-code</code>
+            <code>{commands.setupCode}</code>
           </p>
         </div>
 
