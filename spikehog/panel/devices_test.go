@@ -255,6 +255,53 @@ func TestDeviceSettingsAreValidated(t *testing.T) {
 	}
 }
 
+func TestDevicesLeaveOutTheMachineSpikehogRunsOn(t *testing.T) {
+	d, _ := testDevices(t)
+
+	observe(t, d, seen("127.0.0.1", "", 0), seen("::1", "", 0), seen("::ffff:127.0.0.1", "", 0),
+		seen("192.168.0.10", macA, 0))
+
+	if dev := only(t, d); dev.MAC != macA {
+		t.Fatalf("want the network's device alone, got %+v", dev)
+	}
+}
+
+func TestDevicesForgetALoopbackDeviceAnOlderVersionRecorded(t *testing.T) {
+	dir := t.TempDir()
+	at := t0.Format(time.RFC3339)
+	file := `{"version":1,"devices":{
+		"untouched":{"id":"untouched","addresses":{"127.0.0.1":"` + at + `"},"firstSeen":"` + at + `","lastSeen":"` + at + `"},
+		"named":{"id":"named","addresses":{"::1":"` + at + `"},"name":"server","firstSeen":"` + at + `","lastSeen":"` + at + `"}}}`
+	if err := os.WriteFile(filepath.Join(dir, "devices.json"), []byte(file), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	d, err := LoadDevices(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	observe(t, d, seen("192.168.0.10", "", time.Minute))
+
+	devs, _ := d.Snapshot()
+	names := make([]string, 0, len(devs))
+	for _, dev := range devs {
+		names = append(names, dev.ID)
+	}
+	slices.Sort(names)
+	if len(names) != 2 || !slices.Contains(names, "named") || slices.Contains(names, "untouched") {
+		t.Fatalf("got %v: the one the user named stays, the untouched loopback device goes", names)
+	}
+
+	reloaded, err := LoadDevices(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if devs, _ := reloaded.Snapshot(); len(devs) != 2 {
+		t.Fatalf("the cleanup is saved: got %d devices after a reload", len(devs))
+	}
+}
+
 func TestDevicesAreBoundedKeepingWhatTheUserSet(t *testing.T) {
 	d, _ := testDevices(t)
 	d.max = 2

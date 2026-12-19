@@ -68,15 +68,22 @@ func writeBlockyLog(tb testing.TB, path string, now time.Time, rows []logRow) {
 		})
 	}
 
-	// the writer connects in the background; wait until every row is readable through the panel
+	// the writer connects in the background; wait until every row the panel shows is readable through it
+	shown := 0
+	for _, r := range rows {
+		if r.domain != checkDomain {
+			shown++
+		}
+	}
+
 	deadline := time.Now().Add(10 * time.Second)
 	for {
 		n, err := count()
-		if err == nil && n == before+len(rows) {
+		if err == nil && n == before+shown {
 			break
 		}
 		if time.Now().After(deadline) {
-			tb.Fatalf("rows not written: %d of %d (%v)", n, before+len(rows), err)
+			tb.Fatalf("rows not written: %d of %d (%v)", n, before+shown, err)
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
@@ -411,6 +418,50 @@ func TestClearQueryLog(t *testing.T) {
 	expectStatus(t, res, http.StatusOK)
 	if body["all"] != 1.0 {
 		t.Fatalf("counts after a new entry: %v", body)
+	}
+}
+
+func TestQueryLogLeavesOutThePanelsOwnCheck(t *testing.T) {
+	now := time.Now()
+	path := filepath.Join(t.TempDir(), "querylog.db")
+
+	writeBlockyLog(t, path, now, []logRow{
+		{3 * time.Minute, time.UTC, "127.0.0.1", checkDomain, "SPECIAL", "Special-Use Domain Name"},
+		{2 * time.Minute, time.UTC, "192.168.0.10", "example.org", "RESOLVED", "RESOLVED (upstream)"},
+		{time.Minute, time.UTC, "127.0.0.1", checkDomain, "SPECIAL", "Special-Use Domain Name"},
+	})
+
+	q, err := NewQueryLog(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer q.Close()
+
+	page, err := q.List(t.Context(), QueryFilter{Limit: MaxQueryLimit})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := domains(page); !slices.Equal(got, []string{"example.org"}) {
+		t.Fatalf("journal: got %v, want the device's query alone", got)
+	}
+
+	counts, err := q.Counts(t.Context(), QueryFilter{Since: now.Add(-time.Hour)})
+	if err != nil || counts.All != 1 {
+		t.Fatalf("counts: got %+v, %v; want the device's query alone", counts, err)
+	}
+
+	// the setup check asks whether the browser's machine used spikehog: the probe is not that machine's query
+	counts, err = q.Counts(t.Context(), QueryFilter{Since: now.Add(-time.Hour), Client: "127.0.0.1"})
+	if err != nil || counts.All != 0 {
+		t.Fatalf("the machine itself: got %+v, %v; want no queries", counts, err)
+	}
+
+	activity, err := q.Activity(t.Context(), now.Add(-time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(activity) != 1 || activity[0].IP != "192.168.0.10" {
+		t.Fatalf("activity: got %+v, want 192.168.0.10 alone", activity)
 	}
 }
 
