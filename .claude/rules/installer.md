@@ -1,7 +1,9 @@
 ---
 paths:
   - "spikehog/install.sh"
+  - "spikehog/build-archive.sh"
   - "spikehog/macos/**"
+  - "spikehog/linux/**"
   - "spikehog/Dockerfile"
   - "spikehog/docker-compose.yml"
   - "spikehog/config/**"
@@ -30,8 +32,23 @@ paths:
   labels, and `macos/install_test.sh` checks that they agree.
 - Every system change (service account, firewall entries, `pmset` sleep and autorestart) is undone by
   `uninstall`; the old `pmset` values are kept in `/opt/spikehog/.pmset-backup`.
-- The release workflow builds the archives with `macos/build.sh`; the installer verifies `SHA256SUMS`.
+- The release workflow builds the archives with `build-archive.sh`; the installer verifies `SHA256SUMS`.
 - Test on a Mac: fresh install, reinstall, busy port 53, `uninstall`, `uninstall --purge`.
+
+## Linux without Docker (`spikehog/linux/`, native mode of `install.sh`)
+
+- Chosen by `SPIKEHOG_NATIVE=1`, by an existing native install, or offered when there is no Docker but
+  systemd. Never both modes on one machine: `choose_mode` refuses to switch until `uninstall`.
+- Binaries built with `-tags native` (`build-archive.sh`), so `spikehog/layout` gives `/opt/spikehog` and the
+  platform `linux`; the units, `install.sh` (`NATIVE_DIR`, `SERVICE_USER`) and `platform.ts` name the same
+  paths, account and commands, and `install_test.sh` checks that they agree.
+- Two units run as the system account `spikehog`: port 53 through `AmbientCapabilities=CAP_NET_BIND_SERVICE`,
+  writes only to `/opt/spikehog/data` (`ProtectSystem=strict`); the panel needs `AF_NETLINK` for MACs.
+  Overrides of the user's own belong in `systemctl edit` drop-ins, which a reinstall keeps.
+- `uninstall` removes the units and binaries; `--purge` also the data, the account and the drop-ins. Removals
+  name literal paths.
+- Test in a privileged container with systemd as PID 1 (Debian with `systemd-resolved`): fresh install,
+  reinstall, a setting changed in the panel, `kill -9`, a restart, `uninstall`, reinstall, `uninstall --purge`.
 
 ## Image (`spikehog/Dockerfile`)
 

@@ -34,7 +34,7 @@ Run from the repository root.
 | `cd spikehog/panel/web && npm ci && npm run dev` | The web UI with hot reload — http://localhost:5173, `/api` proxied to the panel on :8080 |
 | `cd spikehog/panel/web && npm run build` | Build the UI into `spikehog/panel/ui/dist` (gitignored), which the next `go build` embeds |
 | `SPIKEHOG_SRC=$PWD/spikehog SPIKEHOG_IMAGE=spikehog:dev sh spikehog/install.sh` | Installer against the local image (Linux; `SPIKEHOG_FORCE=1` elsewhere) |
-| `sh spikehog/macos/build.sh <version> arm64 dist` | macOS archive (after `npm run build`); `SPIKEHOG_SRC=$PWD/spikehog SPIKEHOG_ARCHIVE=dist/<archive> sh spikehog/install.sh` installs it on a Mac |
+| `sh spikehog/build-archive.sh <version> <darwin\|linux> <arch> dist` | Native archive (after `npm run build`); `SPIKEHOG_SRC=$PWD/spikehog SPIKEHOG_ARCHIVE=dist/<archive> sh spikehog/install.sh` installs it (on Linux add `SPIKEHOG_NATIVE=1`) |
 | `make fmt` | gofmt + goimports |
 
 **Gates** — rules and skills say "run the gates" and mean this list, for every part the change touched.
@@ -45,7 +45,7 @@ Run from the repository root.
 | compile | `go build ./... && go vet ./spikehog/...` |
 | test | `go test -race ./spikehog/...` · one test: `go test ./spikehog/panel -run TestLoginLockout` · Blocky code: `make test` |
 | web | `cd spikehog/panel/web && npm run check` (tsc, eslint, vitest) and `npm run build` |
-| shell | `sh -n spikehog/install.sh && shellcheck -s sh spikehog/install.sh` (and `spikehog/macos/*.sh`, `spikehog/integrations/**/*.sh`) · `sh spikehog/install_test.sh && sh spikehog/macos/install_test.sh && sh spikehog/integrations/claude-code/skills/spikehog-install/preflight_test.sh` |
+| shell | `sh -n spikehog/install.sh && shellcheck -s sh spikehog/install.sh` (and `spikehog/build-archive.sh`, `spikehog/macos/*.sh`, `spikehog/integrations/**/*.sh`) · `sh spikehog/install_test.sh && sh spikehog/macos/install_test.sh && sh spikehog/integrations/claude-code/skills/spikehog-install/preflight_test.sh` |
 | build | `docker build -f spikehog/Dockerfile -t spikehog:dev .` |
 
 Upstream CI (`makefile.yml`) runs build, test, race, docker-build, e2e-test, goreleaser, lint and
@@ -54,12 +54,12 @@ version pinned in `spikehog/Dockerfile` and builds the multi-arch image.
 
 Environment: no `.env`. The panel reads `SPIKEHOG_PANEL_LISTEN` (`:8080`), `SPIKEHOG_BLOCKY_URL`
 (`http://127.0.0.1:4000`), `SPIKEHOG_DATA_DIR` (`/app/data`), `SPIKEHOG_CONFIG_DIR` (`/app/config`,
-read-only; both default to `/opt/spikehog/…` in macOS builds, `spikehog/layout`), `SPIKEHOG_DNS_ADDR` (`127.0.0.1:53`, the setup check's DNS probe) and `SPIKEHOG_PANEL_HOSTS`
+read-only; both default to `/opt/spikehog/…` in macOS builds and Linux builds with `-tags native`, `spikehog/layout`), `SPIKEHOG_DNS_ADDR` (`127.0.0.1:53`, the setup check's DNS probe) and `SPIKEHOG_PANEL_HOSTS`
 (extra host names the panel answers to, comma-separated; see `panel/hosts.go`). `spikehog-dns` reads
 `SPIKEHOG_CONFIG_DIR` and `SPIKEHOG_DATA_DIR` too; both sides find the rule files in
 `$SPIKEHOG_DATA_DIR/rules` (`rulefile.DirIn`). The installer reads `SPIKEHOG_VERSION` (files and image
-from one release), `SPIKEHOG_REF`, `SPIKEHOG_IMAGE`, `SPIKEHOG_SRC` and `SPIKEHOG_ALLOW_PUBLIC`; the macOS one also
-`SPIKEHOG_ARCHIVE` and `SPIKEHOG_PANEL_PORT`. Blocky reads
+from one release), `SPIKEHOG_REF`, `SPIKEHOG_IMAGE`, `SPIKEHOG_SRC`, `SPIKEHOG_ALLOW_PUBLIC`, `SPIKEHOG_NATIVE`
+(Linux without Docker) and `SPIKEHOG_ARCHIVE`; the macOS one also `SPIKEHOG_PANEL_PORT`. Blocky reads
 `spikehog/config/config.yml`.
 
 ## Architecture
@@ -70,8 +70,10 @@ spikehog/
   config/              config.yml (Blocky settings), allowlist.txt, denylist.txt
   Dockerfile           multi-arch scratch image
   docker-compose.yml   the service(s), host networking, data volume
-  install.sh           one-command installer (POSIX sh); on macOS it hands over to macos/install.sh
-  macos/               native macOS install: build.sh (release archive), install.sh, launchd plists
+  install.sh           one-command installer (POSIX sh): Docker, or native with systemd; on macOS it hands over to macos/install.sh
+  build-archive.sh     the native release archives (macOS, Linux)
+  macos/               native macOS install: install.sh, launchd plists
+  linux/               native Linux install: the systemd units (install.sh installs them)
   panel/               web panel: auth, sessions, Blocky client, HTTP API, embedded UI (ui/dist, else ui/fallback)
   panel/web/           the UI's source: Preact + TypeScript, Vite; tokens.css from the Penpot tokens
   cmd/spikehog-panel/  panel binary: serve · healthcheck · reset-password · setup-code
@@ -80,10 +82,10 @@ spikehog/
   rulefile/            rule files shared by the panel (writes) and rulesresolver (reads)
   rulesresolver/       Blocky resolver for the panel's rules and device profiles, above blocking (server/server.go)
   neigh/               the host's neighbour table (IP → MAC: netlink, or the routing table on macOS)
-  layout/              default config and data directories per OS (/app or /opt/spikehog), and the platform
+  layout/              default config and data directories (/app in the image, /opt/spikehog native), and the platform
   integrations/        for AI assistants: claude-code/skills/spikehog-install (SKILL.md + preflight.sh, POSIX sh)
   docs/                plans/ and audits/ of this fork
-.github/workflows/spikehog-image.yml   image build, macOS archives, GitHub release; every other workflow is Blocky's
+.github/workflows/spikehog-image.yml   image build, native archives, GitHub release; every other workflow is Blocky's
 ```
 
 **Invariants**
@@ -138,7 +140,7 @@ while matching files are in play. Other agents: read the matching rule files bef
 | `testing.md` | test files | Test quality bar, determinism, doubles, placement, failing tests |
 | `versioning.md` | version manifests | SemVer criteria, where each ecosystem keeps its version |
 | `panel.md` | `spikehog/panel/**`, `spikehog/cmd/**` | Panel API shape, auth, Blocky access, data files, UI build |
-| `installer.md` | `spikehog/install.sh`, `spikehog/macos/**`, Dockerfile, compose | POSIX sh, idempotence, testing on Linux and macOS, image layout |
+| `installer.md` | `spikehog/install.sh`, `spikehog/build-archive.sh`, `spikehog/macos/**`, `spikehog/linux/**`, Dockerfile, compose | POSIX sh, idempotence, testing on Linux and macOS, image layout |
 | `typescript.md` | `spikehog/panel/web/**/*.{ts,tsx,mts,mjs}` | Strict tsconfig, no `any`, parse at the boundary, API error codes, `never` checks, generics, branded types |
 
 Personal, machine-only preferences (gitignored, optional — priority 2 in `ai-rules.md`):
