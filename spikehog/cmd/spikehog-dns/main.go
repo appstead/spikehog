@@ -44,7 +44,7 @@ func main() {
 func run() int {
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
 
-	// Blocky's binary: /app/spikehog in the image, the install directory's on macOS
+	// Blocky's binary: /app/spikehog in the image, the one next to spikehog-dns in a native install
 	blockyBin := besideSelf(os.Executable, "spikehog")
 
 	if len(os.Args) > 1 {
