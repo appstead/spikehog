@@ -1,0 +1,36 @@
+# spikehog's web panel. Installed by spikehog/install.sh (native mode).
+# Changes of your own (SPIKEHOG_PANEL_LISTEN, SPIKEHOG_PANEL_HOSTS): systemctl edit spikehog-panel
+[Unit]
+Description=spikehog web panel
+Documentation=https://github.com/appstead/spikehog
+Wants=network-online.target
+After=network-online.target spikehog-dns.service
+
+[Service]
+Type=simple
+User=spikehog
+Group=spikehog
+ExecStart=/opt/spikehog/bin/spikehog-panel
+Restart=always
+RestartSec=5
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ReadWritePaths=/opt/spikehog/data
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+# AF_NETLINK: the neighbour table, for each device's MAC address
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target
