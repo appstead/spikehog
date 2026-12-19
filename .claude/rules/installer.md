@@ -1,6 +1,7 @@
 ---
 paths:
   - "spikehog/install.sh"
+  - "spikehog/macos/**"
   - "spikehog/Dockerfile"
   - "spikehog/docker-compose.yml"
   - "spikehog/config/**"
@@ -19,6 +20,18 @@ paths:
 - Messages tell the user what to do next in plain words; errors name the cause (e.g. who holds port 53).
 - Test on Linux, e.g. inside a privileged `docker:dind` container: fresh install, reinstall, busy port
   53, `uninstall`, `uninstall --purge`.
+
+## macOS (`spikehog/macos/`)
+
+- `install.sh` on Darwin hands over to `macos/install.sh` of the same ref; `SPIKEHOG_FORCE=1` keeps Docker.
+- Native, no Docker: two launchd daemons running as the hidden `_spikehog` account (macOS lets any user
+  bind port 53). Paths are fixed: `/opt/spikehog/{bin,config,data}` (`spikehog/layout`), logs in
+  `/Library/Logs/spikehog`; the UI's commands (`panel/web/src/lib/platform.ts`) name the same paths and
+  labels, and `macos/install_test.sh` checks that they agree.
+- Every system change (service account, firewall entries, `pmset` sleep and autorestart) is undone by
+  `uninstall`; the old `pmset` values are kept in `/opt/spikehog/.pmset-backup`.
+- The release workflow builds the archives with `macos/build.sh`; the installer verifies `SHA256SUMS`.
+- Test on a Mac: fresh install, reinstall, busy port 53, `uninstall`, `uninstall --purge`.
 
 ## Image (`spikehog/Dockerfile`)
 

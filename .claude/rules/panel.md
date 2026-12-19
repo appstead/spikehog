@@ -11,6 +11,8 @@ password, sessions, and the endpoints the web UI needs. It runs as its own proce
 
 ## API shape
 
+- `/api/session` names the platform (`layout.Platform`: `docker` or `macos`); the UI shows that
+  platform's maintenance commands (`web/src/lib/platform.ts`), never hard-coded docker ones.
 - JSON only, under `/api/`. Errors are `{"error": "<stable_code>", "message": "<English text>"}`; the UI
   branches on `error`, never on `message`, and shows its own Ukrainian text.
 - Every new endpoint goes inside the `requireSession` group unless it is part of logging in.
