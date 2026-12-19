@@ -84,7 +84,7 @@ export const allowedEntry = {
 
 export const listsBody = {
   groups: [
-    { name: 'ads', sources: ['https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@latest/wildcard/pro-onlydomains.txt'], entries: 236632, everyone: true, kids: true },
+    { name: 'ads', sources: ['https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@latest/wildcard/pro.txt'], entries: 236632, everyone: true, kids: true },
     { name: 'adult', sources: ['https://example.com/nsfw.txt'], everyone: false, kids: true },
   ],
   refreshPeriodSec: 21600,

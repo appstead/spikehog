@@ -36,7 +36,7 @@ describe('Lists', () => {
     expect(await screen.findByText('Реклама і трекери')).toBeTruthy();
     expect(screen.getByText('Вміст 18+')).toBeTruthy();
     expect(screen.getByText('Дитячий профіль')).toBeTruthy();
-    expect(screen.getByText('cdn.jsdelivr.net/…/pro-onlydomains.txt')).toBeTruthy();
+    expect(screen.getByText('cdn.jsdelivr.net/…/pro.txt')).toBeTruthy();
   });
 
   it('starts a list refresh', async () => {

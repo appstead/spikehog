@@ -356,11 +356,23 @@ install_files() {
   write_env "${tz:-UTC}"
 }
 
+# upgrade_lists <config.yml>: an older config.yml named HaGeZi's domains-only lists, whose entries Blocky
+# blocks without their subdomains; point it at the "*.domain" lists instead. Other lines are the user's.
+upgrade_lists() {
+  grep -Eq 'dns-blocklists@latest/wildcard/[a-z0-9.-]+-onlydomains\.txt' "$1" || return 0
+  new=$(sed -E 's#(dns-blocklists@latest/wildcard/[a-z0-9.-]+)-onlydomains\.txt#\1.txt#g' "$1") || return 1
+  printf '%s\n' "$new" | $SUDO tee "$1" > /dev/null || return 1
+  ok "config/config.yml: the HaGeZi lists now block subdomains too"
+}
+
 # install_config: config.yml and the lists, never over the user's own on a reinstall.
 install_config() {
   for f in config.yml allowlist.txt denylist.txt; do
     if [ -e "$SPIKEHOG_DIR/config/$f" ]; then
       ok "kept existing config/$f"
+      if [ "$f" = config.yml ]; then
+        upgrade_lists "$SPIKEHOG_DIR/config/$f" || die "could not update the lists in config/$f"
+      fi
       continue
     fi
     if [ "$MODE" = native ]; then

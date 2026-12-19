@@ -264,6 +264,15 @@ set_panel_env() {
     $SUDO plutil -replace EnvironmentVariables.SPIKEHOG_PANEL_HOSTS -string "$3" "$1"
 }
 
+# upgrade_lists <config.yml>: an older config.yml named HaGeZi's domains-only lists, whose entries Blocky
+# blocks without their subdomains; point it at the "*.domain" lists instead. Other lines are the user's.
+upgrade_lists() {
+  grep -Eq 'dns-blocklists@latest/wildcard/[a-z0-9.-]+-onlydomains\.txt' "$1" || return 0
+  new=$(sed -E 's#(dns-blocklists@latest/wildcard/[a-z0-9.-]+)-onlydomains\.txt#\1.txt#g' "$1") || return 1
+  printf '%s\n' "$new" | $SUDO tee "$1" > /dev/null || return 1
+  ok "config/config.yml: the HaGeZi lists now block subdomains too"
+}
+
 install_files() {
   src=$WORK/spikehog
   version=$(cat "$src/VERSION" 2> /dev/null || echo "$SPIKEHOG_VERSION")
@@ -279,6 +288,9 @@ install_files() {
   for f in config.yml allowlist.txt denylist.txt; do
     if [ -e "$DIR/config/$f" ]; then
       ok "kept existing config/$f"
+      if [ "$f" = config.yml ]; then
+        upgrade_lists "$DIR/config/$f" || die "could not update the lists in config/$f"
+      fi
       continue
     fi
     $SUDO install -m 644 -o root -g wheel "$src/config/$f" "$DIR/config/$f"
