@@ -17,6 +17,7 @@ describe('parseSession', () => {
       platform: 'macos',
     });
     expect(() => parseSession({ authenticated: 'yes', minPasswordLength: 10, platform: 'docker' })).toThrow(ApiError);
+    expect(parseSession({ authenticated: true, minPasswordLength: 10, platform: 'linux' }).platform).toBe('linux');
     // an unknown platform would show commands that do not exist there
     expect(() => parseSession({ authenticated: true, minPasswordLength: 10, platform: 'windows' })).toThrow(ApiError);
     expect(() => parseSession(null)).toThrow(ApiError);
