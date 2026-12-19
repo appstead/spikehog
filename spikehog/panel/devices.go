@@ -125,6 +125,33 @@ func (d *storedDevice) profile() Profile {
 	return d.Profile
 }
 
+// customized: the user named the device, typed it or gave it a profile.
+func (d *storedDevice) customized() bool {
+	return d.Name != "" || d.Kind != "" || d.profile() != ProfileStandard
+}
+
+// onlyLoopback: the device is the machine spikehog runs on, asking itself (the panel's own check, say).
+func (d *storedDevice) onlyLoopback() bool {
+	if d.MAC != "" || len(d.Addresses) == 0 {
+		return false
+	}
+
+	for addr := range d.Addresses {
+		if !isLoopback(addr) {
+			return false
+		}
+	}
+
+	return true
+}
+
+// isLoopback: an address of the machine spikehog runs on, not of a device in the network.
+func isLoopback(addr string) bool {
+	ip, err := netip.ParseAddr(addr)
+
+	return err == nil && ip.Unmap().IsLoopback()
+}
+
 func (d *storedDevice) clone() storedDevice {
 	c := *d
 	c.Addresses = maps.Clone(d.Addresses)
@@ -195,6 +222,10 @@ func (d *Devices) Observe(sightings []Sighting) error {
 	dirty := false
 
 	for _, s := range sightings {
+		if isLoopback(s.IP) {
+			continue
+		}
+
 		changed, err := d.observe(s)
 		if err != nil {
 			return err
@@ -352,10 +383,22 @@ func (d *Devices) owner(addr string) *storedDevice {
 	return best
 }
 
-// prune drops the unnamed standard devices seen longest ago while there are more than d.max.
+// prune drops the loopback devices the user left as they were (older versions recorded them), then the
+// unnamed standard devices seen longest ago while there are more than d.max.
 func (d *Devices) prune() bool {
+	pruned := false
+
+	for id, dev := range d.devices {
+		if dev.onlyLoopback() && !dev.customized() {
+			delete(d.devices, id)
+			delete(d.saved, id)
+
+			pruned = true
+		}
+	}
+
 	if len(d.devices) <= d.max {
-		return false
+		return pruned
 	}
 
 	var ids []string
@@ -474,7 +517,7 @@ func (d *Devices) Customized() []BackupDevice {
 	var out []BackupDevice
 
 	for _, dev := range d.devices {
-		if dev.Name == "" && dev.Kind == "" && dev.profile() == ProfileStandard {
+		if !dev.customized() {
 			continue
 		}
 

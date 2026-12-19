@@ -18,8 +18,9 @@ var version = "dev"
 const (
 	// deviceModelFile names the board on ARM machines (Raspberry Pi and the like).
 	deviceModelFile = "/proc/device-tree/model"
-	// checkName is answered by Blocky itself (RFC 6761 special-use domain), never by an upstream.
-	checkName    = "spikehog-check.invalid."
+	// checkDomain is answered by Blocky itself (RFC 6761 special-use domain), never by an upstream. The
+	// query log reads leave it out: it is the panel's own probe, no device's query. Blocky logs it lower case.
+	checkDomain  = "spikehog-check.invalid"
 	checkTimeout = 2 * time.Second
 	// seenWithin: a device that queried this recently uses spikehog.
 	seenWithin = 10 * time.Minute
@@ -160,7 +161,7 @@ func (o *Ops) Check(ctx context.Context, device string) checkView {
 
 func (o *Ops) checkDNS(ctx context.Context) dnsCheck {
 	msg := new(dns.Msg)
-	msg.SetQuestion(checkName, dns.TypeA)
+	msg.SetQuestion(dns.Fqdn(checkDomain), dns.TypeA)
 
 	client := &dns.Client{Timeout: checkTimeout}
 
