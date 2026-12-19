@@ -140,7 +140,9 @@ light or a dark theme.
   own rules: domains always allowed and always blocked, which beat every list. Rules from
   `config/allowlist.txt` and `config/denylist.txt` are shown read-only.
 - **Devices** — every device that used spikehog, known by its MAC address so it keeps its name when
-  its IP changes. Give devices names, and set the **kids profile** on children's devices.
+  its IP changes. Give devices names, and set the **kids profile** on children's devices. *Export* saves
+  the names, kinds and profiles in a file; *Import* gives them to the same devices on another install
+  (found by MAC address, or by IP address without one) and leaves rules and settings alone.
 - **Settings** — where allowed queries go (Quad9 + Cloudflare Security, Cloudflare, Google, or
   your own DoH / DoT / plain DNS server), the answer to a blocked query (`0.0.0.0` or NXDOMAIN),
   how often lists refresh, DNS rebinding protection, cache prefetching, how long the journal is

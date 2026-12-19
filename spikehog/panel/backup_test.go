@@ -234,13 +234,16 @@ func TestDevicesImport(t *testing.T) {
 		Sighting{IP: "192.168.0.20", First: t0, Last: t0},
 	)
 
-	err := d.Import([]BackupDevice{
+	added, err := d.Import([]BackupDevice{
 		{MAC: strings.ToUpper(macA), Name: "Ноутбук", Kind: KindLaptop},
 		{Addresses: map[string]time.Time{"192.168.0.20": t0}, Profile: ProfileKids},
 		{MAC: macB, Addresses: map[string]time.Time{"::ffff:192.168.0.30": t0}, Name: "TV", LastSeen: t0},
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if added != 1 {
+		t.Fatalf("added: got %d, want the TV alone", added)
 	}
 
 	devs, _ := d.Snapshot()
@@ -258,7 +261,7 @@ func TestDevicesImport(t *testing.T) {
 		}
 	}
 
-	if err := d.Import([]BackupDevice{{MAC: macB, Name: "x"}, {Name: "no address"}}); !errors.Is(err, ErrBadDeviceAddress) {
+	if _, err := d.Import([]BackupDevice{{MAC: macB, Name: "x"}, {Name: "no address"}}); !errors.Is(err, ErrBadDeviceAddress) {
 		t.Fatalf("invalid device: %v", err)
 	}
 	if got := d.Customized(); len(got) != 3 || got[1].Name != "TV" || got[1].FirstSeen != t0 {

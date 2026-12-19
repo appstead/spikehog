@@ -120,6 +120,8 @@ func (s *Server) Handler() http.Handler {
 			r.Post("/lists/refresh", s.handleRefreshLists)
 			r.Get("/devices", s.handleDevices)
 			r.Put("/devices", s.handleUpdateDevice)
+			r.Get("/devices/export", s.handleExportDevices)
+			r.Post("/devices/import", s.handleImportDevices)
 			r.Get("/settings", s.handleSettings)
 			r.Put("/settings", s.handleChangeSettings)
 			r.Get("/preferences", s.handlePreferences)
