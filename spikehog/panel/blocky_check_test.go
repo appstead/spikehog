@@ -70,3 +70,32 @@ func TestLoadBlockyConfigRejectsInvalidSettings(t *testing.T) {
 		})
 	}
 }
+
+// Blocky blocks a plain list entry alone, and HaGeZi's domains-only lists leave out a listed domain's
+// subdomains, so with them www.<listed domain> resolved for everyone, kids devices included.
+func TestShippedListsBlockSubdomains(t *testing.T) {
+	cfg, err := loadBlockyConfig(shippedConfig(t), nil, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	hagezi := 0
+
+	for group, sources := range cfg.Blocking.Denylists {
+		for _, src := range sources {
+			if !strings.Contains(src.String(), "hagezi/dns-blocklists") {
+				continue
+			}
+
+			hagezi++
+
+			if strings.HasSuffix(src.String(), "-onlydomains.txt") {
+				t.Errorf("group %s uses a domains-only list, which blocks no subdomains: %s", group, src)
+			}
+		}
+	}
+
+	if hagezi == 0 {
+		t.Fatal("no HaGeZi list in the shipped config")
+	}
+}

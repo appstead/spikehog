@@ -290,6 +290,38 @@ contains "UI: panel as the service account" "$ui" "sudo -u $SERVICE_USER $NATIVE
 contains "UI: restart" "$ui" "sudo systemctl restart spikehog-dns"
 contains "archive: units" "$(cat "$here/build-archive.sh")" "spikehog/linux/spikehog-dns.service spikehog/linux/spikehog-panel.service"
 
+# ---- upgrade_lists: an older config.yml gets HaGeZi's "*.domain" lists; everything else in it is kept
+cfg=$work/upgrade-config.yml
+cat > "$cfg" << 'EOF'
+blocking:
+  denylists:
+    ads:
+      - https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@latest/wildcard/pro-onlydomains.txt
+    threats:
+      - https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@latest/wildcard/tif-onlydomains.txt
+    mine:
+      - https://example.org/my-onlydomains.txt
+    adult:
+      - https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@latest/wildcard/nsfw-onlydomains.txt
+    gambling:
+      - https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@latest/wildcard/gambling.medium-onlydomains.txt
+clientLookup:
+  upstream: 192.168.0.1
+EOF
+out=$(upgrade_lists "$cfg" 2>&1); got=$(cat "$cfg")
+contains "upgrade_lists says so" "$out" "block subdomains"
+contains "upgrade_lists ads" "$got" "dns-blocklists@latest/wildcard/pro.txt"
+contains "upgrade_lists threats" "$got" "dns-blocklists@latest/wildcard/tif.txt"
+contains "upgrade_lists adult" "$got" "dns-blocklists@latest/wildcard/nsfw.txt"
+contains "upgrade_lists a list the user added" "$got" "dns-blocklists@latest/wildcard/gambling.medium.txt"
+lacks "upgrade_lists leaves no domains-only HaGeZi list" "$got" "dns-blocklists@latest/wildcard/pro-onlydomains"
+contains "upgrade_lists keeps another host's list" "$got" "https://example.org/my-onlydomains.txt"
+contains "upgrade_lists keeps the rest" "$got" "  upstream: 192.168.0.1"
+before=$(cat "$cfg")
+eq "upgrade_lists a second time" "" "$(upgrade_lists "$cfg" 2>&1)"
+eq "upgrade_lists a second time changes nothing" "$before" "$(cat "$cfg")"
+eq "shipped config.yml needs no upgrade" "" "$(cp "$here/config/config.yml" "$work/shipped.yml" && upgrade_lists "$work/shipped.yml" 2>&1)"
+
 if [ "$failures" -gt 0 ]; then
   printf '%s failure(s)\n' "$failures"
   exit 1

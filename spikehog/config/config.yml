@@ -30,19 +30,21 @@ bootstrapDns:
     ips: [1.1.1.2, 1.0.0.2]
 
 blocking:
+  # HaGeZi's "*.domain" lists: Blocky blocks a plain entry alone, and the domains-only lists leave out the
+  # subdomains, so www.<listed domain> would get through
   denylists:
     # ads, trackers, telemetry, plus common phishing and malware
     ads:
-      - https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@latest/wildcard/pro-onlydomains.txt
+      - https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@latest/wildcard/pro.txt
     # threat intelligence feeds: phishing, malware, scam, C&C
     threats:
-      - https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@latest/wildcard/tif-onlydomains.txt
+      - https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@latest/wildcard/tif.txt
     # your own: config/denylist.txt
     mine:
       - /app/config/denylist.txt
     # adult content; only devices with the kids profile in the panel get it
     adult:
-      - https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@latest/wildcard/nsfw-onlydomains.txt
+      - https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@latest/wildcard/nsfw.txt
   # an allowlist entry wins over every denylist group of the client,
   # so listing the file in one group is enough
   allowlists:
