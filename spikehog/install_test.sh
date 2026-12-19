@@ -188,6 +188,108 @@ read_setup_code
 eq "control characters are not printed" "" "$SETUP_CODE"
 unset -f docker
 
+# ---- choose_mode: native or Docker; never both
+# INSTALLED: what installed_mode reports; HAVE_DOCKER, SYSTEMD: the host; ANSWER: the reply to the question
+installed_mode() { printf '%s' "${INSTALLED:-}"; }
+have() { if [ "$1" = docker ]; then [ "${HAVE_DOCKER:-0}" = 1 ]; else command -v "$1" > /dev/null 2>&1; fi; }
+has_systemd() { [ "${SYSTEMD:-1}" = 1 ]; }
+ask() { [ "${ANSWER:-n}" = y ]; }
+mode() { # mode -> "MODE=<mode>" or the error
+  ( choose_mode; echo "MODE=$MODE" ) 2>&1
+}
+INSTALLED='' SPIKEHOG_NATIVE='' HAVE_DOCKER=1
+contains "Docker installed: Docker" "$(mode)" "MODE=docker"
+HAVE_DOCKER=0 ANSWER=y
+contains "no Docker, systemd, yes: native" "$(mode)" "MODE=native"
+ANSWER=n
+out=$(mode)
+lacks "no Docker, no: stops" "$out" "MODE="
+contains "no Docker, no: says how to go on" "$out" "SPIKEHOG_NATIVE=1"
+SYSTEMD=0
+contains "no Docker, no systemd: Docker (its check explains)" "$(mode)" "MODE=docker"
+SYSTEMD=1 HAVE_DOCKER=1 SPIKEHOG_NATIVE=1
+contains "SPIKEHOG_NATIVE=1 over Docker" "$(mode)" "MODE=native"
+SPIKEHOG_NATIVE='' INSTALLED=native
+contains "reinstall keeps native even with Docker" "$(mode)" "MODE=native"
+INSTALLED=docker HAVE_DOCKER=0
+contains "reinstall keeps Docker" "$(mode)" "MODE=docker"
+SPIKEHOG_NATIVE=1
+out=$(mode)
+lacks "native over a Docker install: refused" "$out" "MODE="
+contains "native over a Docker install: says what to do" "$out" "install.sh uninstall"
+SPIKEHOG_NATIVE=yes INSTALLED=''
+lacks "SPIKEHOG_NATIVE must be 0 or 1" "$(mode)" "MODE="
+SPIKEHOG_NATIVE='' INSTALLED='' MODE=''
+unset -f installed_mode have has_systemd ask
+
+# ---- linux_arch: uname -m to the release archive's name
+eq "x86_64" amd64 "$(linux_arch x86_64)"
+eq "aarch64 (also a 64-bit kernel under a 32-bit Raspberry Pi OS: the binaries are static)" arm64 "$(linux_arch aarch64)"
+eq "armv7l" armv7 "$(linux_arch armv7l)"
+eq "armv6l" armv6 "$(linux_arch armv6l)"
+eq "no build" "" "$(linux_arch riscv64)"
+
+# ---- sum_line: one file's line of SHA256SUMS, never a prefix match
+sums='1111  spikehog-0.3.0-linux-arm64.tar.gz
+2222  spikehog-0.3.0-linux-armv7.tar.gz
+3333 *spikehog-0.3.0-linux-amd64.tar.gz
+4444  spikehog-0.3.0-linux-amd64.tar.gz.sig'
+eq "its line" "2222  spikehog-0.3.0-linux-armv7.tar.gz" "$(printf '%s\n' "$sums" | sum_line spikehog-0.3.0-linux-armv7.tar.gz)"
+eq "binary-mode line, not the .sig" "3333 *spikehog-0.3.0-linux-amd64.tar.gz" "$(printf '%s\n' "$sums" | sum_line spikehog-0.3.0-linux-amd64.tar.gz)"
+eq "no line" "" "$(printf '%s\n' "$sums" | sum_line spikehog-0.3.0-linux-armv6.tar.gz)"
+
+# ---- the native install's port check, setup code and next steps
+MODE=native
+# ACTIVE: the unit systemctl reports active; ENVIRONMENT: the panel unit's Environment= value
+systemctl() {
+  case $1 in
+    is-active) [ "$3" = "${ACTIVE:-}.service" ] ;;
+    show) printf '%s\n' "${ENVIRONMENT:-}" ;;
+  esac
+}
+LISTENERS='unknown 0.0.0.0:53' ACTIVE=spikehog-dns
+contains "native: an unknown owner of 53 while spikehog-dns runs is ours" "$(run_check 53 spikehog)" "rc=0"
+ACTIVE=spikehog-panel
+lacks "native: not while only the panel runs" "$(run_check 53 spikehog)" "rc=0"
+ACTIVE=''
+
+eq "panel port by default" 8080 "$(panel_port)"
+ENVIRONMENT='SPIKEHOG_PANEL_HOSTS=dns.home SPIKEHOG_PANEL_LISTEN=:8081'
+eq "panel port from systemctl edit" 8081 "$(panel_port)"
+ENVIRONMENT='SPIKEHOG_PANEL_LISTEN=192.168.1.20:9090'
+eq "panel port with an address" 9090 "$(panel_port)"
+
+as_service() { [ "$1 $2" = "$NATIVE_DIR/bin/spikehog-panel setup-code" ] && printf 'KLMNP-QRSTU\n'; }
+read_setup_code
+eq "native setup code" "KLMNP-QRSTU" "$SETUP_CODE"
+out=$(next_steps)
+contains "native: the code" "$out" "KLMNP-QRSTU"
+contains "native: the panel on its port" "$out" "http://192.168.1.20:9090"
+contains "native: systemd restart" "$out" "sudo systemctl restart spikehog-dns"
+contains "native: journal" "$out" "journalctl -u spikehog-dns -f"
+contains "native: reset as the service account" "$out" "sudo -u spikehog /opt/spikehog/bin/spikehog-panel reset-password"
+lacks "native: no docker commands" "$out" "docker"
+unset -f systemctl as_service
+MODE=''
+
+# ---- one native layout: the installer, the units, the Go layout and the web UI's commands agree
+units=$here/linux
+layout=$(cat "$here/layout/layout_native_linux.go")
+contains "layout: config dir" "$layout" "ConfigDir = \"$NATIVE_DIR/config\""
+contains "layout: data dir" "$layout" "DataDir = \"$NATIVE_DIR/data\""
+contains "layout: platform" "$layout" 'Platform = "linux"'
+for u in $UNIT_NAMES; do
+  unit=$(cat "$units/$u")
+  contains "$u: service account" "$unit" "User=$SERVICE_USER"
+  contains "$u: binary" "$unit" "ExecStart=$NATIVE_DIR/bin/${u%.service}"
+  contains "$u: writes only the data" "$unit" "ReadWritePaths=$NATIVE_DIR/data"
+done
+contains "dns unit binds port 53 without root" "$(cat "$units/spikehog-dns.service")" "AmbientCapabilities=CAP_NET_BIND_SERVICE"
+ui=$(cat "$here/panel/web/src/lib/platform.ts")
+contains "UI: panel as the service account" "$ui" "sudo -u $SERVICE_USER $NATIVE_DIR/bin/spikehog-panel"
+contains "UI: restart" "$ui" "sudo systemctl restart spikehog-dns"
+contains "archive: units" "$(cat "$here/build-archive.sh")" "spikehog/linux/spikehog-dns.service spikehog/linux/spikehog-panel.service"
+
 if [ "$failures" -gt 0 ]; then
   printf '%s failure(s)\n' "$failures"
   exit 1
