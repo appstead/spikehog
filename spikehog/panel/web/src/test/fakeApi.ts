@@ -40,5 +40,5 @@ export function fakeApi(routes: Record<string, FakeRoute>): Call[] {
 
 export const session = (over: Partial<{ setupRequired: boolean; authenticated: boolean }> = {}) => ({
   status: 200,
-  body: { setupRequired: false, authenticated: false, minPasswordLength: 10, ...over },
+  body: { setupRequired: false, authenticated: false, minPasswordLength: 10, platform: 'docker', ...over },
 });

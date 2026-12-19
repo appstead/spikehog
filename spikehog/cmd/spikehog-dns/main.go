@@ -1,5 +1,6 @@
-// Command spikehog-dns starts Blocky (/app/spikehog) with config.yml and the panel's settings on top, and
-// restarts it when the panel changes them. Blocky reads its config once, and the image has no shell.
+// Command spikehog-dns starts Blocky (the spikehog binary next to it) with config.yml and the panel's
+// settings on top, and restarts it when the panel changes them. Blocky reads its config once, and the
+// image has no shell.
 package main
 
 import (
@@ -10,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -20,7 +22,6 @@ import (
 )
 
 const (
-	blockyBin = "/app/spikehog"
 	// Blocky picks its config from this variable (cmd/root.go).
 	envBlockyConfig = "BLOCKY_CONFIG_FILE"
 
@@ -43,6 +44,9 @@ func main() {
 func run() int {
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
 
+	// Blocky's binary: /app/spikehog in the image, the one next to spikehog-dns in a native install
+	blockyBin := besideSelf(os.Executable, "spikehog")
+
 	if len(os.Args) > 1 {
 		log.Error("spikehog-dns takes no arguments; run other commands with " + blockyBin)
 
@@ -52,7 +56,7 @@ func run() int {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	blocky := &blockyRunner{command: blockyCommand}
+	blocky := &blockyRunner{command: blockyCommand(blockyBin)}
 
 	// uncaught, SIGUSR1 would never reach Blocky and SIGHUP would end spikehog-dns, and with it DNS
 	sigs := make(chan os.Signal, 1)
@@ -66,7 +70,7 @@ func run() int {
 		Start:      blocky.start,
 		Poll:       pollEvery,
 		QuickExit:  quickExit,
-		Validate:   validateWith(validateCommand),
+		Validate:   validateWith(validateCommand(blockyBin)),
 		RetryAfter: retryAfter,
 		Log:        log,
 		Now:        time.Now,
@@ -83,8 +87,10 @@ func run() int {
 
 // validateCommand runs Blocky's own config check in a separate process, so spikehog-dns does not carry
 // Blocky's config loader in memory for as long as it runs.
-func validateCommand(ctx context.Context, configPath string) *exec.Cmd {
-	return exec.CommandContext(ctx, blockyBin, "validate", "--config", configPath)
+func validateCommand(blockyBin string) func(ctx context.Context, configPath string) *exec.Cmd {
+	return func(ctx context.Context, configPath string) *exec.Cmd {
+		return exec.CommandContext(ctx, blockyBin, "validate", "--config", configPath)
+	}
 }
 
 // validateWith returns a check that passes when the command exits 0 for a config path (a file or a
@@ -108,8 +114,24 @@ func validateWith(command func(ctx context.Context, configPath string) *exec.Cmd
 	}
 }
 
-func blockyCommand(ctx context.Context) *exec.Cmd {
-	return exec.CommandContext(ctx, blockyBin, "serve")
+// besideSelf names a file in this program's directory, symlinks resolved; /app when that is unknown.
+func besideSelf(executable func() (string, error), name string) string {
+	exe, err := executable()
+	if err != nil {
+		return filepath.Join("/app", name)
+	}
+
+	if resolved, err := filepath.EvalSymlinks(exe); err == nil {
+		exe = resolved
+	}
+
+	return filepath.Join(filepath.Dir(exe), name)
+}
+
+func blockyCommand(blockyBin string) func(ctx context.Context) *exec.Cmd {
+	return func(ctx context.Context) *exec.Cmd {
+		return exec.CommandContext(ctx, blockyBin, "serve")
+	}
 }
 
 // blockyRunner starts Blocky and remembers the running one, for the signals spikehog-dns passes on.

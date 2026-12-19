@@ -18,6 +18,8 @@ import (
 	"testing"
 	"testing/fstest"
 	"time"
+
+	"github.com/0xERR0R/blocky/spikehog/layout"
 )
 
 // fakeBlocky imitates the parts of Blocky's API the panel calls.
@@ -340,6 +342,19 @@ func expectStatus(t *testing.T, res result, want int) {
 
 	if res.status != want {
 		t.Fatalf("%s %s: status %d, want %d (%s)", res.method, res.path, res.status, want, res.raw)
+	}
+}
+
+// The setup and login screens name the commands for this platform (a setup code, a password reset), so
+// the session says which platform the panel runs on, before anyone has logged in.
+func TestSessionNamesThePlatformBeforeLogin(t *testing.T) {
+	h := newHarness(t)
+
+	resp, body := h.do(http.MethodGet, "/api/session", "")
+	expectStatus(t, resp, http.StatusOK)
+
+	if body["platform"] != layout.Platform {
+		t.Fatalf("session platform = %v, want %q", body["platform"], layout.Platform)
 	}
 }
 

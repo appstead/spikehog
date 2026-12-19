@@ -1,9 +1,9 @@
 name: spikehog image
 
-# Builds the multi-arch spikehog image and pushes it to ghcr.io/<owner>/spikehog.
+# Builds the multi-arch spikehog image and pushes it to ghcr.io/<owner>/spikehog, and the macOS archives.
 #   push to main             -> :main, :sha-<short>
-#   tag spikehog-v1.2.3      -> :1.2.3, :1.2, :latest
-#   tag spikehog-v1.2.3-rc1  -> :1.2.3-rc1 only
+#   tag spikehog-v1.2.3      -> :1.2.3, :1.2, :latest, and a GitHub release with the macOS archives
+#   tag spikehog-v1.2.3-rc1  -> :1.2.3-rc1 only, and a pre-release
 # Our tags carry a "spikehog-" prefix so they never collide with upstream Blocky's v* tags.
 on:
   push:
@@ -139,3 +139,80 @@ jobs:
             BUILD_TIME=${{ steps.version.outputs.build_time }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+  # The native archives (macOS, and Linux without Docker): cross-compiled here, and on every pull request too.
+  archives:
+    needs: govulncheck
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Toolchain versions from the Dockerfile
+        id: tools
+        run: |
+          go=$(sed -n 's/^FROM .*golang:\([0-9][0-9.]*\)-alpine@sha256:.*/\1/p' spikehog/Dockerfile)
+          node=$(sed -n 's/^FROM .*node:\([0-9][0-9.]*\)-alpine@sha256:.*/\1/p' spikehog/Dockerfile)
+          if [ -z "$go" ] || [ -z "$node" ]; then echo "::error::no pinned golang or node image in spikehog/Dockerfile"; exit 1; fi
+          echo "go=$go" >> "$GITHUB_OUTPUT"
+          echo "node=$node" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ steps.tools.outputs.go }}
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ steps.tools.outputs.node }}
+
+      - name: Web UI
+        working-directory: spikehog/panel/web
+        run: npm ci && npm run build
+
+      - name: Archives
+        env:
+          GOTOOLCHAIN: local
+        run: |
+          case "$GITHUB_REF" in
+            refs/tags/spikehog-v*) version=${GITHUB_REF#refs/tags/spikehog-v} ;;
+            *) version=0.0.0-${GITHUB_SHA::7} ;;
+          esac
+          for arch in arm64 amd64; do sh spikehog/build-archive.sh "$version" darwin "$arch" dist; done
+          for arch in amd64 arm64 armv7 armv6; do sh spikehog/build-archive.sh "$version" linux "$arch" dist; done
+          (cd dist && sha256sum ./*.tar.gz | sed 's# \./# #' > SHA256SUMS && cat SHA256SUMS)
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: archives
+          path: dist/
+          retention-days: 7
+
+  # Only a release tag publishes the archives, so only this job may write to the repository.
+  release:
+    if: startsWith(github.ref, 'refs/tags/spikehog-v')
+    needs: [archives, publish]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: archives
+          path: dist
+
+      - name: GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          version=${TAG#spikehog-v}
+          flags=--latest
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || flags=--prerelease
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber --repo "$GITHUB_REPOSITORY"
+          else
+            gh release create "$TAG" dist/* $flags --verify-tag --repo "$GITHUB_REPOSITORY" \
+              --title "spikehog $version" \
+              --notes "Install or update on Linux or macOS: \`curl -fsSL https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$TAG/spikehog/install.sh | sh\`. The image is ghcr.io/${GITHUB_REPOSITORY_OWNER}/spikehog:$version; the native archives (macOS; Linux without Docker) and their SHA256SUMS are below."
+          fi

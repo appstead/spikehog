@@ -262,14 +262,14 @@ describe('Settings', () => {
     fireEvent.click(within(form).getByRole('button', { name: 'Змінити пароль' }));
     expect(await screen.findByText('Забагато неправильних спроб. Спробуйте через 60 с.')).toBeTruthy();
 
-    answer = ok({ authenticated: true, minPasswordLength: 10 });
+    answer = ok({ authenticated: true, minPasswordLength: 10, platform: 'docker' });
     fireEvent.click(within(form).getByRole('button', { name: 'Змінити пароль' }));
     expect(await screen.findByText('Пароль змінено. Інші сесії завершено.')).toBeTruthy();
     expect(calls.at(-1)?.body).toEqual({ current: 'old password!', next: 'a much longer password' });
   });
 
   it('refuses a new password over 72 bytes before sending it', async () => {
-    const calls = fakeApi({ ...routes(), 'POST /api/password': ok({ authenticated: true, minPasswordLength: 10 }) });
+    const calls = fakeApi({ ...routes(), 'POST /api/password': ok({ authenticated: true, minPasswordLength: 10, platform: 'docker' }) });
     page();
 
     const form = (await screen.findByRole('button', { name: 'Змінити пароль' })).closest('form');
@@ -286,7 +286,7 @@ describe('Settings', () => {
   });
 
   it('counts a new password in characters, not UTF-16 units', async () => {
-    const calls = fakeApi({ ...routes(), 'POST /api/password': ok({ authenticated: true, minPasswordLength: 10 }) });
+    const calls = fakeApi({ ...routes(), 'POST /api/password': ok({ authenticated: true, minPasswordLength: 10, platform: 'docker' }) });
     page();
 
     const form = (await screen.findByRole('button', { name: 'Змінити пароль' })).closest('form');

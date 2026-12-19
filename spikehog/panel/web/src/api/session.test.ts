@@ -10,12 +10,16 @@ afterEach(() => {
 
 describe('parseSession', () => {
   it('reads the session and rejects a body that breaks the contract', () => {
-    expect(parseSession({ authenticated: true, minPasswordLength: 10 })).toEqual({
+    expect(parseSession({ authenticated: true, minPasswordLength: 10, platform: 'macos' })).toEqual({
       setupRequired: false,
       authenticated: true,
       minPasswordLength: 10,
+      platform: 'macos',
     });
-    expect(() => parseSession({ authenticated: 'yes', minPasswordLength: 10 })).toThrow(ApiError);
+    expect(() => parseSession({ authenticated: 'yes', minPasswordLength: 10, platform: 'docker' })).toThrow(ApiError);
+    expect(parseSession({ authenticated: true, minPasswordLength: 10, platform: 'linux' }).platform).toBe('linux');
+    // an unknown platform would show commands that do not exist there
+    expect(() => parseSession({ authenticated: true, minPasswordLength: 10, platform: 'windows' })).toThrow(ApiError);
     expect(() => parseSession(null)).toThrow(ApiError);
   });
 });

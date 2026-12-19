@@ -15,15 +15,17 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+
+	"github.com/0xERR0R/blocky/spikehog/layout"
 )
 
 const (
-	// DefaultConfigDir holds the user's config.yml (mounted read-only).
-	DefaultConfigDir = "/app/config"
+	// DefaultConfigDir holds the user's config.yml (read-only).
+	DefaultConfigDir = layout.ConfigDir
 	// EnvConfigDir overrides DefaultConfigDir.
 	EnvConfigDir = "SPIKEHOG_CONFIG_DIR"
-	// DefaultDataDir is the data volume shared by Blocky and the panel.
-	DefaultDataDir = "/app/data"
+	// DefaultDataDir is the data directory shared by Blocky and the panel.
+	DefaultDataDir = layout.DataDir
 	// EnvDataDir overrides DefaultDataDir.
 	EnvDataDir = "SPIKEHOG_DATA_DIR"
 

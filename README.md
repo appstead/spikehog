@@ -5,9 +5,9 @@
   </picture>
 </h1>
 
-A network-wide blocker for ads, trackers, phishing and malware. It runs in Docker on any
-always-on Linux machine at home (a Raspberry Pi, a mini-PC, an old laptop, a NAS), and every
-device on the network is protected once the router hands out its address as the DNS server.
+A network-wide blocker for ads, trackers, phishing and malware. It runs on any
+always-on Linux machine at home (a Raspberry Pi, a mini-PC, an old laptop, a NAS), in Docker or without it,
+or natively on a Mac that stays on (a Mac mini, an iMac), and every device on the network is protected once the router hands out its address as the DNS server.
 Nothing needs to be installed on phones, TVs or laptops. A web panel shows what is blocked and
 lets you allow a site in one click.
 
@@ -43,7 +43,8 @@ works in spikehog's `config.yml`.
 
 You need a Linux machine that stays on (it becomes the network's DNS server), with:
 
-- Docker and the Docker Compose plugin. No Docker yet? `curl -fsSL https://get.docker.com | sh`;
+- Docker and the Docker Compose plugin (`curl -fsSL https://get.docker.com | sh`), or no Docker at all: then
+  the installer offers to install spikehog natively, see [Without Docker](#without-docker);
 - ports **53** (DNS) and **8080** (panel) free on it;
 - a fixed address on the home network (reserve it in the router, see below).
 
@@ -81,13 +82,51 @@ walks you through the router; passwords stay with you.
 Or by hand: copy [`spikehog/docker-compose.yml`](spikehog/docker-compose.yml) and
 [`spikehog/config/`](spikehog/config) to a folder and run `docker compose up -d` there.
 
+### Without Docker
+
+On a Linux machine with systemd (Debian, Ubuntu, Raspberry Pi OS, Fedora, Arch) and no Docker, the same
+command offers to install spikehog natively: no Docker to install, and less memory, which counts on a
+Raspberry Pi Zero. `SPIKEHOG_NATIVE=1` chooses it where Docker is installed too. The installer then:
+
+1. checks the address and the ports as above (turning the `systemd-resolved` stub off the same way);
+2. downloads the release's Linux archive (amd64, arm64, armv7 or armv6) and checks it against the release's
+   `SHA256SUMS`;
+3. creates the system account `spikehog`, puts the programs into `/opt/spikehog/bin`, the config into
+   `/opt/spikehog/config` (kept on a reinstall) and the data into `/opt/spikehog/data`;
+4. starts two systemd services, `spikehog-dns` and `spikehog-panel`, which start at boot and restart if they
+   stop. They run as `spikehog`, not root: the DNS server gets only the right to use port 53, and both
+   may write only to `/opt/spikehog/data`.
+
+A machine has one or the other: to switch, uninstall first (your config is kept). OpenRC systems such as
+Alpine use Docker.
+
+### On a Mac
+
+The same command installs spikehog natively on macOS 12 or newer (Apple silicon or Intel), without
+Docker: Docker Desktop runs containers in a VM, which would show every device as one address. The
+installer hands over to [`spikehog/macos/install.sh`](spikehog/macos/install.sh), which:
+
+1. checks the address (a private one, as on Linux), warns on a laptop (a Mac that sleeps or leaves home
+   takes the network's DNS with it) and checks that ports 53 and 8080 are free (Internet Sharing,
+   dnsmasq or Docker Desktop can hold 53; `SPIKEHOG_PANEL_PORT=8081` moves the panel);
+2. downloads the release's macOS archive and checks it against the release's `SHA256SUMS`;
+3. creates the hidden service account `_spikehog`, puts the programs into `/opt/spikehog/bin`, the config
+   into `/opt/spikehog/config` (kept on a reinstall) and the data into `/opt/spikehog/data`;
+4. starts two launchd services, `io.github.appstead.spikehog.dns` and `.panel`, which start with the Mac
+   and restart if they stop; lets them through the macOS firewall when it is on;
+5. asks to keep the Mac awake on power and to start it again after a power cut (uninstall puts the old
+   settings back), then waits until both services answer and prints the setup code.
+
+It asks for the administrator password once.
+
 ### Where it runs
 
 | Host | |
 |---|---|
-| Linux: Raspberry Pi, mini-PC, laptop, server | ✅ |
+| Linux: Raspberry Pi, mini-PC, laptop, server | ✅ With Docker, or [without](#without-docker) on systemd |
 | NAS: Synology, QNAP, TrueNAS, Unraid | ✅ If the NAS already uses port 53, give the container its own LAN address with a `macvlan` network |
-| macOS, Windows (Docker Desktop) | Only to try it out: Docker runs in a VM there, so every device shows up as one IP, and the network loses DNS whenever the computer sleeps |
+| macOS 12+ (Mac mini, iMac, Mac Studio) | ✅ Natively, see [On a Mac](#on-a-mac). A laptop works too, but the network loses DNS whenever it sleeps or leaves home |
+| Windows (Docker Desktop) | Only to try it out: Docker runs in a VM there, so every device shows up as one IP |
 
 ## First run
 
@@ -171,6 +210,34 @@ In `/opt/spikehog`:
 The query log, the cached blocklists, the panel's settings and your panel rules live in the
 `spikehog-data` Docker volume, so they survive restarts and updates.
 
+On a Mac the files are the same, in `/opt/spikehog/config` (edit them with `sudo`), and the commands are:
+
+| | |
+|---|---|
+| `sudo launchctl kickstart -k system/io.github.appstead.spikehog.dns` | apply changes to the config files |
+| `sudo launchctl print system/io.github.appstead.spikehog.dns \| grep state` | is the DNS server running (`.panel` for the panel) |
+| `tail -f /Library/Logs/spikehog/dns.log` | live log; `panel.log` for the panel |
+| `sudo -u _spikehog /opt/spikehog/bin/spikehog-panel setup-code` | show the first-run setup code again |
+| `sudo -u _spikehog /opt/spikehog/bin/spikehog-panel reset-password` | forgot the panel password |
+
+The data lives in `/opt/spikehog/data`. Extra host names for the panel (`SPIKEHOG_PANEL_HOSTS`, see below)
+go into `/Library/LaunchDaemons/io.github.appstead.spikehog.panel.plist`; a reinstall keeps them.
+
+Installed [without Docker](#without-docker) on Linux, the files are in `/opt/spikehog/config` too (edit them
+as root), and the commands are:
+
+| | |
+|---|---|
+| `sudo systemctl restart spikehog-dns` | apply changes to the config files |
+| `systemctl status spikehog-dns spikehog-panel` | are both services running |
+| `journalctl -u spikehog-dns -f` | live log; `-u spikehog-panel` for the panel |
+| `sudo -u spikehog /opt/spikehog/bin/spikehog-panel setup-code` | show the first-run setup code again |
+| `sudo -u spikehog /opt/spikehog/bin/spikehog-panel reset-password` | forgot the panel password |
+
+The data lives in `/opt/spikehog/data`. Settings of the panel's own (`SPIKEHOG_PANEL_HOSTS`,
+`SPIKEHOG_PANEL_LISTEN`) go into `sudo systemctl edit spikehog-panel` as `Environment=` lines; a reinstall
+keeps them.
+
 ## When something does not work
 
 **A site or an app stopped working.** Open *Journal*, pick the device and *Blocked*, and allow the
@@ -202,8 +269,8 @@ other websites from reaching it through DNS rebinding. To open it by another nam
 
 ## Update and uninstall
 
-Update: run the installer again. It installs the release it comes with (files and image), and keeps
-your config, your own lines in `.env` (such as `SPIKEHOG_PANEL_HOSTS`) and the data volume:
+Update: run the installer again. It installs the release it comes with (files and image, or the native
+programs), and keeps your config, your own lines in `.env` (such as `SPIKEHOG_PANEL_HOSTS`) and the data:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/appstead/spikehog/main/spikehog/install.sh | sh
@@ -212,8 +279,9 @@ curl -fsSL https://raw.githubusercontent.com/appstead/spikehog/main/spikehog/ins
 `docker compose pull && docker compose up -d` in `/opt/spikehog` only refreshes the version already
 installed.
 
-Uninstall (keeps `/opt/spikehog/config`; add `--purge` to delete it and the query log too), then
-set the router's DHCP DNS back to automatic:
+Uninstall (keeps `/opt/spikehog/config`; add `--purge` to delete it and the query log too; a native install
+loses its launchd or systemd services, and with `--purge` its `_spikehog` or `spikehog` account), then set
+the router's DHCP DNS back to automatic:
 
 ```sh
 sh /opt/spikehog/install.sh uninstall
@@ -313,7 +381,9 @@ Blocky's own: `make test`, `make lint` (see [README.blocky.md](README.blocky.md)
 
 Set `SPIKEHOG_VERSION` in `spikehog/install.sh` to the new version, merge, then push the
 `spikehog-vX.Y.Z` tag: the workflow publishes `:X.Y.Z`, `:X.Y` and `:latest` (a pre-release such as
-`spikehog-v1.0.0-rc1` publishes only `:1.0.0-rc1`). Every push to `main` publishes `:main`. The prefix keeps
+`spikehog-v1.0.0-rc1` publishes only `:1.0.0-rc1`), and a GitHub release with the native archives
+(`spikehog-X.Y.Z-darwin-arm64.tar.gz` and `-amd64`; `spikehog-X.Y.Z-linux-amd64.tar.gz`, `-arm64`, `-armv7`,
+`-armv6`; built by `spikehog/build-archive.sh`) and their `SHA256SUMS`, which the native installs download. Every push to `main` publishes `:main`. The prefix keeps
 our tags apart from Blocky's `v*` tags. The installer fetches its files from the tag, so a version is
 installable only once its tag is pushed. The Go and Node base images are pinned by digest in
 `spikehog/Dockerfile`; CI runs `govulncheck` with that Go version.

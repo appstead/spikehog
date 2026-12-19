@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/preact';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { PlatformContext } from '../lib/platform';
 import { fakeApi } from '../test/fakeApi';
 import { Login } from './Login';
 
@@ -16,6 +17,16 @@ function submit(password: string) {
 }
 
 describe('Login', () => {
+  it('names the password reset command of a macOS install', () => {
+    render(
+      <PlatformContext.Provider value="macos">
+        <Login onLoggedIn={vi.fn()} />
+      </PlatformContext.Provider>,
+    );
+
+    expect(screen.getByText(/reset-password$/).textContent).toBe('sudo -u _spikehog /opt/spikehog/bin/spikehog-panel reset-password');
+  });
+
   it('says how many attempts are left after a wrong password', async () => {
     fakeApi({ 'POST /api/login': { status: 401, body: { error: 'wrong_password', message: 'x', attemptsLeft: 2 } } });
     render(<Login onLoggedIn={vi.fn()} />);
@@ -46,7 +57,7 @@ describe('Login', () => {
   });
 
   it('calls onLoggedIn on success', async () => {
-    const calls = fakeApi({ 'POST /api/login': { status: 200, body: { authenticated: true, minPasswordLength: 10 } } });
+    const calls = fakeApi({ 'POST /api/login': { status: 200, body: { authenticated: true, minPasswordLength: 10, platform: 'docker' } } });
     const onLoggedIn = vi.fn();
     render(<Login onLoggedIn={onLoggedIn} />);
 

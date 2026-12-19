@@ -14,6 +14,7 @@ import type { ApplyState, Provider, Settings as SettingsData, SettingsChange } f
 import { getSystem } from '../../api/system';
 import { fileSize, num } from '../../lib/format';
 import { lengthProblem } from '../../lib/password';
+import { useCommands } from '../../lib/platform';
 import { plural } from '../../lib/plural';
 import { navigate } from '../../lib/router';
 import { useLoad } from '../../lib/useLoad';
@@ -130,6 +131,7 @@ export function Settings() {
 }
 
 function ApplyNotice({ state }: { readonly state: ApplyState }) {
+  const commands = useCommands();
   switch (state) {
     case 'applied':
       return null;
@@ -151,7 +153,7 @@ function ApplyNotice({ state }: { readonly state: ApplyState }) {
     case 'unsupported':
       return (
         <div class="apply-notice">
-          <Alert tone="info">Налаштування збережуться, але застосуються лише після перезапуску spikehog (docker compose restart).</Alert>
+          <Alert tone="info">Налаштування збережуться, але застосуються лише після перезапуску spikehog: <code>{commands.restart}</code></Alert>
         </div>
       );
   }

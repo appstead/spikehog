@@ -22,7 +22,7 @@ describe('App', () => {
   it('goes on to the router step once the password is set', async () => {
     fakeApi({
       'GET /api/session': () => session(location.pathname === '/welcome' ? { authenticated: true } : { setupRequired: true }),
-      'POST /api/setup': { status: 201, body: { authenticated: true, minPasswordLength: 10 } },
+      'POST /api/setup': { status: 201, body: { authenticated: true, minPasswordLength: 10, platform: 'docker' } },
       'GET /api/system': { status: 200, body: { version: 'dev', dnsAddress: '192.168.0.42' } },
     });
     render(<App />);

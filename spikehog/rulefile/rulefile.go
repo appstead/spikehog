@@ -14,11 +14,13 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/0xERR0R/blocky/spikehog/layout"
 )
 
 const (
 	// DefaultDataDir is the data volume the panel and Blocky share; EnvDataDir overrides it.
-	DefaultDataDir = "/app/data"
+	DefaultDataDir = layout.DataDir
 	EnvDataDir     = "SPIKEHOG_DATA_DIR"
 
 	AllowFile = "allowlist.txt"

@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- spikehog's web panel, on port 8080. Extra host names it answers to: SPIKEHOG_PANEL_HOSTS below. -->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>io.github.appstead.spikehog.panel</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/opt/spikehog/bin/spikehog-panel</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>SPIKEHOG_PANEL_HOSTS</key>
+    <string></string>
+  </dict>
+  <key>UserName</key>
+  <string>_spikehog</string>
+  <key>GroupName</key>
+  <string>_spikehog</string>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <true/>
+  <key>ThrottleInterval</key>
+  <integer>5</integer>
+  <key>StandardOutPath</key>
+  <string>/Library/Logs/spikehog/panel.log</string>
+  <key>StandardErrorPath</key>
+  <string>/Library/Logs/spikehog/panel.log</string>
+</dict>
+</plist>
