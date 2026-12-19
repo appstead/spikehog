@@ -27,7 +27,6 @@ DAEMONS=/Library/LaunchDaemons
 DNS_LABEL=io.github.appstead.spikehog.dns
 PANEL_LABEL=io.github.appstead.spikehog.panel
 SERVICE_USER=_spikehog
-PLISTBUDDY=/usr/libexec/PlistBuddy
 FIREWALL=/usr/libexec/ApplicationFirewall/socketfilterfw
 RELEASES=https://github.com/appstead/spikehog/releases/download
 
@@ -65,6 +64,11 @@ ask() {
 
 SUDO=''
 [ "$(id -u)" -eq 0 ] || SUDO=sudo
+
+case $SPIKEHOG_PANEL_PORT in
+  '' | *[!0-9]* | 0*) die "SPIKEHOG_PANEL_PORT '$SPIKEHOG_PANEL_PORT' is not a port number" ;;
+esac
+[ "$SPIKEHOG_PANEL_PORT" -le 65535 ] || die "SPIKEHOG_PANEL_PORT $SPIKEHOG_PANEL_PORT is not a port number"
 
 # ---------- pure helpers (install_test.sh covers them)
 
@@ -248,16 +252,23 @@ stop_services() {
   done
 }
 
-# panel_hosts: the SPIKEHOG_PANEL_HOSTS of an installed panel job, kept across a reinstall.
+# panel_hosts <plist>: the job's SPIKEHOG_PANEL_HOSTS, kept across a reinstall; nothing when there is no job.
 panel_hosts() {
-  $PLISTBUDDY -c 'Print :EnvironmentVariables:SPIKEHOG_PANEL_HOSTS' "$DAEMONS/$PANEL_LABEL.plist" 2> /dev/null || true
+  [ -f "$1" ] || return 0
+  plutil -extract EnvironmentVariables.SPIKEHOG_PANEL_HOSTS raw -o - "$1" 2> /dev/null || true
+}
+
+# set_panel_env <plist> <port> <hosts>: plutil takes each value as one argument, so no quoting can break it.
+set_panel_env() {
+  $SUDO plutil -replace EnvironmentVariables.SPIKEHOG_PANEL_LISTEN -string ":$2" "$1" &&
+    $SUDO plutil -replace EnvironmentVariables.SPIKEHOG_PANEL_HOSTS -string "$3" "$1"
 }
 
 install_files() {
   src=$WORK/spikehog
   version=$(cat "$src/VERSION" 2> /dev/null || echo "$SPIKEHOG_VERSION")
   info "installing spikehog $version into $DIR"
-  hosts=$(panel_hosts)
+  hosts=$(panel_hosts "$DAEMONS/$PANEL_LABEL.plist")
 
   $SUDO mkdir -p "$DIR/bin" "$DIR/config" "$DIR/data" "$LOGS"
   for f in spikehog spikehog-dns spikehog-panel; do
@@ -292,8 +303,7 @@ install_files() {
   for label in $DNS_LABEL $PANEL_LABEL; do
     $SUDO install -m 644 -o root -g wheel "$src/launchd/$label.plist" "$DAEMONS/$label.plist"
   done
-  $SUDO $PLISTBUDDY -c "Add :EnvironmentVariables:SPIKEHOG_PANEL_LISTEN string :$SPIKEHOG_PANEL_PORT" "$DAEMONS/$PANEL_LABEL.plist"
-  [ -z "$hosts" ] || $SUDO $PLISTBUDDY -c "Set :EnvironmentVariables:SPIKEHOG_PANEL_HOSTS $hosts" "$DAEMONS/$PANEL_LABEL.plist"
+  set_panel_env "$DAEMONS/$PANEL_LABEL.plist" "$SPIKEHOG_PANEL_PORT" "$hosts" || die "could not set the panel's port in $DAEMONS/$PANEL_LABEL.plist"
 }
 
 start_services() {

@@ -78,6 +78,23 @@ for label in $DNS_LABEL $PANEL_LABEL; do
   grep -q "<string>$SERVICE_USER</string>" "$here/$label.plist" || fail "$label.plist does not run as $SERVICE_USER"
 done
 
+# ---- the panel job's environment: a reinstall keeps SPIKEHOG_PANEL_HOSTS (plutil exists only on macOS)
+if command -v plutil > /dev/null 2>&1; then
+  work=$(mktemp -d)
+  plist=$work/$PANEL_LABEL.plist
+  eq "no job yet: no hosts, and no error text taken for them" "" "$(panel_hosts "$plist")"
+  cp "$here/$PANEL_LABEL.plist" "$plist"
+  eq "the shipped job has no hosts" "" "$(panel_hosts "$plist")"
+  SUDO=''
+  set_panel_env "$plist" 8081 "panel.example.com,*.home.example" || fail "set_panel_env failed"
+  eq "hosts read back" "panel.example.com,*.home.example" "$(panel_hosts "$plist")"
+  eq "listen address" ":8081" "$(plutil -extract EnvironmentVariables.SPIKEHOG_PANEL_LISTEN raw -o - "$plist")"
+  set_panel_env "$plist" 8080 "it's \"quoted\"" || fail "a value with quotes must be stored as is"
+  eq "quotes stored as is" "it's \"quoted\"" "$(panel_hosts "$plist")"
+  plutil -lint "$plist" > /dev/null || fail "the edited plist is not valid"
+  rm -rf "$work"
+fi
+
 if [ "$failures" -gt 0 ]; then
   printf '%s failure(s)\n' "$failures"
   exit 1
