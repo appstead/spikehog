@@ -8,13 +8,13 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/0xERR0R/blocky/spikehog/layout"
 )
 
 const (
 	defaultListen     = ":8080"
 	defaultBlockyURL  = "http://127.0.0.1:4000"
-	defaultDataDir    = "/app/data"
-	defaultConfigDir  = "/app/config"
 	defaultDNSAddr    = "127.0.0.1:53"
 	defaultSessionTTL = 30 * 24 * time.Hour
 )
@@ -45,8 +45,8 @@ func ConfigFromEnv() Config {
 	return Config{
 		Listen:       envOr("SPIKEHOG_PANEL_LISTEN", defaultListen),
 		BlockyURL:    envOr("SPIKEHOG_BLOCKY_URL", defaultBlockyURL),
-		DataDir:      envOr("SPIKEHOG_DATA_DIR", defaultDataDir),
-		ConfigDir:    envOr("SPIKEHOG_CONFIG_DIR", defaultConfigDir),
+		DataDir:      envOr("SPIKEHOG_DATA_DIR", layout.DataDir),
+		ConfigDir:    envOr("SPIKEHOG_CONFIG_DIR", layout.ConfigDir),
 		DNSAddr:      envOr("SPIKEHOG_DNS_ADDR", defaultDNSAddr),
 		SessionTTL:   defaultSessionTTL,
 		AllowedHosts: parseHostList(os.Getenv("SPIKEHOG_PANEL_HOSTS")),

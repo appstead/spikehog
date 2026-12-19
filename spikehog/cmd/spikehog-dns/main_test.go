@@ -200,3 +200,42 @@ func TestValidationFailureCarriesBlockysReason(t *testing.T) {
 		t.Errorf("validate = %v, want the end of Blocky's output in it", err)
 	}
 }
+
+func TestBlockyIsFoundNextToSpikehogDNSThroughASymlink(t *testing.T) {
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "bin")
+	if err := os.Mkdir(bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	link := filepath.Join(dir, "spikehog-dns")
+	if err := os.Symlink(filepath.Join(bin, "spikehog-dns"), link); err != nil {
+		t.Fatal(err)
+	}
+
+	// the link's target must exist for EvalSymlinks to follow it
+	if err := os.WriteFile(filepath.Join(bin, "spikehog-dns"), nil, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	got := besideSelf(func() (string, error) { return link, nil }, "spikehog")
+	if want := filepath.Join(bin, "spikehog"); evalOrSelf(got) != evalOrSelf(want) {
+		t.Fatalf("besideSelf = %q, want %q", got, want)
+	}
+}
+
+func TestBlockyDefaultsToTheImagePathWhenTheExecutableIsUnknown(t *testing.T) {
+	got := besideSelf(func() (string, error) { return "", errors.New("no /proc") }, "spikehog")
+	if got != "/app/spikehog" {
+		t.Fatalf("besideSelf = %q, want /app/spikehog", got)
+	}
+}
+
+// evalOrSelf resolves macOS's /var → /private/var, so temp paths compare equal.
+func evalOrSelf(p string) string {
+	if r, err := filepath.EvalSymlinks(filepath.Dir(p)); err == nil {
+		return filepath.Join(r, filepath.Base(p))
+	}
+
+	return p
+}

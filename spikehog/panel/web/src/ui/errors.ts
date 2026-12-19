@@ -45,6 +45,7 @@ export function errorText(err: unknown): string {
     case 'bad_settings':
     case 'bad_upstream':
     case 'bad_backup':
+    case 'bad_devices':
     case 'too_large':
     case 'bad_scope':
     case 'too_many_tokens':

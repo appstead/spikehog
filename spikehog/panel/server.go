@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/0xERR0R/blocky/spikehog/blockyconf"
+	"github.com/0xERR0R/blocky/spikehog/layout"
 	"github.com/go-chi/chi/v5"
 )
 
@@ -120,6 +121,8 @@ func (s *Server) Handler() http.Handler {
 			r.Post("/lists/refresh", s.handleRefreshLists)
 			r.Get("/devices", s.handleDevices)
 			r.Put("/devices", s.handleUpdateDevice)
+			r.Get("/devices/export", s.handleExportDevices)
+			r.Post("/devices/import", s.handleImportDevices)
 			r.Get("/settings", s.handleSettings)
 			r.Put("/settings", s.handleChangeSettings)
 			r.Get("/preferences", s.handlePreferences)
@@ -151,6 +154,8 @@ type sessionInfo struct {
 	SetupRequired     bool `json:"setupRequired"`
 	Authenticated     bool `json:"authenticated"`
 	MinPasswordLength int  `json:"minPasswordLength"`
+	// Platform is layout.Platform: the UI shows that platform's commands (setup code, password reset).
+	Platform string `json:"platform"`
 }
 
 func (s *Server) handleSession(w http.ResponseWriter, r *http.Request) {
@@ -158,6 +163,7 @@ func (s *Server) handleSession(w http.ResponseWriter, r *http.Request) {
 		SetupRequired:     !s.auth.IsSetUp(),
 		Authenticated:     s.sessions.Valid(sessionToken(r), s.auth.Version()),
 		MinPasswordLength: MinPasswordLength,
+		Platform:          layout.Platform,
 	})
 }
 
@@ -374,7 +380,7 @@ func (s *Server) startSession(w http.ResponseWriter, r *http.Request, status int
 	}
 
 	http.SetCookie(w, s.cookie(r, token, int(s.cfg.SessionTTL/time.Second)))
-	writeJSON(w, status, sessionInfo{Authenticated: true, MinPasswordLength: MinPasswordLength})
+	writeJSON(w, status, sessionInfo{Authenticated: true, MinPasswordLength: MinPasswordLength, Platform: layout.Platform})
 }
 
 func (s *Server) cookie(r *http.Request, value string, maxAge int) *http.Cookie {

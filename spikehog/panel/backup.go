@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"time"
 
@@ -152,7 +153,7 @@ func (s *Server) handleRestore(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := s.devices.Import(b.Devices); err != nil {
+	if _, err := s.devices.Import(b.Devices); err != nil {
 		s.serverError(w, "restore devices", err)
 
 		return
@@ -210,21 +211,28 @@ func readBackup(w http.ResponseWriter, r *http.Request) (backupFile, bool) {
 		return b, false
 	}
 
-	if len(b.Devices) > maxDevices {
-		writeError(w, http.StatusUnprocessableEntity, codeBadBackup, "too many devices")
+	if err := checkBackupDevices(b.Devices); err != nil {
+		writeError(w, http.StatusUnprocessableEntity, codeBadBackup, err.Error())
 
 		return b, false
 	}
 
-	for _, d := range b.Devices {
-		if _, err := d.stored(); err != nil {
-			writeError(w, http.StatusUnprocessableEntity, codeBadBackup, "device: "+err.Error())
+	return b, true
+}
 
-			return b, false
+// checkBackupDevices says what is wrong with devices from a file, before anything is written.
+func checkBackupDevices(devs []BackupDevice) error {
+	if len(devs) > maxDevices {
+		return errors.New("too many devices")
+	}
+
+	for _, d := range devs {
+		if _, err := d.stored(); err != nil {
+			return fmt.Errorf("device: %w", err)
 		}
 	}
 
-	return b, true
+	return nil
 }
 
 // restoredSettings checks the backup's settings with Blocky's loader. changed is false when there are

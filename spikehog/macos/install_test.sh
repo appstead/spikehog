@@ -1,0 +1,102 @@
+#!/bin/sh
+# Tests for the macOS installer's pure helpers, on outputs captured from macOS tools.
+#   sh spikehog/macos/install_test.sh
+# Runs on any POSIX sh (Linux or macOS) and changes nothing.
+
+set -u
+
+here=$(cd "$(dirname "$0")" && pwd)
+
+SPIKEHOG_INSTALL_SOURCED=1
+# shellcheck source-path=SCRIPTDIR source=install.sh
+. "$here/install.sh"
+set +e
+
+failures=0
+fail() { failures=$((failures + 1)); printf 'FAIL: %s\n' "$*"; }
+eq() { # eq <name> <want> <got>
+  [ "$2" = "$3" ] || fail "$1: want [$2], got [$3]"
+}
+
+# ---- mac_arch: the archive names Go's architectures
+eq "Apple silicon" arm64 "$(mac_arch arm64)"
+eq "Intel" amd64 "$(mac_arch x86_64)"
+mac_arch i386 > /dev/null && fail "i386 must be refused"
+
+# ---- default_route: `route -n get default`
+route_out='   route to: default
+destination: default
+       mask: default
+    gateway: 192.168.0.1
+  interface: en0
+      flags: <UP,GATEWAY,DONE,STATIC,PRCLONING,GLOBAL>'
+eq "gateway and interface" "192.168.0.1 en0" "$(printf '%s\n' "$route_out" | default_route)"
+eq "a VPN route without a gateway" "- utun4" "$(printf '  interface: utun4\n' | default_route)"
+eq "no default route" "" "$(printf 'route: writing to routing socket: not in table\n' | default_route)"
+
+# ---- is_private_ip
+for ip in 192.168.0.5 10.0.0.2 172.16.1.1 172.31.255.1 fd12:3456::1; do
+  is_private_ip "$ip" || fail "$ip is a home-network address"
+done
+for ip in 172.32.0.1 8.8.8.8 2001:db8::1; do
+  is_private_ip "$ip" && fail "$ip is not a home-network address"
+done
+
+# ---- holders: `lsof -F c` names each process once, spikehog's own left out
+eq "other holders" "dnsmasq
+mDNSResponder" "$(printf 'p88\ncmDNSResponder\nf9\np90\ncdnsmasq\nf4\nf5\np91\ncmDNSResponder\n' | holders)"
+eq "a reinstall: spikehog holds its own ports" "" "$(printf 'p12\ncspikehog\nf7\np13\ncspikehog-panel\nf3\n' | holders)"
+eq "nothing listening" "" "$(printf '' | holders)"
+
+# ---- ac_value: `pmset -g custom` has one section per power source
+pmset_out='Battery Power:
+ Sleep On Power Button 1
+ sleep                15
+ displaysleep         15
+AC Power:
+ Sleep On Power Button 1
+ autorestart          0
+ sleep                1
+ displaysleep         10'
+eq "sleep on AC, not on battery" 1 "$(printf '%s\n' "$pmset_out" | ac_value sleep)"
+eq "autorestart on AC" 0 "$(printf '%s\n' "$pmset_out" | ac_value autorestart)"
+eq "a key this Mac lacks" "" "$(printf 'AC Power:\n sleep 0\n' | ac_value autorestart)"
+
+# ---- free_id: the first id from 300 both users and groups leave free
+eq "skips used user and group ids" 302 "$(printf '_a 300\nroot 0\n_b 301\nstaff 20\n' | free_id)"
+eq "an empty directory" 300 "$(printf '' | free_id)"
+seq 300 499 | awk '{ print "_u", $1 }' | free_id > /dev/null && fail "a full range must fail"
+
+# ---- the commands the web UI shows must name what this installer installs
+platform_ts=$here/../panel/web/src/lib/platform.ts
+for want in "sudo -u $SERVICE_USER $DIR/bin/spikehog-panel" "system/$DNS_LABEL"; do
+  grep -qF "$want" "$platform_ts" || fail "platform.ts does not name [$want]"
+done
+for label in $DNS_LABEL $PANEL_LABEL; do
+  [ -f "$here/$label.plist" ] || fail "no $label.plist next to the installer"
+  grep -q "<string>$label</string>" "$here/$label.plist" || fail "$label.plist has another Label"
+  grep -q "<string>$SERVICE_USER</string>" "$here/$label.plist" || fail "$label.plist does not run as $SERVICE_USER"
+done
+
+# ---- the panel job's environment: a reinstall keeps SPIKEHOG_PANEL_HOSTS (plutil exists only on macOS)
+if command -v plutil > /dev/null 2>&1; then
+  work=$(mktemp -d)
+  plist=$work/$PANEL_LABEL.plist
+  eq "no job yet: no hosts, and no error text taken for them" "" "$(panel_hosts "$plist")"
+  cp "$here/$PANEL_LABEL.plist" "$plist"
+  eq "the shipped job has no hosts" "" "$(panel_hosts "$plist")"
+  SUDO=''
+  set_panel_env "$plist" 8081 "panel.example.com,*.home.example" || fail "set_panel_env failed"
+  eq "hosts read back" "panel.example.com,*.home.example" "$(panel_hosts "$plist")"
+  eq "listen address" ":8081" "$(plutil -extract EnvironmentVariables.SPIKEHOG_PANEL_LISTEN raw -o - "$plist")"
+  set_panel_env "$plist" 8080 "it's \"quoted\"" || fail "a value with quotes must be stored as is"
+  eq "quotes stored as is" "it's \"quoted\"" "$(panel_hosts "$plist")"
+  plutil -lint "$plist" > /dev/null || fail "the edited plist is not valid"
+  rm -rf "$work"
+fi
+
+if [ "$failures" -gt 0 ]; then
+  printf '%s failure(s)\n' "$failures"
+  exit 1
+fi
+echo "macos/install_test.sh: all passed"

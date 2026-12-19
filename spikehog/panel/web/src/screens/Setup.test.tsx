@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/preact';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { PlatformContext } from '../lib/platform';
 import { fakeApi } from '../test/fakeApi';
 import { Setup } from './Setup';
 
@@ -17,6 +18,19 @@ function fill(password: string, repeat: string, code = 'ABCDE-FGHJK') {
 }
 
 describe('Setup', () => {
+  it('tells where to find a lost setup code on the platform it runs on', () => {
+    const { unmount } = render(<Setup minPasswordLength={10} onDone={vi.fn()} onAlreadySetUp={vi.fn()} />);
+    expect(screen.getByText(/setup-code$/).textContent).toBe('docker exec spikehog-panel /app/spikehog-panel setup-code');
+    unmount();
+
+    render(
+      <PlatformContext.Provider value="macos">
+        <Setup minPasswordLength={10} onDone={vi.fn()} onAlreadySetUp={vi.fn()} />
+      </PlatformContext.Provider>,
+    );
+    expect(screen.getByText(/setup-code$/).textContent).toBe('sudo -u _spikehog /opt/spikehog/bin/spikehog-panel setup-code');
+  });
+
   it('checks the passwords before sending them', () => {
     const calls = fakeApi({});
     render(<Setup minPasswordLength={10} onDone={vi.fn()} onAlreadySetUp={vi.fn()} />);
@@ -38,7 +52,7 @@ describe('Setup', () => {
   });
 
   it('sets the password and moves on', async () => {
-    const calls = fakeApi({ 'POST /api/setup': { status: 201, body: { authenticated: true, minPasswordLength: 10 } } });
+    const calls = fakeApi({ 'POST /api/setup': { status: 201, body: { authenticated: true, minPasswordLength: 10, platform: 'docker' } } });
     const onDone = vi.fn();
     render(<Setup minPasswordLength={10} onDone={onDone} onAlreadySetUp={vi.fn()} />);
 
@@ -51,7 +65,7 @@ describe('Setup', () => {
   });
 
   it('sends the setup code as printed, whatever case it was typed in', async () => {
-    const calls = fakeApi({ 'POST /api/setup': { status: 201, body: { authenticated: true, minPasswordLength: 10 } } });
+    const calls = fakeApi({ 'POST /api/setup': { status: 201, body: { authenticated: true, minPasswordLength: 10, platform: 'docker' } } });
     const onDone = vi.fn();
     render(<Setup minPasswordLength={10} onDone={onDone} onAlreadySetUp={vi.fn()} />);
 

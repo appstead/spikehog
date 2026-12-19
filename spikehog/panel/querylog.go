@@ -243,8 +243,8 @@ func (q *QueryLog) List(ctx context.Context, f QueryFilter) (QueryPage, error) {
 
 // conditions turns f into a WHERE clause of fixed strings and its bound arguments.
 func (q *QueryLog) conditions(ctx context.Context, f QueryFilter) (string, []any, error) {
-	where := []string{"1=1"}
-	args := []any{}
+	where := []string{"question_name <> ?"}
+	args := []any{checkDomain}
 
 	if !f.Since.IsZero() {
 		low, err := q.sinceRowid(ctx, f.Since)
@@ -428,13 +428,13 @@ func (q *QueryLog) Activity(ctx context.Context, since time.Time) ([]DeviceActiv
 			SELECT client_ip, max(client_name) AS name, count(*) AS queries,
 			       sum(response_type = ?) AS blocked, min(rowid) AS first_id, max(rowid) AS last_id
 			FROM log_entries
-			WHERE rowid >= ?
+			WHERE rowid >= ? AND question_name <> ?
 			GROUP BY client_ip
 			ORDER BY last_id DESC
 			LIMIT ?
 		) g
 		JOIN log_entries f ON f.rowid = g.first_id
-		JOIN log_entries l ON l.rowid = g.last_id`, blockyBlocked, low, q.maxClients)
+		JOIN log_entries l ON l.rowid = g.last_id`, blockyBlocked, low, checkDomain, q.maxClients)
 	if err != nil {
 		return nil, fmt.Errorf("query log activity: %w", err)
 	}

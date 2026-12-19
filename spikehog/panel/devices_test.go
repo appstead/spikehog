@@ -178,9 +178,29 @@ func TestProfileEntries(t *testing.T) {
 	update(t, d, idAt(t, d, "192.168.0.10"), DeviceSettings{Profile: ProfileKids})
 	update(t, d, idAt(t, d, "192.168.0.20"), DeviceSettings{Profile: ProfileKids})
 
-	want := []rulefile.ProfileEntry{{Profile: rulefile.ProfileKids, Client: "192.168.0.20"}, {Profile: rulefile.ProfileKids, Client: macA}}
+	kids := func(client string) rulefile.ProfileEntry {
+		return rulefile.ProfileEntry{Profile: rulefile.ProfileKids, Client: client}
+	}
+	// by address too: the DNS server does not always know the client's MAC address
+	want := []rulefile.ProfileEntry{kids("192.168.0.10"), kids("192.168.0.20"), kids(v6A), kids(macA)}
 	if got := d.ProfileEntries(); !slices.Equal(got, want) {
-		t.Fatalf("by MAC when known, else by address: got %v, want %v", got, want)
+		t.Fatalf("by MAC and by the addresses the device owns: got %v, want %v", got, want)
+	}
+}
+
+func TestAKidsDeviceIsFilteredWhenTheDNSServerCannotSeeItsMAC(t *testing.T) {
+	d, _ := testDevices(t)
+
+	observe(t, d, seen("192.168.0.10", macA, 0))
+	update(t, d, idAt(t, d, "192.168.0.10"), DeviceSettings{Profile: ProfileKids})
+
+	// what the DNS server reads; its neighbour table has no entry for the client's next query
+	profiles := rulefile.ParseProfiles(rulefile.RenderProfiles(d.ProfileEntries()))
+	if got := profiles.For("", "192.168.0.10"); got != rulefile.ProfileKids {
+		t.Fatalf("a query without a known MAC address got profile %q, want kids", got)
+	}
+	if got := profiles.For(macA, "192.168.0.99"); got != rulefile.ProfileKids {
+		t.Fatalf("by MAC on a new address: got %q, want kids", got)
 	}
 }
 
@@ -252,6 +272,53 @@ func TestDeviceSettingsAreValidated(t *testing.T) {
 
 	if dev := only(t, d); dev.profile() != ProfileStandard {
 		t.Fatalf("no profile means standard: %q", dev.Profile)
+	}
+}
+
+func TestDevicesLeaveOutTheMachineSpikehogRunsOn(t *testing.T) {
+	d, _ := testDevices(t)
+
+	observe(t, d, seen("127.0.0.1", "", 0), seen("::1", "", 0), seen("::ffff:127.0.0.1", "", 0),
+		seen("192.168.0.10", macA, 0))
+
+	if dev := only(t, d); dev.MAC != macA {
+		t.Fatalf("want the network's device alone, got %+v", dev)
+	}
+}
+
+func TestDevicesForgetALoopbackDeviceAnOlderVersionRecorded(t *testing.T) {
+	dir := t.TempDir()
+	at := t0.Format(time.RFC3339)
+	file := `{"version":1,"devices":{
+		"untouched":{"id":"untouched","addresses":{"127.0.0.1":"` + at + `"},"firstSeen":"` + at + `","lastSeen":"` + at + `"},
+		"named":{"id":"named","addresses":{"::1":"` + at + `"},"name":"server","firstSeen":"` + at + `","lastSeen":"` + at + `"}}}`
+	if err := os.WriteFile(filepath.Join(dir, "devices.json"), []byte(file), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	d, err := LoadDevices(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	observe(t, d, seen("192.168.0.10", "", time.Minute))
+
+	devs, _ := d.Snapshot()
+	names := make([]string, 0, len(devs))
+	for _, dev := range devs {
+		names = append(names, dev.ID)
+	}
+	slices.Sort(names)
+	if len(names) != 2 || !slices.Contains(names, "named") || slices.Contains(names, "untouched") {
+		t.Fatalf("got %v: the one the user named stays, the untouched loopback device goes", names)
+	}
+
+	reloaded, err := LoadDevices(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if devs, _ := reloaded.Snapshot(); len(devs) != 2 {
+		t.Fatalf("the cleanup is saved: got %d devices after a reload", len(devs))
 	}
 }
 
@@ -512,7 +579,9 @@ func TestDeviceRenameWithoutProfileKeepsKids(t *testing.T) {
 		t.Fatalf("a rename must keep the profile: %v", body)
 	}
 
-	if got := h.ops.devices.ProfileEntries(); len(got) != 1 || got[0].Client != macA {
+	if got := h.ops.devices.ProfileEntries(); !slices.ContainsFunc(got, func(e rulefile.ProfileEntry) bool {
+		return e.Client == macA && e.Profile == rulefile.ProfileKids
+	}) {
 		t.Fatalf("profiles after the rename: %v", got)
 	}
 }

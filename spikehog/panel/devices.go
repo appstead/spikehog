@@ -125,6 +125,33 @@ func (d *storedDevice) profile() Profile {
 	return d.Profile
 }
 
+// customized: the user named the device, typed it or gave it a profile.
+func (d *storedDevice) customized() bool {
+	return d.Name != "" || d.Kind != "" || d.profile() != ProfileStandard
+}
+
+// onlyLoopback: the device is the machine spikehog runs on, asking itself (the panel's own check, say).
+func (d *storedDevice) onlyLoopback() bool {
+	if d.MAC != "" || len(d.Addresses) == 0 {
+		return false
+	}
+
+	for addr := range d.Addresses {
+		if !isLoopback(addr) {
+			return false
+		}
+	}
+
+	return true
+}
+
+// isLoopback: an address of the machine spikehog runs on, not of a device in the network.
+func isLoopback(addr string) bool {
+	ip, err := netip.ParseAddr(addr)
+
+	return err == nil && ip.Unmap().IsLoopback()
+}
+
 func (d *storedDevice) clone() storedDevice {
 	c := *d
 	c.Addresses = maps.Clone(d.Addresses)
@@ -195,6 +222,10 @@ func (d *Devices) Observe(sightings []Sighting) error {
 	dirty := false
 
 	for _, s := range sightings {
+		if isLoopback(s.IP) {
+			continue
+		}
+
 		changed, err := d.observe(s)
 		if err != nil {
 			return err
@@ -352,10 +383,22 @@ func (d *Devices) owner(addr string) *storedDevice {
 	return best
 }
 
-// prune drops the unnamed standard devices seen longest ago while there are more than d.max.
+// prune drops the loopback devices the user left as they were (older versions recorded them), then the
+// unnamed standard devices seen longest ago while there are more than d.max.
 func (d *Devices) prune() bool {
+	pruned := false
+
+	for id, dev := range d.devices {
+		if dev.onlyLoopback() && !dev.customized() {
+			delete(d.devices, id)
+			delete(d.saved, id)
+
+			pruned = true
+		}
+	}
+
 	if len(d.devices) <= d.max {
-		return false
+		return pruned
 	}
 
 	var ids []string
@@ -474,7 +517,7 @@ func (d *Devices) Customized() []BackupDevice {
 	var out []BackupDevice
 
 	for _, dev := range d.devices {
-		if dev.Name == "" && dev.Kind == "" && dev.profile() == ProfileStandard {
+		if !dev.customized() {
 			continue
 		}
 
@@ -493,10 +536,10 @@ func (d *Devices) Customized() []BackupDevice {
 
 // Import applies the settings of backup devices: to the device with the same MAC address (a device known
 // by its address only: the same address), else to a new device. Other devices keep theirs. Nothing
-// changes when a device is invalid or the file cannot be written.
-func (d *Devices) Import(in []BackupDevice) error {
+// changes when a device is invalid or the file cannot be written. It returns how many devices were new.
+func (d *Devices) Import(in []BackupDevice) (int, error) {
 	if len(in) > d.max {
-		return fmt.Errorf("at most %d devices", d.max)
+		return 0, fmt.Errorf("at most %d devices", d.max)
 	}
 
 	devs := make([]storedDevice, 0, len(in))
@@ -504,7 +547,7 @@ func (d *Devices) Import(in []BackupDevice) error {
 	for _, b := range in {
 		dev, err := b.stored()
 		if err != nil {
-			return err
+			return 0, err
 		}
 
 		devs = append(devs, dev)
@@ -515,11 +558,18 @@ func (d *Devices) Import(in []BackupDevice) error {
 
 	old, oldSaved := d.cloneAll(), maps.Clone(d.saved)
 
+	added := 0
+
 	for i := range devs {
-		if err := d.importOne(&devs[i]); err != nil {
+		isNew, err := d.importOne(&devs[i])
+		if err != nil {
 			d.devices, d.saved = old, oldSaved
 
-			return err
+			return 0, err
+		}
+
+		if isNew {
+			added++
 		}
 	}
 
@@ -528,10 +578,10 @@ func (d *Devices) Import(in []BackupDevice) error {
 	if err := d.save(); err != nil {
 		d.devices, d.saved = old, oldSaved
 
-		return err
+		return 0, err
 	}
 
-	return nil
+	return added, nil
 }
 
 // stored validates b and returns it as a device without an ID.
@@ -575,8 +625,8 @@ func (b BackupDevice) stored() (storedDevice, error) {
 	return dev, nil
 }
 
-// importOne gives dev's settings to the device it is, or adds it. Callers hold d.mu.
-func (d *Devices) importOne(dev *storedDevice) error {
+// importOne gives dev's settings to the device it is, or adds it and reports so. Callers hold d.mu.
+func (d *Devices) importOne(dev *storedDevice) (bool, error) {
 	same := d.byMAC(dev.MAC)
 
 	if dev.MAC == "" {
@@ -592,19 +642,19 @@ func (d *Devices) importOne(dev *storedDevice) error {
 	if same != nil {
 		same.Name, same.Kind, same.Profile = dev.Name, dev.Kind, dev.Profile
 
-		return nil
+		return false, nil
 	}
 
 	id, err := newDeviceID()
 	if err != nil {
-		return err
+		return false, err
 	}
 
 	dev.ID = id
 	d.devices[id] = dev
 	d.saved[id] = dev.LastSeen
 
-	return nil
+	return true, nil
 }
 
 // cloneAll copies every device, for a rollback. Callers hold d.mu.
@@ -650,8 +700,9 @@ func (d *Devices) owners() map[string]*storedDevice {
 	return out
 }
 
-// ProfileEntries lists the clients rulesresolver gives a non-standard profile: a device by its MAC
-// address, or by the addresses it owns when its MAC address is unknown.
+// ProfileEntries lists the clients rulesresolver gives a non-standard profile: a device by its MAC address
+// and by the addresses it owns. The DNS server often lacks a client's MAC address (its own host, or a
+// neighbour entry that expired), and a kids device must not go unfiltered then.
 func (d *Devices) ProfileEntries() []rulefile.ProfileEntry {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -659,7 +710,7 @@ func (d *Devices) ProfileEntries() []rulefile.ProfileEntry {
 	var out []rulefile.ProfileEntry
 
 	for addr, dev := range d.owners() {
-		if dev.profile() == ProfileKids && dev.MAC == "" {
+		if dev.profile() == ProfileKids {
 			out = append(out, rulefile.ProfileEntry{Profile: rulefile.ProfileKids, Client: addr})
 		}
 	}

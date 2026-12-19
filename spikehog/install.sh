@@ -1,6 +1,7 @@
 #!/bin/sh
-# spikehog installer — runs spikehog in Docker on a Linux machine in your home network
-# (Raspberry Pi, mini-PC, old laptop, NAS).
+# spikehog installer — runs spikehog on a Linux machine in your home network (Raspberry Pi, mini-PC,
+# old laptop, NAS): in Docker, or natively as two systemd services where there is no Docker.
+# On macOS it hands over to macos/install.sh, which runs spikehog natively.
 #
 #   curl -fsSL https://raw.githubusercontent.com/appstead/spikehog/main/spikehog/install.sh | sh
 #   sh /opt/spikehog/install.sh uninstall [--purge]
@@ -9,11 +10,14 @@
 #   SPIKEHOG_VERSION  release to install: its files and its image  (default 0.2.1)
 #   SPIKEHOG_DIR    install directory              (default /opt/spikehog)
 #   SPIKEHOG_IMAGE  container image                (default ghcr.io/appstead/spikehog:$SPIKEHOG_VERSION)
+#   SPIKEHOG_NATIVE=1  install natively (systemd services, no Docker); 0: Docker. Default: the way spikehog
+#                      is installed here already, else Docker when it is installed, else native (it asks)
+#   SPIKEHOG_ARCHIVE   native install from this local release archive instead of downloading it
 #   SPIKEHOG_REF    git ref to fetch files from    (default spikehog-v$SPIKEHOG_VERSION)
 #   SPIKEHOG_SRC    local spikehog/ folder to copy files from instead of downloading
 #   SPIKEHOG_YES=1  answer "yes" to every question (non-interactive)
 #   SPIKEHOG_ALLOW_PUBLIC=1  install even when this machine's address is not a home-network one
-#   SPIKEHOG_FORCE=1  skip the "Linux only" check (testing only)
+#   SPIKEHOG_FORCE=1  skip the "Linux only" check and use Docker on macOS too (testing only)
 
 set -eu
 
@@ -25,8 +29,16 @@ SPIKEHOG_SRC=${SPIKEHOG_SRC:-}
 SPIKEHOG_YES=${SPIKEHOG_YES:-0}
 SPIKEHOG_ALLOW_PUBLIC=${SPIKEHOG_ALLOW_PUBLIC:-0}
 SPIKEHOG_FORCE=${SPIKEHOG_FORCE:-0}
+SPIKEHOG_NATIVE=${SPIKEHOG_NATIVE:-}
+SPIKEHOG_ARCHIVE=${SPIKEHOG_ARCHIVE:-}
 RAW_BASE="https://raw.githubusercontent.com/appstead/spikehog/${SPIKEHOG_REF}/spikehog"
+RELEASES=https://github.com/appstead/spikehog/releases/download
 RESOLVED_DROPIN=/etc/systemd/resolved.conf.d/spikehog.conf
+# The native install: the binaries' and the units' paths (spikehog/layout, spikehog/linux) are fixed.
+NATIVE_DIR=/opt/spikehog
+SERVICE_USER=spikehog
+UNITS=/etc/systemd/system
+UNIT_NAMES='spikehog-dns.service spikehog-panel.service'
 
 # ---------- output helpers
 
@@ -93,7 +105,7 @@ check_platform() {
     if [ "$SPIKEHOG_FORCE" = 1 ]; then
       warn "$os is not supported for real use: Docker runs in a VM there, so every device shows up as one IP. Continuing (SPIKEHOG_FORCE=1)."
     else
-      die "spikehog runs on a Linux host (Raspberry Pi, mini-PC, NAS, server). On $os Docker runs inside a VM, which hides each device's IP; use SPIKEHOG_FORCE=1 only to try it out."
+      die "spikehog runs on a Linux host (Raspberry Pi, mini-PC, NAS, server) or on macOS. On $os Docker runs inside a VM, which hides each device's IP; use SPIKEHOG_FORCE=1 only to try it out."
     fi
   fi
 
@@ -174,6 +186,16 @@ is_resolved_stub() { # is_resolved_stub "<name> <address>"
 
 container_running() { $SUDO docker ps --format '{{.Names}}' 2> /dev/null | grep -qx "$1"; }
 
+# service_running <container>: spikehog's DNS (spikehog) or panel (spikehog-panel) runs, in either mode.
+service_running() {
+  if [ "$MODE" = native ]; then
+    case $1 in spikehog) unit=spikehog-dns ;; *) unit=$1 ;; esac
+    systemctl is-active --quiet "$unit.service" 2> /dev/null
+  else
+    container_running "$1"
+  fi
+}
+
 NEED_RESOLVED=0
 # check_port <port> <container> <label>: dies naming the holder when a program other than spikehog
 # holds the port. An owner the tools cannot see counts as spikehog's while <container> runs.
@@ -189,7 +211,7 @@ check_port() {
     if [ "$1" = 53 ] && is_resolved_stub "$l"; then NEED_RESOLVED=1; continue; fi
     case $l in
       'unknown '*)
-        if container_running "$2"; then ours=1; continue; fi
+        if service_running "$2"; then ours=1; continue; fi
         unknown="$unknown${unknown:+, }${l#unknown }" ;;
       *) others="$others${others:+, }$l" ;;
     esac
@@ -327,14 +349,25 @@ install_files() {
   info "installing spikehog $SPIKEHOG_VERSION into $SPIKEHOG_DIR"
   $SUDO mkdir -p "$SPIKEHOG_DIR/config"
   fetch docker-compose.yml "$SPIKEHOG_DIR/docker-compose.yml"
+  install_config
+  save_installer
 
-  # never overwrite the user's own config on a reinstall
+  tz=$(cat /etc/timezone 2>/dev/null || readlink /etc/localtime 2>/dev/null | sed 's|.*/zoneinfo/||' || true)
+  write_env "${tz:-UTC}"
+}
+
+# install_config: config.yml and the lists, never over the user's own on a reinstall.
+install_config() {
   for f in config.yml allowlist.txt denylist.txt; do
     if [ -e "$SPIKEHOG_DIR/config/$f" ]; then
       ok "kept existing config/$f"
       continue
     fi
-    fetch "config/$f" "$SPIKEHOG_DIR/config/$f"
+    if [ "$MODE" = native ]; then
+      $SUDO cp "$WORK/spikehog/config/$f" "$SPIKEHOG_DIR/config/$f" || die "could not copy config/$f"
+    else
+      fetch "config/$f" "$SPIKEHOG_DIR/config/$f"
+    fi
     # Ask the router for device names (reverse DNS), so the log shows names, not just IPs.
     if [ "$f" = config.yml ] && [ -n "$GATEWAY" ]; then
       printf '\n# device names: asked from the router by reverse DNS\nclientLookup:\n  upstream: %s\n' "$GATEWAY" \
@@ -343,11 +376,6 @@ install_files() {
     fi
   done
   $SUDO chmod 644 "$SPIKEHOG_DIR"/config/*
-
-  save_installer
-
-  tz=$(cat /etc/timezone 2>/dev/null || readlink /etc/localtime 2>/dev/null | sed 's|.*/zoneinfo/||' || true)
-  write_env "${tz:-UTC}"
 }
 
 # write_env <tz>: SPIKEHOG_IMAGE and TZ come from this install; every other line of an existing .env (such
@@ -408,7 +436,11 @@ wait_healthy() {
 # The panel prints a one-time setup code until a password is set, and fails once one is (a reinstall).
 SETUP_CODE=''
 read_setup_code() {
-  code=$($SUDO docker exec spikehog-panel /app/spikehog-panel setup-code 2> /dev/null | tr -d ' \r\n') || code=''
+  if [ "$MODE" = native ]; then
+    code=$(as_service "$NATIVE_DIR/bin/spikehog-panel" setup-code 2> /dev/null | tr -d ' \r\n') || code=''
+  else
+    code=$($SUDO docker exec spikehog-panel /app/spikehog-panel setup-code 2> /dev/null | tr -d ' \r\n') || code=''
+  fi
   case $code in
     '' | *[!A-Za-z0-9-]*) SETUP_CODE='' ;;
     *) SETUP_CODE=$code ;;
@@ -417,6 +449,8 @@ read_setup_code() {
 
 next_steps() {
   ip=${LAN_IP:-"<this machine's IP>"}
+  port=8080
+  [ "$MODE" != native ] || port=$(panel_port)
   case $ip in *:*) url_host="[$ip]" ;; *) url_host=$ip ;; esac
   cat <<EOF
 
@@ -437,7 +471,7 @@ EOF
   if [ -n "$SETUP_CODE" ]; then
     cat <<EOF
 ${B}Open the panel${N} and set its password:
-    http://${url_host}:8080
+    http://${url_host}:${port}
   It asks first for this one-time setup code:  ${B}${SETUP_CODE}${N}
   (it proves you can reach this machine; it stops working once the password is set)
 
@@ -445,9 +479,19 @@ EOF
   else
     cat <<EOF
 ${B}Open the panel${N}:
-    http://${url_host}:8080
+    http://${url_host}:${port}
 
 EOF
+  fi
+  if [ "$MODE" = native ]; then
+    cat <<EOF
+${B}Manage${N}:
+    ${NATIVE_DIR}/config/allowlist.txt, denylist.txt, config.yml (as root) — then: sudo systemctl restart spikehog-dns
+    journalctl -u spikehog-dns -f        live log
+    sudo -u ${SERVICE_USER} ${NATIVE_DIR}/bin/spikehog-panel reset-password    forgot the panel password
+    sh ${NATIVE_DIR}/install.sh uninstall    remove (keeps config and data; --purge removes them too)
+EOF
+    return 0
   fi
   cat <<EOF
 ${B}Manage${N} (in ${SPIKEHOG_DIR}):
@@ -458,11 +502,249 @@ ${B}Manage${N} (in ${SPIKEHOG_DIR}):
 EOF
 }
 
+# ---------- choosing Docker or native
+
+MODE=''
+has_systemd() { [ -d /run/systemd/system ]; }
+
+# installed_mode: how spikehog is installed here already (native or docker), or nothing.
+installed_mode() {
+  if [ -f "$UNITS/spikehog-dns.service" ] || [ -x "$NATIVE_DIR/bin/spikehog-dns" ]; then
+    echo native
+  elif [ -f "$SPIKEHOG_DIR/docker-compose.yml" ]; then
+    echo docker
+  fi
+}
+
+mode_words() { if [ "$1" = native ]; then echo "natively (systemd)"; else echo "with Docker"; fi; }
+
+# choose_mode: sets MODE. Never mixes the two: one would hold port 53 against the other.
+choose_mode() {
+  installed=$(installed_mode)
+  case $SPIKEHOG_NATIVE in
+    1) MODE=native ;;
+    0) MODE=docker ;;
+    '') MODE=$installed ;;
+    *) die "SPIKEHOG_NATIVE must be 1 (native) or 0 (Docker), not '$SPIKEHOG_NATIVE'" ;;
+  esac
+  if [ -n "$installed" ] && [ "$MODE" != "$installed" ]; then
+    die "spikehog is installed here $(mode_words "$installed") already. Remove it first (sh $SPIKEHOG_DIR/install.sh uninstall; config is kept), then rerun."
+  fi
+  [ -z "$MODE" ] || return 0
+  if have docker || ! has_systemd; then
+    MODE=docker
+    return 0
+  fi
+  info "Docker is not installed. spikehog can run without it, as two systemd services."
+  ask "Install spikehog natively (no Docker)?" \
+    || die "stopped. Install Docker (curl -fsSL https://get.docker.com | sh) and rerun, or rerun with SPIKEHOG_NATIVE=1."
+  MODE=native
+}
+
+# ---------- native (systemd)
+
+# linux_arch <uname -m>: the release archive's architecture; nothing when there is none.
+linux_arch() {
+  case $1 in
+    x86_64 | amd64) echo amd64 ;;
+    aarch64 | arm64) echo arm64 ;;
+    armv7l) echo armv7 ;;
+    armv6l) echo armv6 ;;
+  esac
+}
+
+ARCH=''
+check_native() {
+  [ "$(uname -s)" = Linux ] || die "the native install is for Linux; on macOS run this script without SPIKEHOG_FORCE"
+  [ "$SPIKEHOG_DIR" = "$NATIVE_DIR" ] || die "the native install lives in $NATIVE_DIR (SPIKEHOG_DIR is for Docker installs)"
+  has_systemd || die "the native install needs systemd; on this system (OpenRC, BusyBox init) use Docker"
+  need_root "the native install (a service account and systemd services)"
+  have tar || die "need tar to unpack spikehog"
+  have useradd || die "need useradd to create the service account $SERVICE_USER"
+  ARCH=$(linux_arch "$(uname -m)")
+  [ -n "$ARCH" ] || die "no native build for $(uname -m)"
+  SUDO=$ROOT
+  ok "native install (systemd), $ARCH"
+}
+
+# download <url> <file>: with curl or wget.
+download() {
+  if have curl; then
+    curl -fsSL --connect-timeout 15 --max-time 600 -o "$2" "$1"
+  elif have wget; then
+    wget -q -T 30 -O "$2" "$1"
+  else
+    die "need curl or wget to download files"
+  fi
+}
+
+# sum_line <name>: the line of one file in SHA256SUMS (on stdin), as `sha256sum -c` reads it.
+sum_line() { awk -v n="$1" '$2 == n || $2 == "*" n'; }
+
+WORK=''
+cleanup_work() { [ -z "$WORK" ] || rm -rf "${WORK:?}"; }
+
+# get_archive: unpacks the release into $WORK/spikehog, checked against the release's SHA256SUMS.
+get_archive() {
+  WORK=$(mktemp -d) || die "could not create a temporary directory"
+  trap cleanup_work EXIT
+  if [ -n "$SPIKEHOG_ARCHIVE" ]; then
+    [ -f "$SPIKEHOG_ARCHIVE" ] || die "SPIKEHOG_ARCHIVE: no file $SPIKEHOG_ARCHIVE"
+    cp "$SPIKEHOG_ARCHIVE" "$WORK/spikehog.tar.gz"
+    ok "using $SPIKEHOG_ARCHIVE"
+  else
+    name=spikehog-$SPIKEHOG_VERSION-linux-$ARCH.tar.gz
+    base=$RELEASES/spikehog-v$SPIKEHOG_VERSION
+    info "downloading spikehog $SPIKEHOG_VERSION ($ARCH)"
+    download "$base/$name" "$WORK/$name" || die "could not download $base/$name (native installs need spikehog 0.3.0 or newer)"
+    download "$base/SHA256SUMS" "$WORK/SHA256SUMS" || die "could not download $base/SHA256SUMS"
+    sum_line "$name" < "$WORK/SHA256SUMS" > "$WORK/sum"
+    [ -s "$WORK/sum" ] || die "the release's SHA256SUMS has no line for $name"
+    (cd "$WORK" && sha256sum -c sum > /dev/null 2>&1) || die "$name does not match the release's SHA256SUMS"
+    ok "checksum verified"
+    mv "$WORK/$name" "$WORK/spikehog.tar.gz"
+  fi
+  tar -xzf "$WORK/spikehog.tar.gz" -C "$WORK" || die "could not unpack the archive"
+  for f in bin/spikehog bin/spikehog-dns bin/spikehog-panel systemd/spikehog-dns.service systemd/spikehog-panel.service VERSION; do
+    [ -f "$WORK/spikehog/$f" ] || die "the archive is not a Linux release: no spikehog/$f"
+  done
+  SPIKEHOG_VERSION=$(cat "$WORK/spikehog/VERSION")
+}
+
+# nologin_shell: the system's "no login" shell, for the service account.
+nologin_shell() {
+  for sh in /usr/sbin/nologin /sbin/nologin /usr/bin/nologin; do
+    [ ! -x "$sh" ] || { echo "$sh"; return 0; }
+  done
+  echo /bin/false
+}
+
+ensure_user() {
+  if id "$SERVICE_USER" > /dev/null 2>&1; then
+    ok "service account $SERVICE_USER exists"
+    return 0
+  fi
+  info "creating the service account $SERVICE_USER"
+  $ROOT useradd -r -U -M -d /nonexistent -s "$(nologin_shell)" -c "spikehog DNS blocker" "$SERVICE_USER" \
+    || die "could not create the service account $SERVICE_USER"
+}
+
+# as_service <command...>: runs a command as the service account, which owns the data.
+as_service() {
+  if [ "$(id -u)" -eq 0 ] && have runuser; then
+    runuser -u "$SERVICE_USER" -- "$@"
+  else
+    sudo -u "$SERVICE_USER" "$@"
+  fi
+}
+
+install_native() {
+  info "installing spikehog $SPIKEHOG_VERSION into $NATIVE_DIR"
+  # UNIT_NAMES is split on purpose: two unit names
+  # shellcheck disable=SC2086
+  $ROOT systemctl stop $UNIT_NAMES 2> /dev/null || true
+  $ROOT mkdir -p "$NATIVE_DIR/bin" "$NATIVE_DIR/config" "$NATIVE_DIR/data"
+  for b in spikehog spikehog-dns spikehog-panel; do
+    $ROOT install -m 755 "$WORK/spikehog/bin/$b" "$NATIVE_DIR/bin/$b" || die "could not install $NATIVE_DIR/bin/$b"
+  done
+  install_config
+  save_installer
+  $ROOT cp "$WORK/spikehog/VERSION" "$NATIVE_DIR/VERSION"
+  $ROOT chmod 755 "$NATIVE_DIR" "$NATIVE_DIR/bin" "$NATIVE_DIR/config"
+  $ROOT chmod 644 "$NATIVE_DIR/VERSION"
+  $ROOT chown -R "$SERVICE_USER:$SERVICE_USER" "$NATIVE_DIR/data"
+  $ROOT chmod 750 "$NATIVE_DIR/data"
+  for u in $UNIT_NAMES; do
+    $ROOT install -m 644 "$WORK/spikehog/systemd/$u" "$UNITS/$u" || die "could not install $UNITS/$u"
+  done
+  $ROOT systemctl daemon-reload
+}
+
+start_native() {
+  info "starting spikehog"
+  # shellcheck disable=SC2086
+  $ROOT systemctl enable --quiet $UNIT_NAMES || die "could not enable the spikehog services"
+  # shellcheck disable=SC2086
+  $ROOT systemctl restart $UNIT_NAMES || die "could not start spikehog; see: journalctl -u spikehog-dns -u spikehog-panel"
+}
+
+# panel_port: the panel's port: 8080, or SPIKEHOG_PANEL_LISTEN's from `systemctl edit spikehog-panel`.
+panel_port() {
+  listen=$(systemctl show --property=Environment --value spikehog-panel.service 2> /dev/null \
+    | tr ' ' '\n' | sed -n 's/^SPIKEHOG_PANEL_LISTEN=//p' | tail -1)
+  port=${listen##*:}
+  case $port in '' | *[!0-9]*) echo 8080 ;; *) echo "$port" ;; esac
+}
+
+# wait_native: up to 3 minutes for DNS (the first start downloads ~1M blocked domains) and the panel.
+wait_native() {
+  info "waiting for spikehog to answer (the first start downloads ~1M blocked domains)"
+  i=0
+  until "$NATIVE_DIR/bin/spikehog" healthcheck > /dev/null 2>&1; do
+    i=$((i + 1))
+    [ $i -lt 60 ] || { warn "the DNS server did not answer. Last log lines:"; $ROOT journalctl -u spikehog-dns -n 20 --no-pager >&2 || true; exit 1; }
+    sleep 3
+  done
+  ok "DNS server is up"
+  i=0
+  until SPIKEHOG_PANEL_LISTEN=":$(panel_port)" "$NATIVE_DIR/bin/spikehog-panel" healthcheck > /dev/null 2>&1; do
+    i=$((i + 1))
+    [ $i -lt 20 ] || { warn "the web panel did not answer. Last log lines:"; $ROOT journalctl -u spikehog-panel -n 20 --no-pager >&2 || true; exit 1; }
+    sleep 3
+  done
+  ok "web panel is up"
+}
+
+# uninstall_native <--purge or nothing>: the services and binaries; --purge also the account and
+# `systemctl edit` overrides (the install directory goes in uninstall). Literal paths: nothing else is removed.
+uninstall_native() {
+  need_root "removing spikehog"
+  SUDO=$ROOT
+  SPIKEHOG_DIR=$NATIVE_DIR
+  info "stopping spikehog"
+  # shellcheck disable=SC2086
+  $ROOT systemctl disable --now $UNIT_NAMES 2> /dev/null || true
+  $ROOT rm -f /etc/systemd/system/spikehog-dns.service /etc/systemd/system/spikehog-panel.service
+  $ROOT systemctl daemon-reload
+  $ROOT rm -rf /opt/spikehog/bin
+  [ "$1" = --purge ] || return 0
+  $ROOT rm -rf /etc/systemd/system/spikehog-dns.service.d /etc/systemd/system/spikehog-panel.service.d
+  if id "$SERVICE_USER" > /dev/null 2>&1; then
+    $ROOT userdel "$SERVICE_USER" || warn "could not remove the service account $SERVICE_USER"
+  fi
+  if grep -q "^$SERVICE_USER:" /etc/group 2> /dev/null; then
+    $ROOT groupdel "$SERVICE_USER" 2> /dev/null || true
+  fi
+}
+
+# ---------- macOS
+
+# macos_installer <args>: runs macos/install.sh from the same release, with this release's version.
+macos_installer() {
+  info "macOS: spikehog runs natively here (launchd services, no Docker)"
+  dir=$(mktemp -d)
+  if [ -n "$SPIKEHOG_SRC" ]; then
+    cp "$SPIKEHOG_SRC/macos/install.sh" "$dir/install.sh" || die "could not copy $SPIKEHOG_SRC/macos/install.sh"
+  else
+    curl -fsSL --connect-timeout 15 --max-time 120 -o "$dir/install.sh" "$RAW_BASE/macos/install.sh" \
+      || die "could not download $RAW_BASE/macos/install.sh"
+  fi
+  status=0
+  SPIKEHOG_VERSION=$SPIKEHOG_VERSION SPIKEHOG_YES=$SPIKEHOG_YES SPIKEHOG_ALLOW_PUBLIC=$SPIKEHOG_ALLOW_PUBLIC \
+    sh "$dir/install.sh" "$@" || status=$?
+  rm -rf "$dir"
+  exit "$status"
+}
+
 # ---------- uninstall
 
 uninstall() {
   purge=${1:-}
-  if [ -f "$SPIKEHOG_DIR/docker-compose.yml" ]; then
+  native=0
+  if [ "$(installed_mode)" = native ]; then
+    native=1
+    uninstall_native "$purge"
+  elif [ -f "$SPIKEHOG_DIR/docker-compose.yml" ]; then
     if docker_usable && find_compose; then
       info "stopping spikehog"
       if [ "$purge" = --purge ]; then
@@ -486,6 +768,8 @@ uninstall() {
   if [ "$purge" = --purge ]; then
     $SUDO rm -rf "$SPIKEHOG_DIR"
     ok "removed $SPIKEHOG_DIR"
+  elif [ "$native" = 1 ]; then
+    ok "spikehog removed; config and data kept in $NATIVE_DIR (--purge removes them)"
   else
     ok "spikehog stopped; config kept in $SPIKEHOG_DIR/config"
   fi
@@ -496,16 +780,32 @@ uninstall() {
 
 # install_test.sh sources this file for its functions; it sets SPIKEHOG_INSTALL_SOURCED=1.
 if [ "${SPIKEHOG_INSTALL_SOURCED:-0}" != 1 ]; then
+  if [ "$(uname -s)" = Darwin ] && [ "$SPIKEHOG_FORCE" != 1 ]; then
+    macos_installer "$@"
+  fi
   case ${1:-install} in
     install)
       check_platform
-      check_docker
-      detect_network
-      check_ports
-      install_files
-      pull_image
-      if [ "$NEED_RESOLVED" = 1 ]; then free_port53_from_resolved; fi
-      start
+      choose_mode
+      if [ "$MODE" = native ]; then
+        check_native
+        detect_network
+        check_ports
+        get_archive
+        ensure_user
+        install_native
+        if [ "$NEED_RESOLVED" = 1 ]; then free_port53_from_resolved; fi
+        start_native
+        wait_native
+      else
+        check_docker
+        detect_network
+        check_ports
+        install_files
+        pull_image
+        if [ "$NEED_RESOLVED" = 1 ]; then free_port53_from_resolved; fi
+        start
+      fi
       read_setup_code
       next_steps
       ;;

@@ -2,6 +2,7 @@ import { ChevronRight } from 'lucide-preact';
 import { useEffect, useState } from 'preact/hooks';
 
 import { login } from '../api/session';
+import { useCommands } from '../lib/platform';
 import { clock, plural } from '../lib/plural';
 import { Alert } from '../ui/Alert';
 import { errorText } from '../ui/errors';
@@ -17,6 +18,7 @@ type Problem =
   | { readonly kind: 'failed'; readonly text: string };
 
 export function Login({ onLoggedIn, notice }: LoginProps) {
+  const commands = useCommands();
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<Problem>({ kind: 'none' });
@@ -117,7 +119,7 @@ export function Login({ onLoggedIn, notice }: LoginProps) {
 
         <Alert tone="info">
           Пароль задається під час першого входу. Забули — виконайте на сервері в теці spikehog:{' '}
-          <code>docker compose exec panel /app/spikehog-panel reset-password</code>
+          <code>{commands.resetPassword}</code>
         </Alert>
       </form>
       <p class="page-footnote">spikehog</p>

@@ -1,5 +1,5 @@
 import {
-  asRecord, asString, field, isBool, isNumber, isString, listField, oneOf, optionalString, request, timeField,
+  asRecord, asString, field, isBool, isNumber, isRecord, isString, listField, oneOf, optionalString, request, timeField,
 } from './client';
 
 export const deviceKinds = [
@@ -104,4 +104,35 @@ export async function updateDevice(id: string, change: DeviceChange): Promise<De
   );
 
   return { id: field(o, 'id', isString), applied: field(o, 'applied', isBool) };
+}
+
+/** GET downloads the devices file (the panel names it); the browser sends the session cookie. */
+export const devicesExportURL = '/api/devices/export';
+
+/** What a file holds for a devices import, to say so first; null when it is no devices file or backup. */
+export interface DevicesFileSummary {
+  readonly devices: number;
+}
+
+/** A devices file, or a full backup: an import takes its devices alone. */
+export function summarizeDevicesFile(v: unknown): DevicesFileSummary | null {
+  if (!isRecord(v) || v.version !== 1 || (v.format !== 'spikehog-devices' && v.format !== 'spikehog-backup')) {
+    return null;
+  }
+
+  return { devices: Array.isArray(v.devices) ? v.devices.length : 0 };
+}
+
+export interface DevicesImport {
+  /** Devices spikehog had not seen: it knows them once they connect. */
+  readonly added: number;
+  /** Devices it knew, found by MAC address (by IP address for one without). */
+  readonly updated: number;
+}
+
+/** Imports a parsed devices file as it is; the panel checks every device before it changes any. */
+export async function importDevices(file: unknown): Promise<DevicesImport> {
+  const o = asRecord(await request('POST', '/api/devices/import', file));
+
+  return { added: field(o, 'added', isNumber), updated: field(o, 'updated', isNumber) };
 }
