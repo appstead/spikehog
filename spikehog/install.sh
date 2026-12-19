@@ -328,8 +328,15 @@ install_files() {
   info "installing spikehog $SPIKEHOG_VERSION into $SPIKEHOG_DIR"
   $SUDO mkdir -p "$SPIKEHOG_DIR/config"
   fetch docker-compose.yml "$SPIKEHOG_DIR/docker-compose.yml"
+  install_config
+  save_installer
 
-  # never overwrite the user's own config on a reinstall
+  tz=$(cat /etc/timezone 2>/dev/null || readlink /etc/localtime 2>/dev/null | sed 's|.*/zoneinfo/||' || true)
+  write_env "${tz:-UTC}"
+}
+
+# install_config: config.yml and the lists, never over the user's own on a reinstall.
+install_config() {
   for f in config.yml allowlist.txt denylist.txt; do
     if [ -e "$SPIKEHOG_DIR/config/$f" ]; then
       ok "kept existing config/$f"
@@ -344,11 +351,6 @@ install_files() {
     fi
   done
   $SUDO chmod 644 "$SPIKEHOG_DIR"/config/*
-
-  save_installer
-
-  tz=$(cat /etc/timezone 2>/dev/null || readlink /etc/localtime 2>/dev/null | sed 's|.*/zoneinfo/||' || true)
-  write_env "${tz:-UTC}"
 }
 
 # write_env <tz>: SPIKEHOG_IMAGE and TZ come from this install; every other line of an existing .env (such
