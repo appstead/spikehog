@@ -50,7 +50,7 @@ describe('Device schedule', () => {
     page();
 
     const c = await card();
-    expect(within(c).getByText(/Без інтернету за розкладом до \S*\d\d:\d\d/)).toBeTruthy();
+    expect(within(c).getByText(/Без інтернету за розкладом до (\S+ )?\d\d:\d\d/)).toBeTruthy();
     fireEvent.click(within(c).getByRole('button', { name: 'Ще 30 хв' }));
 
     expect(await screen.findByText('«Планшет»: ще 30 хв.')).toBeTruthy();
