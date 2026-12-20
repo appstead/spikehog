@@ -186,6 +186,11 @@ func (s *Server) handleRestore(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// the background sync tries again within a minute; the devices are restored either way
+	if _, err := s.syncCategoriesLocked(); err != nil {
+		s.log.Error("Server.handleRestore: giving the DNS server the categories failed", "error", err)
+	}
+
 	s.log.Info("backup restored", "rules", len(b.Rules), "devices", len(b.Devices),
 		"settingsChanged", settingsChanged, "client", clientAddr(r))
 	writeJSON(w, http.StatusOK, restoreResult{Rules: len(b.Rules), Devices: len(b.Devices), Settings: settingsChanged})

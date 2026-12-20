@@ -98,26 +98,35 @@ func Version(allow, deny, profiles []byte) string {
 	return hex.EncodeToString(h.Sum(nil)[:versionBytes])
 }
 
-// ProfileEntry assigns a profile to a client, given as a MAC address or an IP address, and optionally the
-// schedule of ProfilesDoc.Schedules with this id.
+// ProfileEntry assigns a profile to a client, given as a MAC address or an IP address. ID names the
+// device: its schedule and categories in ProfilesDoc are under it.
 type ProfileEntry struct {
 	Profile, Client string
-	Schedule        string
+	ID              string
 }
 
-// ProfilesDoc is the content of the profiles file.
+// ProfilesDoc is the content of the profiles file. Ids are short tokens without spaces (the panel's
+// device ids).
 type ProfilesDoc struct {
-	Entries []ProfileEntry
-	// Schedules by id: a short token without spaces (the panel's device id).
+	Entries   []ProfileEntry
 	Schedules map[string]Schedule
+	// Categories are the extra list groups of a kids device, as names CategoryClient takes.
+	Categories map[string][]string
+}
+
+// CategoryClient is the client name the resolver adds to the queries of a kids device with category: the
+// panel's settings give it the category's list group in clientGroupsBlock.
+func CategoryClient(category string) string {
+	return KidsClient + "-" + category
 }
 
 // RenderProfiles writes the profiles file under a header:
 //
-//	kids <client> [<schedule id>]
+//	kids <client> [<id>]
 //	schedule <id> <days> <HH:MM>-<HH:MM>      one line per blocked window
 //	allow <id> <domain>                        reachable inside a blocked window
 //	override <id> <mode> <Unix seconds>        the mode until then
+//	categories <id> <name>,<name>              extra list groups
 func RenderProfiles(doc ProfilesDoc) []byte {
 	var b bytes.Buffer
 
@@ -125,11 +134,17 @@ func RenderProfiles(doc ProfilesDoc) []byte {
 
 	for _, e := range doc.Entries {
 		fields := []string{e.Profile, e.Client}
-		if e.Schedule != "" {
-			fields = append(fields, e.Schedule)
+		if e.ID != "" {
+			fields = append(fields, e.ID)
 		}
 
 		writeLine(&b, fields...)
+	}
+
+	for _, id := range slices.Sorted(maps.Keys(doc.Categories)) {
+		if cats := doc.Categories[id]; len(cats) > 0 {
+			writeLine(&b, lineCategories, id, strings.Join(cats, ","))
+		}
 	}
 
 	for _, id := range slices.Sorted(maps.Keys(doc.Schedules)) {
@@ -152,9 +167,10 @@ func RenderProfiles(doc ProfilesDoc) []byte {
 }
 
 const (
-	lineSchedule = "schedule"
-	lineAllow    = "allow"
-	lineOverride = "override"
+	lineSchedule   = "schedule"
+	lineAllow      = "allow"
+	lineOverride   = "override"
+	lineCategories = "categories"
 )
 
 func writeLine(b *bytes.Buffer, fields ...string) {
@@ -164,18 +180,19 @@ func writeLine(b *bytes.Buffer, fields ...string) {
 
 // Profiles is a parsed profiles file.
 type Profiles struct {
-	byClient  map[string]clientLine
-	schedules map[string]*compiled
+	byClient   map[string]clientLine
+	schedules  map[string]*compiled
+	categories map[string][]string
 }
 
 type clientLine struct {
-	profile, schedule string
+	profile, id string
 }
 
 // ParseProfiles reads the lines RenderProfiles writes; clients are normalized like neigh.Table keys. A
 // line it cannot read is skipped, so one bad line costs one rule, not the file.
 func ParseProfiles(data []byte) Profiles {
-	p := Profiles{byClient: map[string]clientLine{}, schedules: map[string]*compiled{}}
+	p := Profiles{byClient: map[string]clientLine{}, schedules: map[string]*compiled{}, categories: map[string][]string{}}
 
 	sc := bufio.NewScanner(bytes.NewReader(data))
 	for sc.Scan() {
@@ -204,6 +221,10 @@ func (p *Profiles) parseLine(fields []string) {
 		if w, err := ParseWindow(fields[2], fields[3]); err == nil {
 			p.schedule(fields[1]).Blocked = append(p.schedule(fields[1]).Blocked, w)
 		}
+	case kind == lineCategories && len(fields) == withSchedule:
+		p.categories[fields[1]] = slices.DeleteFunc(strings.Split(fields[2], ","), func(c string) bool {
+			return !validCategory(c)
+		})
 	case kind == lineAllow && len(fields) == withSchedule:
 		p.schedule(fields[1]).Allow = append(p.schedule(fields[1]).Allow, fields[2])
 	case kind == lineOverride && len(fields) == overrideFields:
@@ -215,7 +236,7 @@ func (p *Profiles) parseLine(fields []string) {
 		if client := normalizeClient(fields[1]); client != "" {
 			cl := clientLine{profile: kind}
 			if len(fields) == withSchedule {
-				cl.schedule = fields[2]
+				cl.id = fields[2]
 			}
 
 			p.byClient[client] = cl
@@ -256,7 +277,7 @@ func (p Profiles) For(mac, ip string) string {
 }
 
 // Client returns what the file says about a client by its MAC address, else its IP address. A kids client
-// whose schedule has no line is a kids client without a schedule.
+// whose id has no schedule line is a kids client without a schedule.
 func (p Profiles) Client(mac, ip string) Client {
 	cl, ok := p.byClient[mac]
 	if !ok || mac == "" {
@@ -264,11 +285,17 @@ func (p Profiles) Client(mac, ip string) Client {
 	}
 
 	c := Client{Profile: cl.profile}
-	if cl.profile == ProfileKids && cl.schedule != "" {
-		c.schedule = p.schedules[cl.schedule]
+	if cl.profile == ProfileKids && cl.id != "" {
+		c.schedule = p.schedules[cl.id]
+		c.Categories = p.categories[cl.id]
 	}
 
 	return c
+}
+
+// validCategory: a category name is lower-case ASCII letters, so its client name stays a plain token.
+func validCategory(s string) bool {
+	return s != "" && strings.Trim(s, "abcdefghijklmnopqrstuvwxyz") == ""
 }
 
 // ReadApplied returns the version the resolver last loaded, or "" if it has not written one.

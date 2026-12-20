@@ -2,6 +2,7 @@ package rulefile
 
 import (
 	"path/filepath"
+	"slices"
 	"testing"
 )
 
@@ -96,6 +97,29 @@ func TestProfilesRoundTrip(t *testing.T) {
 		if got := p.For(c.mac, c.ip); got != c.want {
 			t.Errorf("For(%q, %q) = %q, want %q", c.mac, c.ip, got, c.want)
 		}
+	}
+}
+
+func TestCategoriesRoundTripThroughTheProfilesFile(t *testing.T) {
+	raw := RenderProfiles(ProfilesDoc{
+		Entries: []ProfileEntry{
+			{Profile: ProfileKids, Client: "3c:28:6d:11:22:b0", ID: "d1"},
+			{Profile: ProfileKids, Client: "192.168.0.20", ID: "d2"},
+		},
+		Categories: map[string][]string{"d1": {"gaming", "social"}, "d2": nil},
+	})
+	raw = append(raw, []byte("categories d2 video,Bad-Name,\n")...)
+
+	p := ParseProfiles(raw)
+
+	if got := p.Client("3c:28:6d:11:22:b0", "").Categories; !slices.Equal(got, []string{"gaming", "social"}) {
+		t.Errorf("d1: %v", got)
+	}
+	if got := p.Client("", "192.168.0.20").Categories; !slices.Equal(got, []string{"video"}) {
+		t.Errorf("d2: %v; a name that is not a plain token is dropped", got)
+	}
+	if got := p.Client("", "192.168.0.21").Categories; got != nil {
+		t.Errorf("an unknown client: %v", got)
 	}
 }
 

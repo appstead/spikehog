@@ -11,6 +11,10 @@ export type DeviceKind = (typeof deviceKinds)[number];
 export const profiles = ['standard', 'kids'] as const;
 export type Profile = (typeof profiles)[number];
 
+/** List groups a kids device can have besides its profile's. */
+export const categories = ['social', 'gaming', 'gambling', 'video'] as const;
+export type Category = (typeof categories)[number];
+
 /** The panel's limit on a device name, in characters. */
 export const maxDeviceName = 40;
 
@@ -67,6 +71,7 @@ export interface Device {
   /** What a kids device with a timetable gets now, until modeUntil; null without a timetable. */
   readonly mode: Mode | null;
   readonly modeUntil: number | null;
+  readonly categories: readonly Category[];
 }
 
 export interface DeviceList {
@@ -89,16 +94,28 @@ export interface DeviceChange {
   readonly schedule?: DeviceSchedule;
   /** Starts an override for minutes from now; mode null ends the current one. */
   readonly override?: { readonly mode: Mode; readonly minutes: number } | { readonly mode: null };
+  readonly categories?: readonly Category[];
 }
 
 export interface DeviceUpdate {
   readonly id: string;
   /** Blocky uses the profile change already. */
   readonly applied: boolean;
+  /** The change loads or unloads a category's list: the DNS server restarts for a few seconds. */
+  readonly restarting: boolean;
 }
 
 const isKind = oneOf(deviceKinds);
 const isMode = oneOf(modes);
+const isCategory = oneOf(categories);
+
+function parseCategory(v: unknown): Category {
+  if (!isCategory(v)) {
+    throw new TypeError(`unknown category ${String(v)}`);
+  }
+
+  return v;
+}
 
 function parseWindow(v: unknown): ScheduleWindow {
   const o = asRecord(v);
@@ -157,6 +174,7 @@ export function parseDevice(v: unknown): Device {
     override: parseOverride(o.override),
     mode: o.mode === undefined ? null : field(o, 'mode', isMode),
     modeUntil: optionalTime(o, 'modeUntil'),
+    categories: listField(o, 'categories', parseCategory),
   };
 }
 
@@ -188,13 +206,14 @@ export async function updateDevice(id: string, change: DeviceChange): Promise<De
       ...(change.kind === undefined ? {} : { kind: change.kind ?? '' }),
       ...(change.profile === undefined ? {} : { profile: change.profile }),
       ...(change.schedule === undefined ? {} : { schedule: change.schedule }),
+      ...(change.categories === undefined ? {} : { categories: change.categories }),
       ...(change.override === undefined
         ? {}
         : { override: change.override.mode === null ? { mode: '', minutes: 0 } : change.override }),
     }),
   );
 
-  return { id: field(o, 'id', isString), applied: field(o, 'applied', isBool) };
+  return { id: field(o, 'id', isString), applied: field(o, 'applied', isBool), restarting: o.restarting === true };
 }
 
 /** GET downloads the devices file (the panel names it); the browser sends the session cookie. */

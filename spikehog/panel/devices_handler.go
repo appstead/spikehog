@@ -78,6 +78,8 @@ type Device struct {
 	// Mode is what a kids device gets now (kids or blocked), until ModeUntil when its timetable says when.
 	Mode      string     `json:"mode,omitempty"`
 	ModeUntil *time.Time `json:"modeUntil,omitempty"`
+	// Categories are a kids device's extra list groups (categories.go).
+	Categories []string `json:"categories,omitempty"`
 }
 
 // DeviceCounts feed the UI's filter tabs.
@@ -103,16 +105,19 @@ type deviceUpdate struct {
 	Kind    DeviceKind `json:"kind,omitempty"`
 	Profile Profile    `json:"profile"`
 	Applied bool       `json:"applied"`
+	// Restarting: the change gave Blocky another list group, so the DNS server restarts with it.
+	Restarting bool `json:"restarting"`
 }
 
 // deviceBody is a PUT /api/devices body; a missing field keeps its value.
 type deviceBody struct {
-	ID       string          `json:"id"`
-	Name     *string         `json:"name"`
-	Kind     *DeviceKind     `json:"kind"`
-	Profile  *Profile        `json:"profile"`
-	Schedule *DeviceSchedule `json:"schedule"`
-	Override *OverrideChange `json:"override"`
+	ID         string          `json:"id"`
+	Name       *string         `json:"name"`
+	Kind       *DeviceKind     `json:"kind"`
+	Profile    *Profile        `json:"profile"`
+	Schedule   *DeviceSchedule `json:"schedule"`
+	Override   *OverrideChange `json:"override"`
+	Categories *[]string       `json:"categories"`
 }
 
 // handleDevices serves GET /api/devices: every device seen in the last 30 days, named or with a profile,
@@ -207,7 +212,7 @@ func buildDeviceList(stored []storedDevice, owners map[string]string, activity [
 		}
 
 		slices.Sort(dev.Addresses)
-		dev.Schedule, dev.Override = d.Schedule, d.activeOverride(now)
+		dev.Schedule, dev.Override, dev.Categories = d.Schedule, d.activeOverride(now), d.Categories
 
 		if s, ok := d.timetable(now); ok {
 			dev.Mode = s.ModeAt(now)
@@ -254,6 +259,7 @@ func (s *Server) handleUpdateDevice(w http.ResponseWriter, r *http.Request) {
 	update, err := s.UpdateDevice(r.Context(), body.ID,
 		DeviceChange{
 			Name: body.Name, Kind: body.Kind, Profile: body.Profile, Schedule: body.Schedule, Override: body.Override,
+			Categories: body.Categories,
 		}, clientAddr(r))
 
 	switch {
@@ -267,6 +273,8 @@ func (s *Server) handleUpdateDevice(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnprocessableEntity, "bad_schedule", err.Error())
 	case errors.Is(err, ErrBadOverride):
 		writeError(w, http.StatusUnprocessableEntity, "bad_override", err.Error())
+	case errors.Is(err, ErrBadCategories):
+		writeError(w, http.StatusUnprocessableEntity, "bad_categories", err.Error())
 	case errors.Is(err, ErrDeviceNotFound):
 		writeError(w, http.StatusNotFound, "device_not_found", err.Error())
 	case errors.Is(err, errProfilesNotSaved):
@@ -300,10 +308,16 @@ func (o *Ops) UpdateDevice(ctx context.Context, id string, change DeviceChange, 
 		applied = o.waitApplied(ctx)
 	}
 
+	// after the profiles apply: the restart would otherwise hold them up
+	restarting, err := o.syncCategories()
+	if err != nil {
+		return deviceUpdate{}, fmt.Errorf("%w: %w", errProfilesNotSaved, err)
+	}
+
 	o.log.Info("device updated", "device", dev.ID, "profile", dev.profile(), "client", actor)
 
 	return deviceUpdate{
-		ID: dev.ID, Name: dev.Name, Kind: dev.Kind, Profile: dev.profile(), Applied: applied,
+		ID: dev.ID, Name: dev.Name, Kind: dev.Kind, Profile: dev.profile(), Applied: applied, Restarting: restarting,
 	}, nil
 }
 

@@ -129,7 +129,7 @@ func TestSchedulesRoundTripThroughTheProfilesFile(t *testing.T) {
 	until := time.Unix(1_800_000_000, 0)
 	raw := RenderProfiles(ProfilesDoc{
 		Entries: []ProfileEntry{
-			{Profile: ProfileKids, Client: "3c:28:6d:11:22:b0", Schedule: "d1"},
+			{Profile: ProfileKids, Client: "3c:28:6d:11:22:b0", ID: "d1"},
 			{Profile: ProfileKids, Client: "192.168.0.20"},
 		},
 		Schedules: map[string]Schedule{"d1": {

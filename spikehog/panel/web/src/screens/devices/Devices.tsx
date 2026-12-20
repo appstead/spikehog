@@ -13,6 +13,7 @@ import { errorText } from '../../ui/errors';
 import { LoadError, PageHeader, Skeleton } from '../../ui/Page';
 import { Segmented } from '../../ui/Segmented';
 import { showToast } from '../../ui/toast';
+import { DeviceCategories } from './DeviceCategories';
 import { DeviceScheduleRow } from './DeviceSchedule';
 import { DevicesTransfer } from './DevicesTransfer';
 
@@ -297,6 +298,7 @@ function DeviceCard({ device: d, clock, onSaved }: CardProps) {
         </div>
       </div>
       {d.profile === 'kids' && <DeviceScheduleRow device={d} clock={clock} onSaved={onSaved} />}
+      {d.profile === 'kids' && <DeviceCategories device={d} onSaved={onSaved} />}
       <div class="device-foot">
         <label class={d.profile === 'kids' ? 'select select-small profile-kids' : 'select select-small'}>
           {d.profile === 'kids' ? <Lock size={14} aria-hidden="true" /> : <ShieldCheck size={14} aria-hidden="true" />}

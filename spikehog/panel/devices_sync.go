@@ -54,6 +54,10 @@ func (o *Ops) syncDevices(ctx context.Context) {
 	if _, err := o.syncProfiles(); err != nil {
 		o.log.Error("Ops.syncDevices: writing profiles failed", "error", err)
 	}
+
+	if _, err := o.syncCategories(); err != nil {
+		o.log.Error("Ops.syncDevices: giving the DNS server the categories failed", "error", err)
+	}
 }
 
 // syncProfiles writes Blocky's profile file from the devices and reports whether it changed. The snapshot

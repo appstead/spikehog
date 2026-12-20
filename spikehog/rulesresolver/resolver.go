@@ -148,7 +148,7 @@ func (r *Resolver) Resolve(ctx context.Context, request *model.Request) (*model.
 	}
 
 	if !client.Scheduled() {
-		return r.resolve(ctx, request, rules, client.Profile == rulefile.ProfileKids)
+		return r.resolve(ctx, request, rules, client)
 	}
 
 	if client.ModeAt(r.now()) == rulefile.ModeBlocked {
@@ -157,17 +157,26 @@ func (r *Resolver) Resolve(ctx context.Context, request *model.Request) (*model.
 		}
 	}
 
-	resp, err := r.resolve(ctx, request, rules, true)
+	resp, err := r.resolve(ctx, request, rules, client)
 
 	return withShortTTL(resp), err
 }
 
-// resolve applies the user's rules, and for a kids device its client groups and safe search.
+// resolve applies the user's rules, and for a kids device its client groups, those of its categories, and
+// safe search.
 func (r *Resolver) resolve(ctx context.Context, request *model.Request, rules *ruleSets,
-	kids bool,
+	client rulefile.Client,
 ) (*model.Response, error) {
+	kids := client.Profile == rulefile.ProfileKids
 	if kids {
-		request = withClientName(request, rulefile.KidsClient)
+		names := make([]string, 0, 1+len(client.Categories))
+		names = append(names, rulefile.KidsClient)
+
+		for _, c := range client.Categories {
+			names = append(names, rulefile.CategoryClient(c))
+		}
+
+		request = withClientNames(request, names...)
 	}
 
 	allowed := false
@@ -296,11 +305,11 @@ func cnameTargets(msg *dns.Msg) []string {
 	return out
 }
 
-// withClientName returns a copy of request with one more client name. The query log above this
+// withClientNames returns a copy of request with more client names. The query log above this
 // resolver keeps the original, so the journal shows the device's real name.
-func withClientName(request *model.Request, name string) *model.Request {
+func withClientNames(request *model.Request, names ...string) *model.Request {
 	c := *request
-	c.ClientNames = append(slices.Clone(request.ClientNames), name)
+	c.ClientNames = append(slices.Clone(request.ClientNames), names...)
 
 	return &c
 }

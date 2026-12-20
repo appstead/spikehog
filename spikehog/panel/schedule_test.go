@@ -60,8 +60,8 @@ func TestAScheduleIsStoredOneWayAndReachesTheProfilesFile(t *testing.T) {
 
 	doc := d.Profiles()
 	for _, e := range doc.Entries {
-		if e.Schedule != id {
-			t.Errorf("entry %+v must name the device's schedule", e)
+		if e.ID != id {
+			t.Errorf("entry %+v must name the device", e)
 		}
 	}
 
@@ -136,7 +136,7 @@ func TestAnOverrideLeavesTheProfilesFileWhenItEnds(t *testing.T) {
 
 	d.now = func() time.Time { return now.Add(30 * time.Minute) }
 
-	if doc := d.Profiles(); len(doc.Schedules) != 0 || doc.Entries[0].Schedule != "" {
+	if doc := d.Profiles(); len(doc.Schedules) != 0 {
 		t.Fatalf("an ended override is no schedule: %+v", doc)
 	}
 }

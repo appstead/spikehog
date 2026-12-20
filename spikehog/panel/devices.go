@@ -92,8 +92,10 @@ type storedDevice struct {
 	Profile   Profile              `json:"profile,omitempty"`
 	Schedule  *DeviceSchedule      `json:"schedule,omitempty"`
 	Override  *DeviceOverride      `json:"override,omitempty"`
-	FirstSeen time.Time            `json:"firstSeen"`
-	LastSeen  time.Time            `json:"lastSeen"`
+	// Categories are list groups a kids device gets besides its profile's (categories.go).
+	Categories []string  `json:"categories,omitempty"`
+	FirstSeen  time.Time `json:"firstSeen"`
+	LastSeen   time.Time `json:"lastSeen"`
 }
 
 // IP is the address to show: the IPv4 address seen last, else the address seen last.
@@ -129,7 +131,8 @@ func (d *storedDevice) profile() Profile {
 
 // customized: the user named the device, typed it, gave it a profile or a schedule.
 func (d *storedDevice) customized() bool {
-	return d.Name != "" || d.Kind != "" || d.profile() != ProfileStandard || d.Schedule != nil
+	return d.Name != "" || d.Kind != "" || d.profile() != ProfileStandard || d.Schedule != nil ||
+		len(d.Categories) > 0
 }
 
 // onlyLoopback: the device is the machine spikehog runs on, asking itself (the panel's own check, say).
@@ -157,6 +160,7 @@ func isLoopback(addr string) bool {
 func (d *storedDevice) clone() storedDevice {
 	c := *d
 	c.Addresses = maps.Clone(d.Addresses)
+	c.Categories = slices.Clone(d.Categories)
 
 	if d.Schedule != nil {
 		s := DeviceSchedule{Blocked: slices.Clone(d.Schedule.Blocked), Allow: slices.Clone(d.Schedule.Allow)}
@@ -325,6 +329,9 @@ func (d *Devices) merge(into, from *storedDevice) {
 	if into.Schedule == nil {
 		into.Schedule, into.Override = from.Schedule, from.Override
 	}
+	if into.Categories == nil {
+		into.Categories = from.Categories
+	}
 	if from.FirstSeen.Before(into.FirstSeen) {
 		into.FirstSeen = from.FirstSeen
 	}
@@ -448,11 +455,12 @@ type DeviceSettings struct {
 // DeviceChange is a change to a device's settings; a nil field keeps what the device has. An empty
 // Schedule removes the schedule.
 type DeviceChange struct {
-	Name     *string
-	Kind     *DeviceKind
-	Profile  *Profile
-	Schedule *DeviceSchedule
-	Override *OverrideChange
+	Name       *string
+	Kind       *DeviceKind
+	Profile    *Profile
+	Schedule   *DeviceSchedule
+	Override   *OverrideChange
+	Categories *[]string
 }
 
 // normalized trims the name and fills in the standard profile, or says which setting is invalid.
@@ -506,9 +514,20 @@ func (d *Devices) Update(id string, change DeviceChange) (storedDevice, error) {
 		return storedDevice{}, err
 	}
 
+	cats := dev.Categories
+	if change.Categories != nil {
+		if cats, err = normalizeCategories(*change.Categories); err != nil {
+			return storedDevice{}, err
+		}
+	}
+
+	if len(cats) > 0 && set.Profile != ProfileKids && change.Categories != nil {
+		return storedDevice{}, ErrBadCategories
+	}
+
 	old := dev.clone()
 	dev.Name, dev.Kind, dev.Profile = set.Name, set.Kind, set.Profile
-	dev.Schedule, dev.Override = schedule, override
+	dev.Schedule, dev.Override, dev.Categories = schedule, override, cats
 
 	if err := d.save(); err != nil {
 		*dev = old
@@ -550,14 +569,15 @@ func (d *Devices) timetableChange(dev *storedDevice, profile Profile, change Dev
 
 // BackupDevice is a device in a backup: what the user set for it, and where it was seen.
 type BackupDevice struct {
-	MAC       string               `json:"mac,omitempty"`
-	Addresses map[string]time.Time `json:"addresses,omitempty"`
-	Name      string               `json:"name,omitempty"`
-	Kind      DeviceKind           `json:"kind,omitempty"`
-	Profile   Profile              `json:"profile,omitempty"`
-	Schedule  *DeviceSchedule      `json:"schedule,omitempty"`
-	FirstSeen time.Time            `json:"firstSeen,omitzero"`
-	LastSeen  time.Time            `json:"lastSeen,omitzero"`
+	MAC        string               `json:"mac,omitempty"`
+	Addresses  map[string]time.Time `json:"addresses,omitempty"`
+	Name       string               `json:"name,omitempty"`
+	Kind       DeviceKind           `json:"kind,omitempty"`
+	Profile    Profile              `json:"profile,omitempty"`
+	Schedule   *DeviceSchedule      `json:"schedule,omitempty"`
+	Categories []string             `json:"categories,omitempty"`
+	FirstSeen  time.Time            `json:"firstSeen,omitzero"`
+	LastSeen   time.Time            `json:"lastSeen,omitzero"`
 }
 
 // ErrBadDeviceAddress is a backup device without a valid MAC address or IP address.
@@ -577,7 +597,8 @@ func (d *Devices) Customized() []BackupDevice {
 
 		out = append(out, BackupDevice{
 			MAC: dev.MAC, Addresses: maps.Clone(dev.Addresses), Name: dev.Name, Kind: dev.Kind,
-			Profile: dev.profile(), Schedule: dev.Schedule, FirstSeen: dev.FirstSeen, LastSeen: dev.LastSeen,
+			Profile: dev.profile(), Schedule: dev.Schedule, Categories: dev.Categories,
+			FirstSeen: dev.FirstSeen, LastSeen: dev.LastSeen,
 		})
 	}
 
@@ -656,6 +677,10 @@ func (b BackupDevice) stored() (storedDevice, error) {
 		}
 	}
 
+	if dev.Categories, err = normalizeCategories(b.Categories); err != nil {
+		return storedDevice{}, err
+	}
+
 	if dev.FirstSeen.IsZero() {
 		dev.FirstSeen = dev.LastSeen
 	}
@@ -701,6 +726,7 @@ func (d *Devices) importOne(dev *storedDevice) (bool, error) {
 
 	if same != nil {
 		same.Name, same.Kind, same.Profile, same.Schedule = dev.Name, dev.Kind, dev.Profile, dev.Schedule
+		same.Categories = dev.Categories
 
 		return false, nil
 	}
@@ -762,23 +788,25 @@ func (d *Devices) owners() map[string]*storedDevice {
 
 // Profiles lists the clients rulesresolver gives a non-standard profile: a device by its MAC address and
 // by the addresses it owns. The DNS server often lacks a client's MAC address (its own host, or a
-// neighbour entry that expired), and a kids device must not go unfiltered then. A kids device with a
-// schedule or an override has them under its id.
+// neighbour entry that expired), and a kids device must not go unfiltered then. A kids device's schedule,
+// override and categories are under its id.
 func (d *Devices) Profiles() rulefile.ProfilesDoc {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 
 	now := d.now()
-	doc := rulefile.ProfilesDoc{Schedules: map[string]rulefile.Schedule{}}
+	doc := rulefile.ProfilesDoc{Schedules: map[string]rulefile.Schedule{}, Categories: map[string][]string{}}
 
 	entry := func(dev *storedDevice, client string) rulefile.ProfileEntry {
-		e := rulefile.ProfileEntry{Profile: rulefile.ProfileKids, Client: client}
 		if s, ok := dev.timetable(now); ok {
-			e.Schedule = dev.ID
 			doc.Schedules[dev.ID] = s
 		}
 
-		return e
+		if len(dev.Categories) > 0 {
+			doc.Categories[dev.ID] = dev.Categories
+		}
+
+		return rulefile.ProfileEntry{Profile: rulefile.ProfileKids, Client: client, ID: dev.ID}
 	}
 
 	for addr, dev := range d.owners() {
@@ -796,6 +824,30 @@ func (d *Devices) Profiles() rulefile.ProfilesDoc {
 	slices.SortFunc(doc.Entries, func(a, b rulefile.ProfileEntry) int { return strings.Compare(a.Client, b.Client) })
 
 	return doc
+}
+
+// UsedCategories are the categories of the kids devices, sorted.
+func (d *Devices) UsedCategories() []string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
+	used := []string{}
+
+	for _, dev := range d.devices {
+		if dev.profile() != ProfileKids {
+			continue
+		}
+
+		for _, c := range dev.Categories {
+			if !slices.Contains(used, c) {
+				used = append(used, c)
+			}
+		}
+	}
+
+	slices.Sort(used)
+
+	return used
 }
 
 // Snapshot returns the devices seen within listedDeviceAge, named, or with a profile, and which device

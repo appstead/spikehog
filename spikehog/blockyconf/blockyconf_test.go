@@ -4,10 +4,13 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"gopkg.in/yaml.v3"
 )
 
 func shippedConfig(t *testing.T) []byte {
@@ -118,6 +121,48 @@ func TestOnlyTheDefaultClientGroupIsManaged(t *testing.T) {
 	}
 	if !slices.Equal(got.DefaultGroups, []string{"ads"}) || strings.Contains(string(b), "spikehog-kids") {
 		t.Errorf("a hand-edited kids entry must not reach Blocky:\n%s", b)
+	}
+}
+
+func TestCategoriesAreListGroupsWithAClientEach(t *testing.T) {
+	in := Settings{
+		DefaultGroups: []string{"ads"},
+		Categories: []CategoryGroup{
+			{Name: "gaming", Sources: []string{"/app/data/rules/category-gaming.txt"}},
+			{Name: "social"}, // config.yml defines it
+		},
+	}
+
+	b, err := in.Marshal()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var doc struct {
+		Blocking struct {
+			Denylists         map[string][]string `yaml:"denylists"`
+			ClientGroupsBlock map[string][]string `yaml:"clientGroupsBlock"`
+		} `yaml:"blocking"`
+	}
+	if err := yaml.Unmarshal(b, &doc); err != nil {
+		t.Fatal(err)
+	}
+
+	groups := doc.Blocking.ClientGroupsBlock
+	if !slices.Equal(groups["default"], []string{"ads"}) || !slices.Equal(groups["spikehog-kids-gaming"], []string{"gaming"}) ||
+		!slices.Equal(groups["spikehog-kids-social"], []string{"social"}) || len(groups) != 3 {
+		t.Errorf("clientGroupsBlock = %v", groups)
+	}
+	if len(doc.Blocking.Denylists) != 1 || doc.Blocking.Denylists["gaming"] == nil {
+		t.Errorf("denylists = %v: only the groups config.yml lacks", doc.Blocking.Denylists)
+	}
+
+	out, err := ParseSettings(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(out.Categories, in.Categories) {
+		t.Errorf("round trip: %+v, want %+v", out.Categories, in.Categories)
 	}
 }
 

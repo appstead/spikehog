@@ -1,0 +1,44 @@
+# spikehog category "gaming": game stores, consoles' online services, popular online and browser games,
+# for kids devices that have it. Kept by spikehog with each release. A game missing here: block it for every
+# device in the panel's Lists, or tell us. "*.example.com" blocks example.com and every subdomain.
+*.roblox.com
+*.rbxcdn.com
+*.epicgames.com
+*.epicgames.dev
+*.fortnite.com
+*.steampowered.com
+*.steamcommunity.com
+*.steamstatic.com
+*.steamcontent.com
+*.steamserver.net
+*.minecraft.net
+*.minecraftservices.com
+*.mojang.com
+*.playstation.com
+*.playstation.net
+*.sonyentertainmentnetwork.com
+*.xbox.com
+*.xboxlive.com
+*.nintendo.com
+*.nintendo.net
+*.ea.com
+*.blizzard.com
+*.battle.net
+*.riotgames.com
+*.leagueoflegends.com
+*.playvalorant.com
+*.supercell.com
+*.ubisoft.com
+*.ubi.com
+*.rockstargames.com
+*.gog.com
+*.hoyoverse.com
+*.mihoyo.com
+*.garena.com
+*.itch.io
+*.itch.zone
+*.poki.com
+*.crazygames.com
+*.miniclip.com
+*.y8.com
+*.friv.com

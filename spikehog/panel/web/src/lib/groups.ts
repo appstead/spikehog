@@ -11,6 +11,10 @@ const groupTitles: Readonly<Record<string, string>> = {
   doh: 'Обхід DNS',
   bypass: 'Обхід DNS',
   schedule: 'За розкладом',
+  social: 'Соцмережі',
+  gaming: 'Ігри',
+  gambling: 'Азартні ігри',
+  video: 'Відео',
 };
 
 /** The Ukrainian name of a list group; a group the user added keeps its own name. */
@@ -23,6 +27,10 @@ const groupDescriptions: Readonly<Record<string, string>> = {
   threats: 'Фішинг, шкідливе ПЗ, шахрайство, криптоджекінг.',
   mine: 'Домени з config/denylist.txt на сервері.',
   adult: 'Сайти для дорослих — лише на пристроях з дитячим профілем.',
+  social: 'Facebook, Instagram, TikTok, X, Snapchat та інші соцмережі — для дитячих пристроїв, яким це ввімкнено.',
+  gaming: 'Ігрові крамниці, онлайн-ігри й ігри в браузері — для дитячих пристроїв, яким це ввімкнено.',
+  gambling: 'Казино, ставки й лотереї — для дитячих пристроїв, яким це ввімкнено.',
+  video: 'YouTube, Twitch, Netflix та інші відеосервіси — для дитячих пристроїв, яким це ввімкнено.',
   doh: 'Сервери зашифрованого DNS, через які пристрій міг би обійти spikehog. Дитячі пристрої — завжди, інші — якщо це ввімкнено в налаштуваннях.',
 };
 
@@ -60,6 +68,10 @@ const shortGroup: Readonly<Record<string, string>> = {
   doh: 'обхід DNS',
   bypass: 'обхід DNS',
   schedule: 'розклад',
+  social: 'соцмережі',
+  gaming: 'ігри',
+  gambling: 'азартні ігри',
+  video: 'відео',
 };
 
 export function outcomeLabel(o: Outcome): string {

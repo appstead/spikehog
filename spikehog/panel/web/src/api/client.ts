@@ -25,6 +25,7 @@ export type ErrorCode =
   | 'bad_profile'
   | 'bad_schedule'
   | 'bad_override'
+  | 'bad_categories'
   | 'device_not_found'
   | 'config_unreadable'
   | 'bad_settings'
@@ -48,7 +49,7 @@ const knownCodes: ReadonlySet<string> = new Set<ErrorCode>([
   'unauthorized', 'setup_required', 'already_set_up', 'bad_setup_code', 'weak_password', 'wrong_password', 'locked',
   'bad_duration', 'blocky_unavailable', 'stats_disabled', 'querylog_unavailable', 'bad_filter', 'bad_domain',
   'too_broad', 'bad_action', 'too_many_rules', 'rule_not_found', 'read_only_rule', 'bad_name', 'bad_kind',
-  'bad_profile', 'bad_schedule', 'bad_override', 'device_not_found', 'config_unreadable', 'bad_settings', 'bad_upstream', 'bad_backup',
+  'bad_profile', 'bad_schedule', 'bad_override', 'bad_categories', 'device_not_found', 'config_unreadable', 'bad_settings', 'bad_upstream', 'bad_backup',
   'bad_devices', 'too_large', 'bad_scope', 'too_many_tokens', 'token_not_found', 'cross_origin', 'bad_host', 'json_required', 'bad_request', 'not_found', 'internal', 'network', 'unexpected',
 ]);
 

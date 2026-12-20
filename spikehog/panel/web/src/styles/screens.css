@@ -1266,6 +1266,23 @@
   width: auto;
 }
 
+.device-categories {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xs);
+}
+
+.device-categories-label {
+  margin-right: var(--space-xs);
+  font: var(--text-caption);
+  color: var(--color-text-secondary);
+}
+
+.device-categories .day-toggle {
+  padding: 0 var(--space-sm);
+}
+
 /* ---- narrow screens */
 
 @media (max-width: 1180px) {

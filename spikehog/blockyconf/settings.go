@@ -2,11 +2,15 @@ package blockyconf
 
 import (
 	"fmt"
+	"maps"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/0xERR0R/blocky/spikehog/rulefile"
 )
 
 // Settings are the config.yml keys the panel manages. A zero field is not set: config.yml decides.
@@ -25,6 +29,16 @@ type Settings struct {
 	LogRetentionDays *int
 	// DefaultGroups replace blocking.clientGroupsBlock.default: the list groups of devices without a profile.
 	DefaultGroups []string
+	// Categories are the list groups kids devices use besides their profile's, in name order: each one is a
+	// blocking.denylists group and the clientGroupsBlock entry of its rulefile.CategoryClient.
+	Categories []CategoryGroup
+}
+
+// CategoryGroup is a category's list group.
+type CategoryGroup struct {
+	Name string
+	// Sources are its lists; nil when config.yml defines the group itself.
+	Sources []string
 }
 
 // settingsDoc is Settings in config.yml's shape; Blocky merges maps key by key and replaces lists.
@@ -51,6 +65,7 @@ type blockingDoc struct {
 	Loading   *struct {
 		RefreshPeriod string `yaml:"refreshPeriod"`
 	} `yaml:"loading,omitempty"`
+	Denylists         map[string][]string `yaml:"denylists,omitempty"`
 	ClientGroupsBlock map[string][]string `yaml:"clientGroupsBlock,omitempty"`
 }
 
@@ -75,6 +90,7 @@ func ParseSettings(b []byte) (Settings, error) {
 	if d.Blocking != nil {
 		s.BlockType = d.Blocking.BlockType
 		s.DefaultGroups = d.Blocking.ClientGroupsBlock[defaultClient]
+		s.Categories = categoriesOf(d.Blocking)
 
 		if d.Blocking.Loading != nil {
 			p, err := parseDuration(d.Blocking.Loading.RefreshPeriod)
@@ -114,12 +130,14 @@ func (s Settings) Marshal() ([]byte, error) {
 		d.Upstreams.Groups.Default = s.Upstreams
 	}
 
-	if s.BlockType != "" || s.RefreshPeriod != nil || s.DefaultGroups != nil {
+	if s.BlockType != "" || s.RefreshPeriod != nil || s.DefaultGroups != nil || len(s.Categories) > 0 {
 		d.Blocking = &blockingDoc{BlockType: s.BlockType}
 
 		if s.DefaultGroups != nil {
 			d.Blocking.ClientGroupsBlock = map[string][]string{defaultClient: s.DefaultGroups}
 		}
+
+		d.Blocking.addCategories(s.Categories)
 
 		if s.RefreshPeriod != nil {
 			d.Blocking.Loading = &struct {
@@ -155,6 +173,43 @@ func (s Settings) Marshal() ([]byte, error) {
 	}
 
 	return append([]byte(header), body...), nil
+}
+
+func categoriesOf(b *blockingDoc) []CategoryGroup {
+	var out []CategoryGroup
+
+	// the client names of categories start so (rulefile.CategoryClient)
+	prefix := rulefile.CategoryClient("")
+
+	for _, client := range slices.Sorted(maps.Keys(b.ClientGroupsBlock)) {
+		if name, ok := strings.CutPrefix(client, prefix); ok && name != "" {
+			out = append(out, CategoryGroup{Name: name, Sources: b.Denylists[name]})
+		}
+	}
+
+	return out
+}
+
+func (b *blockingDoc) addCategories(cats []CategoryGroup) {
+	if len(cats) == 0 {
+		return
+	}
+
+	if b.ClientGroupsBlock == nil {
+		b.ClientGroupsBlock = map[string][]string{}
+	}
+
+	for _, c := range cats {
+		b.ClientGroupsBlock[rulefile.CategoryClient(c.Name)] = []string{c.Name}
+
+		if c.Sources != nil {
+			if b.Denylists == nil {
+				b.Denylists = map[string][]string{}
+			}
+
+			b.Denylists[c.Name] = c.Sources
+		}
+	}
 }
 
 // formatDuration writes whole hours as "6h", the way config.yml spells them.

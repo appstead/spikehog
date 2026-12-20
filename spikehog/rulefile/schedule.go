@@ -209,8 +209,10 @@ type compiled struct {
 // Client is what the profiles file says about one client.
 type Client struct {
 	// Profile is ProfileKids, or "" for the default.
-	Profile  string
-	schedule *compiled
+	Profile string
+	// Categories are a kids client's extra list groups (CategoryClient).
+	Categories []string
+	schedule   *compiled
 }
 
 // Scheduled reports whether the client has a schedule or an override; its answers should then expire soon.

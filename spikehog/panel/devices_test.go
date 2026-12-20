@@ -175,14 +175,18 @@ func TestProfileEntries(t *testing.T) {
 
 	observe(t, d, seen("192.168.0.10", macA, 0), seen(v6A, macA, 0), seen("192.168.0.20", "", 0),
 		seen("192.168.0.30", "", 0))
-	update(t, d, idAt(t, d, "192.168.0.10"), DeviceSettings{Profile: ProfileKids})
-	update(t, d, idAt(t, d, "192.168.0.20"), DeviceSettings{Profile: ProfileKids})
+	tablet, laptop := idAt(t, d, "192.168.0.10"), idAt(t, d, "192.168.0.20")
+	update(t, d, tablet, DeviceSettings{Profile: ProfileKids})
+	update(t, d, laptop, DeviceSettings{Profile: ProfileKids})
 
-	kids := func(client string) rulefile.ProfileEntry {
-		return rulefile.ProfileEntry{Profile: rulefile.ProfileKids, Client: client}
+	// each line names its device: its schedule and categories are under that id
+	kids := func(client, id string) rulefile.ProfileEntry {
+		return rulefile.ProfileEntry{Profile: rulefile.ProfileKids, Client: client, ID: id}
 	}
 	// by address too: the DNS server does not always know the client's MAC address
-	want := []rulefile.ProfileEntry{kids("192.168.0.10"), kids("192.168.0.20"), kids(v6A), kids(macA)}
+	want := []rulefile.ProfileEntry{
+		kids("192.168.0.10", tablet), kids("192.168.0.20", laptop), kids(v6A, tablet), kids(macA, tablet),
+	}
 	if got := d.Profiles().Entries; !slices.Equal(got, want) {
 		t.Fatalf("by MAC and by the addresses the device owns: got %v, want %v", got, want)
 	}
