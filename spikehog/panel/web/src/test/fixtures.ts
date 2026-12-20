@@ -129,3 +129,10 @@ export const checkBody = (over: Record<string, unknown> = {}) => ({
   thisDevice: { ip: '192.168.0.131', seen: true },
   ...over,
 });
+
+export const notificationsBody = (over: Record<string, unknown> = {}) => ({
+  telegram: null,
+  ntfy: null,
+  events: { newDevice: true, threat: true, dnsDown: true },
+  ...over,
+});

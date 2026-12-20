@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { App } from '../app';
 import { fakeApi, session } from './fakeApi';
-import { blockedEntry, checkBody, devicesBody, listsBody, ok, overviewRoutes, settingsBody, systemBody } from './fixtures';
+import { blockedEntry, checkBody, devicesBody, listsBody, notificationsBody, ok, overviewRoutes, settingsBody, systemBody } from './fixtures';
 
 afterEach(() => {
   cleanup();
@@ -24,6 +24,7 @@ const routes = () => ({
   'GET /api/system': ok(systemBody),
   'GET /api/check': ok(checkBody()),
   'GET /api/preferences': ok({ hideAddresses: false }),
+  'GET /api/notifications': ok(notificationsBody({ ntfy: { server: 'ntfy.sh' } })),
   'GET /api/tokens': ok({ tokens: [{ id: 't1', name: 'Claude Code', scope: 'read', createdAt: '2026-12-14T10:00:00Z' }] }),
 });
 

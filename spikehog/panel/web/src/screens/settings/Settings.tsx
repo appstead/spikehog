@@ -29,6 +29,7 @@ import { Segmented } from '../../ui/Segmented';
 import { SettingRow, Toggle } from '../../ui/SettingRow';
 import { showToast } from '../../ui/toast';
 import { AssistantsCard } from './AssistantsCard';
+import { NotificationsCard } from './NotificationsCard';
 
 /** While the DNS server restarts with new settings the screen asks this often. */
 const applyPollMs = 1500;
@@ -108,13 +109,14 @@ export function Settings() {
 
   return (
     <>
-      <PageHeader title="Налаштування" subtitle="DNS-сервер, блокування, журнал, доступ до панелі й AI-асистенти" />
+      <PageHeader title="Налаштування" subtitle="DNS-сервер, блокування, журнал, сповіщення, доступ до панелі й AI-асистенти" />
       {apply !== null && <ApplyNotice state={apply} />}
       {/* a restore changes what every card shows: a new key loads them all again */}
       <div class="settings-grid" key={generation}>
         <div class="settings-column">{dnsCards}</div>
         <div class="settings-column">
           {state.kind === 'ok' && <JournalCard settings={state.data} busy={busy} save={save} onCleared={reload} />}
+          <NotificationsCard />
           <PasswordCard />
           <SystemCard
             onRestored={() => {

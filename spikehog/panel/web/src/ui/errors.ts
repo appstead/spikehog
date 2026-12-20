@@ -43,6 +43,11 @@ export function errorText(err: unknown): string {
     case 'bad_schedule':
     case 'bad_override':
     case 'bad_categories':
+    case 'bad_telegram':
+    case 'bad_ntfy':
+    case 'bad_channel':
+    case 'not_configured':
+    case 'notify_failed':
     case 'device_not_found':
     case 'config_unreadable':
     case 'bad_settings':

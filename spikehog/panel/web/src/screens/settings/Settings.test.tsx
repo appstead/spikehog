@@ -3,7 +3,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { fakeApi, session } from '../../test/fakeApi';
 import type { FakeReply } from '../../test/fakeApi';
-import { fail, ok, settingsBody, systemBody } from '../../test/fixtures';
+import { fail, notificationsBody, ok, settingsBody, systemBody } from '../../test/fixtures';
 import { Toasts } from '../../ui/toast';
 import { Settings } from './Settings';
 
@@ -37,6 +37,7 @@ const routes = () => ({
   'GET /api/session': session({ authenticated: true }),
   'GET /api/preferences': ok({ hideAddresses: false }),
   'GET /api/tokens': ok({ tokens: [] }),
+  'GET /api/notifications': ok(notificationsBody()),
 });
 
 const backup = {

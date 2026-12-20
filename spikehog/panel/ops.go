@@ -26,7 +26,9 @@ type Ops struct {
 	applyWait time.Duration
 	// profilesMu keeps a profile snapshot and its write together (syncProfiles).
 	profilesMu sync.Mutex
-	log        *slog.Logger
+	// notify tells the user about new devices, threats and a DNS server that stopped (notify*.go).
+	notify *notifier
+	log    *slog.Logger
 }
 
 // ErrBadDuration: a pause must last 1 minute to maxPause.

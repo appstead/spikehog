@@ -263,7 +263,29 @@ A `config.yml` from before 0.4 has no `doh` list; running the installer again ad
 still has the shipped kids lines. Otherwise add the group yourself, as in
 [`spikehog/config/config.yml`](spikehog/config/config.yml).
 
-## Files and commands
+## Notifications
+
+*Settings → Сповіщення* sends a message to Telegram, to [ntfy](https://ntfy.sh), or to both:
+
+- **The DNS server stopped answering**: the panel asks it every 20 seconds, and two missed answers in a
+  row send one message (so a restart for new settings stays quiet); one more when it answers again.
+- **A new device joined the network**, by its name or the host name the router gave it, and its address.
+- **A threat was blocked**: a device asked for a phishing or malware domain. Once per device and domain
+  a day.
+
+Each kind sends at most 10 messages an hour. For Telegram, create a bot with
+[@BotFather](https://t.me/BotFather), write to it once, and give the panel its token and your chat id.
+For ntfy, give the topic's address, `https://ntfy.sh/<topic>` or your own server's: anyone who knows the
+topic reads it, so pick a long random one. The server must be on the internet; the panel calls no
+address in the home network. When the machine's own DNS does not answer (often it is spikehog itself),
+the panel looks up the channel's host name at Quad9 (`9.9.9.9`) or Cloudflare (`1.1.1.1`), so the
+message that DNS stopped still goes out. The bot token and the topic stay on the spikehog machine
+(`panel/notify.json`, readable by the panel alone); the panel never shows them again, logs them, or puts
+them in a backup.
+
+If the spikehog machine itself dies, nothing is left to send a message. For that, watch it from outside:
+an uptime check on the router, or a ping monitor on another always-on machine.
+
 
 In `/opt/spikehog`:
 

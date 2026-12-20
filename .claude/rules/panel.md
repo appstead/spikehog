@@ -52,7 +52,8 @@ password, sessions, and the endpoints the web UI needs. It runs as its own proce
 ## Data and secrets
 
 - Panel state lives in `Config.PanelDir()` (`auth.json`, `tokens.json`, `rules.json`, `devices.json`,
-  `settings.yml`, `preferences.json` — the panel's own choices, which restart nothing; `setup-code` while
+  `settings.yml`, `preferences.json` — the panel's own choices, which restart nothing; `notify.json` — the
+  notification channels, whose secrets no answer, log or backup carries; `setup-code` while
   no password is set), written with `writeFileAtomic` (fsynced) and mode `0600`.
 - Access tokens for AI assistants (`tokens.go`) are stored as SHA-256 hashes; the secret is shown once,
   in the `POST /api/tokens` answer. `reset-password` revokes them all.

@@ -1,0 +1,218 @@
+import { Send, Trash2 } from 'lucide-preact';
+import { useState } from 'preact/hooks';
+
+import { ApiError } from '../../api/client';
+import type { ErrorCode } from '../../api/client';
+import { changeNotifications, getNotifications, removeChannel, testChannel } from '../../api/notifications';
+import type { Channel, Notifications, NotificationsChange, NotifyEvents } from '../../api/notifications';
+import { useLoad } from '../../lib/useLoad';
+import { errorText } from '../../ui/errors';
+import { LoadError, Skeleton } from '../../ui/Page';
+import { SettingRow, Toggle } from '../../ui/SettingRow';
+import { showToast } from '../../ui/toast';
+
+const channelTitles: Readonly<Record<Channel, string>> = { telegram: 'Telegram', ntfy: 'ntfy' };
+
+function notifyErrorText(err: unknown, channel: Channel): string {
+  const problems: Partial<Record<ErrorCode, string>> = {
+    bad_telegram: 'Перевірте токен бота (вигляд 123456:ABC…) і chat id (число або @назва каналу).',
+    bad_ntfy: 'Адреса ntfy має вигляд https://<сервер>/<тема>, і сервер має бути в інтернеті, а не в домашній мережі.',
+    notify_failed: `${channelTitles[channel]} не прийняв повідомлення. Перевірте налаштування каналу.`,
+  };
+
+  return (err instanceof ApiError ? problems[err.code] : undefined) ?? errorText(err);
+}
+
+const eventRows: readonly { readonly key: keyof NotifyEvents; readonly title: string; readonly text: string }[] = [
+  { key: 'dnsDown', title: 'DNS-сервер не відповідає', text: 'І коли він знову запрацює. Без нього вся мережа без інтернету.' },
+  { key: 'newDevice', title: 'Новий пристрій у мережі', text: 'Його назва або адреса.' },
+  { key: 'threat', title: 'Заблоковано загрозу', text: 'Фішинг або шкідливе ПЗ: який пристрій і куди звертався, раз на добу.' },
+];
+
+/** Settings → notifications: Telegram and ntfy, and which events to send. */
+export function NotificationsCard() {
+  const [state, reload, replace] = useLoad(getNotifications);
+  const [busy, setBusy] = useState(false);
+
+  const run = async (channel: Channel, action: () => Promise<Notifications | null>, done: string) => {
+    setBusy(true);
+    try {
+      const next = await action();
+      if (next !== null) {
+        replace(next);
+      }
+      showToast({ tone: 'success', text: done });
+    } catch (err) {
+      showToast({ tone: 'error', text: notifyErrorText(err, channel) });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  let body;
+  switch (state.kind) {
+    case 'loading':
+      body = <Skeleton height={160} />;
+      break;
+    case 'error':
+      body = <LoadError text={errorText(state.error)} onRetry={reload} />;
+      break;
+    case 'ok': {
+      const n = state.data;
+      const save = (channel: Channel, change: NotificationsChange) =>
+        run(channel, () => changeNotifications(change), `${channelTitles[channel]} підключено. Надішліть тест, щоб перевірити.`);
+      const actions = (channel: Channel) => ({
+        test: () => run(channel, async () => (await testChannel(channel), null), 'Тестове сповіщення надіслано.'),
+        remove: () => run(channel, () => removeChannel(channel), `${channelTitles[channel]} вимкнено.`),
+      });
+
+      body = (
+        <>
+          {n.telegram === null ? (
+            <TelegramForm busy={busy} onSave={(t) => void save('telegram', { telegram: t })} />
+          ) : (
+            <ChannelRow title="Telegram" detail={`чат ${n.telegram.chatId}`} busy={busy} {...actions('telegram')} />
+          )}
+          {n.ntfy === null ? (
+            <NtfyForm busy={busy} onSave={(url) => void save('ntfy', { ntfy: { url } })} />
+          ) : (
+            <ChannelRow title="ntfy" detail={n.ntfy.server} busy={busy} {...actions('ntfy')} />
+          )}
+          {eventRows.map((e) => (
+            <SettingRow key={e.key} title={e.title} text={e.text}>
+              <Toggle
+                label={e.title}
+                on={n.events[e.key]}
+                disabled={busy || (n.telegram === null && n.ntfy === null)}
+                onChange={(on) =>
+                  void run('telegram', () => changeNotifications({ events: { ...n.events, [e.key]: on } }), 'Збережено.')
+                }
+              />
+            </SettingRow>
+          ))}
+          <p class="setting-text">
+            Якщо вимкнеться сам комп’ютер зі spikehog, сповістити він не зможе: для цього потрібна зовнішня перевірка, наприклад
+            ping-монітор на роутері.
+          </p>
+        </>
+      );
+      break;
+    }
+  }
+
+  return (
+    <section class="card panel-card" aria-labelledby="notify-title">
+      <div class="card-head">
+        <div>
+          <h2 id="notify-title">Сповіщення</h2>
+          <p>Повідомлення в Telegram або ntfy, коли в мережі щось сталося</p>
+        </div>
+      </div>
+      {body}
+    </section>
+  );
+}
+
+type ChannelRowProps = {
+  readonly title: string;
+  readonly detail: string;
+  readonly busy: boolean;
+  readonly test: () => Promise<void>;
+  readonly remove: () => Promise<void>;
+};
+
+function ChannelRow({ title, detail, busy, test, remove }: ChannelRowProps) {
+  return (
+    <SettingRow title={title} text={`Підключено · ${detail}`}>
+      <span class="device-edit-actions">
+        <button type="button" class="button button-ghost button-small" disabled={busy} onClick={() => void test()}>
+          <Send size={14} aria-hidden="true" /> Тест
+        </button>
+        <button
+          type="button"
+          class="icon-button"
+          aria-label={`Вимкнути ${title}`}
+          disabled={busy}
+          onClick={() => void remove()}
+        >
+          <Trash2 size={16} />
+        </button>
+      </span>
+    </SettingRow>
+  );
+}
+
+function TelegramForm({ busy, onSave }: { readonly busy: boolean; readonly onSave: (t: { botToken: string; chatId: string }) => void }) {
+  const [botToken, setToken] = useState('');
+  const [chatId, setChat] = useState('');
+
+  return (
+    <form
+      class="notify-form"
+      onSubmit={(e) => {
+        e.preventDefault();
+        onSave({ botToken: botToken.trim(), chatId: chatId.trim() });
+      }}
+    >
+      <p class="setting-title">Telegram</p>
+      <p class="setting-text">Створіть бота в @BotFather і напишіть йому; chat id покаже, наприклад, @userinfobot.</p>
+      <label class="input">
+        <span class="sr-only">Токен бота</span>
+        <input
+          type="password"
+          autoComplete="off"
+          placeholder="Токен бота"
+          value={botToken}
+          onInput={(e) => {
+            setToken(e.currentTarget.value);
+          }}
+        />
+      </label>
+      <label class="input">
+        <span class="sr-only">Chat id</span>
+        <input
+          placeholder="Chat id"
+          value={chatId}
+          onInput={(e) => {
+            setChat(e.currentTarget.value);
+          }}
+        />
+      </label>
+      <button type="submit" class="button button-primary button-small" disabled={busy || botToken.trim() === '' || chatId.trim() === ''}>
+        Підключити Telegram
+      </button>
+    </form>
+  );
+}
+
+function NtfyForm({ busy, onSave }: { readonly busy: boolean; readonly onSave: (url: string) => void }) {
+  const [url, setURL] = useState('');
+
+  return (
+    <form
+      class="notify-form"
+      onSubmit={(e) => {
+        e.preventDefault();
+        onSave(url.trim());
+      }}
+    >
+      <p class="setting-title">ntfy</p>
+      <p class="setting-text">Тема ntfy працює як пароль: хто її знає, той читає повідомлення. Візьміть довгу випадкову назву.</p>
+      <label class="input">
+        <span class="sr-only">Адреса теми ntfy</span>
+        <input
+          type="url"
+          autoComplete="off"
+          placeholder="https://ntfy.sh/ваша-тема"
+          value={url}
+          onInput={(e) => {
+            setURL(e.currentTarget.value);
+          }}
+        />
+      </label>
+      <button type="submit" class="button button-primary button-small" disabled={busy || url.trim() === ''}>
+        Підключити ntfy
+      </button>
+    </form>
+  );
+}

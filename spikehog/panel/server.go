@@ -79,6 +79,7 @@ func NewServer(cfg Config, deps Deps) *Server {
 			settings:   &settingsStore{paths: blockyconf.Paths{ConfigDir: cfg.ConfigDir, DataDir: cfg.DataDir}},
 			neighbours: neighbours,
 			applyWait:  applyWait,
+			notify:     newNotifier(cfg.PanelDir(), deps.Log),
 			log:        deps.Log,
 		},
 		auth:       deps.Auth,
@@ -138,6 +139,7 @@ func (s *Server) Handler() http.Handler {
 			r.Get("/tokens", s.handleTokens)
 			r.Post("/tokens", s.handleCreateToken)
 			r.Delete("/tokens", s.handleRevokeToken)
+			r.Route("/notifications", s.notifyRoutes)
 		})
 
 		r.NotFound(func(w http.ResponseWriter, _ *http.Request) {

@@ -3,6 +3,7 @@ package panel
 import (
 	"bytes"
 	"context"
+	"errors"
 	"net"
 	"net/http"
 	"net/netip"
@@ -199,17 +200,34 @@ func (o *Ops) Check(ctx context.Context, device string) checkView {
 }
 
 func (o *Ops) checkDNS(ctx context.Context) dnsCheck {
-	msg := new(dns.Msg)
-	msg.SetQuestion(dns.Fqdn(checkDomain), dns.TypeA)
-
-	client := &dns.Client{Timeout: checkTimeout}
-
-	answer, rtt, err := client.ExchangeContext(ctx, msg, o.cfg.DNSAddr)
-	if err != nil || answer == nil {
+	rtt, err := o.probeDNS(ctx)
+	if err != nil {
 		o.log.Warn("Ops.checkDNS: the DNS server does not answer", "addr", o.cfg.DNSAddr, "error", err)
 
 		return dnsCheck{}
 	}
 
 	return dnsCheck{OK: true, Ms: max(rtt.Milliseconds(), 1)}
+}
+
+// errNoAnswer: the DNS server sent nothing back.
+var errNoAnswer = errors.New("no answer")
+
+// probeDNS asks the DNS server for checkDomain, which it answers itself, and returns how long it took.
+func (o *Ops) probeDNS(ctx context.Context) (time.Duration, error) {
+	msg := new(dns.Msg)
+	msg.SetQuestion(dns.Fqdn(checkDomain), dns.TypeA)
+
+	client := &dns.Client{Timeout: checkTimeout}
+
+	answer, rtt, err := client.ExchangeContext(ctx, msg, o.cfg.DNSAddr)
+	if err != nil {
+		return 0, err
+	}
+
+	if answer == nil {
+		return 0, errNoAnswer
+	}
+
+	return rtt, nil
 }
