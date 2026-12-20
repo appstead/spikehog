@@ -300,6 +300,22 @@ A `config.yml` from before 0.4 has no `doh` list; running the installer again ad
 still has the shipped kids lines. Otherwise add the group yourself, as in
 [`spikehog/config/config.yml`](spikehog/config/config.yml).
 
+## Newly registered domains
+
+Phishing and malware mostly run on domains registered a few days before, often before any threat list
+has them. *Settings → Блокувати нові домени* blocks domains registered in the last 7 days, for every
+device (kids and quarantined ones too), from [hagezi's NRD lists](https://github.com/hagezi/dns-blocklists#nrd):
+
+| | |
+|---|---|
+| Ні | off (the default) |
+| Підозрілі | names that look machine-made (DGA): ~650,000 domains, about +5 MB of memory |
+| Усі | every new domain: ~4 million, +40 MB of memory (+70 MB while the list loads) and a 60 MB download each refresh |
+
+On a Raspberry Pi with 1 GB or less, prefer *Підозрілі*. A brand-new legitimate site can be blocked too:
+the journal shows it as *Заблоковано · новий домен*, and *Дозволити для всіх пристроїв* lets it through.
+The DNS server restarts with the new setting, as with any other in Settings.
+
 ## Notifications
 
 *Settings → Сповіщення* sends a message to Telegram, to [ntfy](https://ntfy.sh), or to both:

@@ -483,6 +483,7 @@ function Details({ entry: e, deviceName, hide, onChanged }: DetailsProps) {
   const threat = outcome(e).kind === 'threat';
   // the network's allow rules do not widen an iot device's list: only its own list does
   const iot = blocked && e.blockedBy.some((m) => m.list === 'iot');
+  const nrd = blocked && e.blockedBy.some((m) => m.list === 'nrd');
 
   const act = async () => {
     setBusy(true);
@@ -530,6 +531,8 @@ function Details({ entry: e, deviceName, hide, onChanged }: DetailsProps) {
             ? `${who} має профіль IoT: він отримує лише домени зі свого списку. Якщо через це щось не працює (оновлення, застосунок) — додайте домен до списку.`
             : threat
             ? 'Це домен зі списку загроз: фішинг, шкідливе ПЗ або шахрайство. Дозволяйте його, лише якщо точно знаєте, що сайт безпечний.'
+            : nrd
+            ? 'Цей домен зареєстрували менше ніж тиждень тому: на таких часто запускають фішинг. Якщо це справжній новий сайт, якому ви довіряєте, — дозвольте його.'
             : blocked
             ? 'Якщо через блокування не працює потрібний сайт чи застосунок — дозвольте домен, і зміна діятиме за секунду.'
             : `Запит від ${who} пройшов. Якщо це реклама чи стеження — заблокуйте домен для всієї мережі.`}

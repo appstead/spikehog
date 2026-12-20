@@ -11,6 +11,13 @@ export type BlockType = (typeof blockTypes)[number];
  * applied: the DNS server runs with these settings; pending: it is restarting with them; rejected: it could
  * not run with them and runs on config.yml alone; unsupported: nothing restarts it (spikehog-dns is absent).
  */
+/**
+ * Newly registered domains blocked for every device: generated — machine-made names of the last 7 days (light);
+ * all — every domain of the last 7 days (+40–70 MB of memory); custom — config.yml defines the list itself.
+ */
+export const nrdLevels = ['off', 'generated', 'all', 'custom'] as const;
+export type NRDLevel = (typeof nrdLevels)[number];
+
 export const applyStates = ['applied', 'pending', 'rejected', 'unsupported'] as const;
 export type ApplyState = (typeof applyStates)[number];
 
@@ -29,6 +36,7 @@ export interface Settings {
   readonly blockBypass: boolean;
   /** False when config.yml has no doh list group (one from before 0.4). */
   readonly bypassAvailable: boolean;
+  readonly nrd: NRDLevel;
   readonly logBytes: number;
   readonly apply: ApplyState;
 }
@@ -43,6 +51,7 @@ export interface SettingsChange {
   readonly prefetching?: boolean;
   readonly logRetentionDays?: number;
   readonly blockBypass?: boolean;
+  readonly nrd?: Exclude<NRDLevel, 'custom'>;
 }
 
 /** At most this many own servers. */
@@ -61,6 +70,7 @@ export function parseSettings(v: unknown): Settings {
     logRetentionDays: field(o, 'logRetentionDays', isNumber),
     blockBypass: field(o, 'blockBypass', isBool),
     bypassAvailable: field(o, 'bypassAvailable', isBool),
+    nrd: field(o, 'nrd', oneOf(nrdLevels)),
     logBytes: field(o, 'logBytes', isNumber),
     apply: field(o, 'apply', oneOf(applyStates)),
   };

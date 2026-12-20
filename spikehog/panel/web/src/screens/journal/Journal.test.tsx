@@ -129,6 +129,30 @@ describe('Journal', () => {
     });
   });
 
+  it('names a newly registered domain and lets it be allowed for everyone', async () => {
+    const nrdBlock = {
+      ...blockedEntry, domain: 'brand-new-shop.com', reason: 'BLOCKED (nrd)',
+      blockedBy: [{ list: 'nrd', rule: 'brand-new-shop.com' }],
+    };
+    const calls = fakeApi({
+      ...routes(),
+      'GET /api/queries': ok({ items: [nrdBlock], nextCursor: null }),
+      'POST /api/rules': ok({ domain: nrdBlock.domain, action: 'allow', applied: true }),
+    });
+    page();
+
+    expect(await screen.findByText('Заблоковано · новий домен')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'brand-new-shop.com' }));
+    expect(screen.getByText(/зареєстрували менше ніж тиждень тому/)).toBeTruthy();
+    expect(screen.getByText(/список «Нові домени»/)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Дозволити для всіх пристроїв' }));
+
+    await vi.waitFor(() => {
+      expect(calls.find((c) => c.key === 'POST /api/rules')?.body).toEqual({ domain: nrdBlock.domain, action: 'allow' });
+    });
+  });
+
   it('holds the list still while a row is open', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const calls = fakeApi(routes());

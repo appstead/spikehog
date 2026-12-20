@@ -32,7 +32,17 @@ type Settings struct {
 	// Categories are the list groups kids devices use besides their profile's, in name order: each one is a
 	// blocking.denylists group and the clientGroupsBlock entry of its rulefile.CategoryClient.
 	Categories []CategoryGroup
+	// NRD are the lists of the NRDGroup of newly registered domains; nil leaves it out. Its name goes into
+	// DefaultGroups apart, and every kids client name gets it (nrdClients).
+	NRD []string
 }
+
+// NRDGroup is the list group of newly registered domains.
+const NRDGroup = "nrd"
+
+// nrdClients matches every client name of a kids or quarantined device (rulefile.KidsClient and its
+// categories): Blocky adds the groups of every name a pattern matches, so their own groups stay.
+const nrdClients = rulefile.KidsClient + "*"
 
 // CategoryGroup is a category's list group.
 type CategoryGroup struct {
@@ -92,6 +102,10 @@ func ParseSettings(b []byte) (Settings, error) {
 		s.DefaultGroups = d.Blocking.ClientGroupsBlock[defaultClient]
 		s.Categories = categoriesOf(d.Blocking)
 
+		if _, ok := d.Blocking.ClientGroupsBlock[nrdClients]; ok {
+			s.NRD = d.Blocking.Denylists[NRDGroup]
+		}
+
 		if d.Blocking.Loading != nil {
 			p, err := parseDuration(d.Blocking.Loading.RefreshPeriod)
 			if err != nil {
@@ -130,7 +144,8 @@ func (s Settings) Marshal() ([]byte, error) {
 		d.Upstreams.Groups.Default = s.Upstreams
 	}
 
-	if s.BlockType != "" || s.RefreshPeriod != nil || s.DefaultGroups != nil || len(s.Categories) > 0 {
+	if s.BlockType != "" || s.RefreshPeriod != nil || s.DefaultGroups != nil || len(s.Categories) > 0 ||
+		s.NRD != nil {
 		d.Blocking = &blockingDoc{BlockType: s.BlockType}
 
 		if s.DefaultGroups != nil {
@@ -138,6 +153,7 @@ func (s Settings) Marshal() ([]byte, error) {
 		}
 
 		d.Blocking.addCategories(s.Categories)
+		d.Blocking.addNRD(s.NRD)
 
 		if s.RefreshPeriod != nil {
 			d.Blocking.Loading = &struct {
@@ -210,6 +226,23 @@ func (b *blockingDoc) addCategories(cats []CategoryGroup) {
 			b.Denylists[c.Name] = c.Sources
 		}
 	}
+}
+
+func (b *blockingDoc) addNRD(sources []string) {
+	if sources == nil {
+		return
+	}
+
+	if b.ClientGroupsBlock == nil {
+		b.ClientGroupsBlock = map[string][]string{}
+	}
+
+	if b.Denylists == nil {
+		b.Denylists = map[string][]string{}
+	}
+
+	b.ClientGroupsBlock[nrdClients] = []string{NRDGroup}
+	b.Denylists[NRDGroup] = sources
 }
 
 // formatDuration writes whole hours as "6h", the way config.yml spells them.

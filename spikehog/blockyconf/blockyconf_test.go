@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/0xERR0R/blocky/spikehog/rulefile"
 )
 
 func shippedConfig(t *testing.T) []byte {
@@ -273,5 +275,57 @@ func TestReadMarkerMissing(t *testing.T) {
 	_, ok, err := ReadMarker(Paths{DataDir: t.TempDir()})
 	if ok || err != nil {
 		t.Errorf("missing marker: ok %v, err %v", ok, err)
+	}
+}
+
+func TestNRDIsAListGroupForEveryKidsClientName(t *testing.T) {
+	in := Settings{DefaultGroups: []string{"ads", NRDGroup}, NRD: []string{"https://example.org/nrd7.txt"}}
+
+	b, err := in.Marshal()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var doc struct {
+		Blocking struct {
+			Denylists         map[string][]string `yaml:"denylists"`
+			ClientGroupsBlock map[string][]string `yaml:"clientGroupsBlock"`
+		} `yaml:"blocking"`
+	}
+	if err := yaml.Unmarshal(b, &doc); err != nil {
+		t.Fatal(err)
+	}
+
+	if !slices.Equal(doc.Blocking.Denylists[NRDGroup], in.NRD) {
+		t.Errorf("denylists = %v", doc.Blocking.Denylists)
+	}
+
+	var pattern string
+	for client, groups := range doc.Blocking.ClientGroupsBlock {
+		if slices.Equal(groups, []string{NRDGroup}) {
+			pattern = client
+		}
+	}
+
+	// Blocky matches client names with filepath.Match (resolver/client_index.go)
+	for _, name := range []string{rulefile.KidsClient, rulefile.CategoryClient("gaming")} {
+		if ok, _ := filepath.Match(pattern, name); !ok {
+			t.Errorf("pattern %q does not match %q", pattern, name)
+		}
+	}
+	if ok, _ := filepath.Match(pattern, "laptop.lan"); ok {
+		t.Errorf("pattern %q matches an ordinary device", pattern)
+	}
+
+	out, err := ParseSettings(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(out, in) {
+		t.Errorf("round trip: %+v, want %+v", out, in)
+	}
+
+	if out, _ := ParseSettings([]byte(header)); out.NRD != nil {
+		t.Errorf("no settings: NRD = %v", out.NRD)
 	}
 }

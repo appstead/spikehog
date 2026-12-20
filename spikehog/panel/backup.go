@@ -135,6 +135,10 @@ func changeFromSettings(st blockyconf.Settings) *settingsChange {
 		c.BlockBypass = new(slices.Contains(st.DefaultGroups, dohGroup))
 	}
 
+	if level := nrdOfSettings(st); level != "" {
+		c.NRD = &level
+	}
+
 	return c
 }
 

@@ -307,6 +307,7 @@ function BlockingCard({ settings, busy, save }: CardProps) {
         />
       </SettingRow>
       <BypassRow settings={settings} busy={busy} save={save} />
+      <NRDRow settings={settings} busy={busy} save={save} />
     </section>
   );
 }
@@ -331,6 +332,32 @@ function BypassRow({ settings, busy, save }: CardProps) {
         блокує вихідні з’єднання на порти 53 і 853 для всіх, крім spikehog.
       </p>
     </>
+  );
+}
+
+function NRDRow({ settings, busy, save }: CardProps) {
+  const text =
+    settings.nrd === 'custom'
+      ? 'Список нових доменів задано у вашому config.yml.'
+      : 'Фішинг і шкідливе ПЗ часто живуть на доменах, зареєстрованих кілька днів тому. «Підозрілі» — лише схожі на згенеровані імена, легкий список. «Усі» — кожен домен за тиждень: ловить більше, але +40–70 МБ пам’яті й іноді блокує новий справжній сайт.';
+
+  return (
+    <SettingRow title="Блокувати нові домени" text={text}>
+      <Segmented
+        label="Блокувати нові домени"
+        value={settings.nrd}
+        options={[
+          { value: 'off', label: 'Ні' },
+          { value: 'generated', label: 'Підозрілі' },
+          { value: 'all', label: 'Усі' },
+        ]}
+        onChange={(v) => {
+          if (!busy && v !== 'custom' && v !== settings.nrd) {
+            void save({ nrd: v });
+          }
+        }}
+      />
+    </SettingRow>
   );
 }
 

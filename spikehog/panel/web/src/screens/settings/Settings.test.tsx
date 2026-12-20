@@ -197,6 +197,36 @@ describe('Settings', () => {
     expect(calls.find((c) => c.key === 'PUT /api/settings')?.body).toEqual({ blockBypass: true });
   });
 
+  it('blocks newly registered domains at the chosen level', async () => {
+    const calls = fakeApi({
+      ...routes(),
+      'PUT /api/settings': ok(settingsBody({ nrd: 'generated' })),
+      'GET /api/settings': () =>
+        ok(settingsBody({ nrd: calls.some((c) => c.key === 'PUT /api/settings') ? 'generated' : 'off' })),
+    });
+    page();
+
+    const off = await screen.findByRole('button', { name: 'Ні' });
+    expect(off.getAttribute('aria-pressed')).toBe('true');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Підозрілі' }));
+
+    await vi.waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Підозрілі' }).getAttribute('aria-pressed')).toBe('true');
+    });
+    expect(calls.find((c) => c.key === 'PUT /api/settings')?.body).toEqual({ nrd: 'generated' });
+  });
+
+  it('says when config.yml sets the newly registered domains list itself', async () => {
+    fakeApi({ ...routes(), 'GET /api/settings': ok(settingsBody({ nrd: 'custom' })) });
+    page();
+
+    expect(await screen.findByText(/задано у вашому config.yml/)).toBeTruthy();
+    for (const name of ['Ні', 'Підозрілі', 'Усі']) {
+      expect(screen.getByRole('button', { name }).getAttribute('aria-pressed')).toBe('false');
+    }
+  });
+
   it('cannot switch DNS bypass blocking on with a config.yml that has no doh list', async () => {
     fakeApi({ ...routes(), 'GET /api/settings': ok(settingsBody({ bypassAvailable: false })) });
     page();

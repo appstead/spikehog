@@ -76,6 +76,8 @@ type settingsView struct {
 	BlockBypass bool `json:"blockBypass"`
 	// BypassAvailable: config.yml has dohGroup (one from before 0.4 does not).
 	BypassAvailable bool `json:"bypassAvailable"`
+	// NRD is the newly registered domains level: off, generated, all, or custom (config.yml's own group).
+	NRD string `json:"nrd"`
 	// LogBytes is the query log's size on disk.
 	LogBytes int64  `json:"logBytes"`
 	Apply    string `json:"apply"`
@@ -91,6 +93,7 @@ type settingsChange struct {
 	Prefetching      *bool    `json:"prefetching,omitempty"`
 	LogRetentionDays *int     `json:"logRetentionDays,omitempty"`
 	BlockBypass      *bool    `json:"blockBypass,omitempty"`
+	NRD              *string  `json:"nrd,omitempty"`
 }
 
 // settingsStore serializes changes to the panel's settings.yml.
@@ -320,7 +323,7 @@ func applyChange(base settingsBase, change settingsChange) ([]byte, string, erro
 		st.Prefetching = change.Prefetching
 	}
 
-	if st.DefaultGroups, err = bypassGroups(st.DefaultGroups, base, change.BlockBypass); err != nil {
+	if err := groupsChange(&st, base, change); err != nil {
 		return nil, codeBadSettings, err
 	}
 
@@ -330,6 +333,16 @@ func applyChange(base settingsBase, change settingsChange) ([]byte, string, erro
 	}
 
 	return b, "", nil
+}
+
+// groupsChange applies the changes to the default groups: encrypted DNS bypass, then newly registered domains.
+func groupsChange(st *blockyconf.Settings, base settingsBase, change settingsChange) error {
+	var err error
+	if st.DefaultGroups, err = bypassGroups(st.DefaultGroups, base, change.BlockBypass); err != nil {
+		return err
+	}
+
+	return nrdChange(st, base, change.NRD)
 }
 
 // bypassGroups is the settings' default groups (saved) with dohGroup switched on or off; nil changes nothing.
@@ -343,21 +356,21 @@ func bypassGroups(saved []string, base settingsBase, on *bool) ([]string, error)
 		return nil, errors.New("config.yml has no " + dohGroup + " list group")
 	}
 
-	return withGroup(saved, base.defaultGroups, *on), nil
+	return withGroup(saved, base.defaultGroups, dohGroup, *on), nil
 }
 
-// withGroup adds dohGroup to the default groups Blocky runs with, or takes it out. saved is the settings'
+// withGroup adds group to the default groups Blocky runs with, or takes it out. saved is the settings'
 // own list: nil while config.yml decides, and it stays as it is when the change would change nothing.
-func withGroup(saved, running []string, on bool) []string {
-	if slices.Contains(running, dohGroup) == on {
+func withGroup(saved, running []string, group string, on bool) []string {
+	if slices.Contains(running, group) == on {
 		return saved
 	}
 
 	if on {
-		return append(slices.Clone(running), dohGroup)
+		return append(slices.Clone(running), group)
 	}
 
-	out := slices.DeleteFunc(slices.Clone(running), func(g string) bool { return g == dohGroup })
+	out := slices.DeleteFunc(slices.Clone(running), func(g string) bool { return g == group })
 	if out == nil {
 		out = []string{}
 	}
@@ -477,6 +490,7 @@ func viewOf(cfg *config.Config) settingsView {
 		LogRetentionDays: cfg.QueryLog.LogRetentionDays,
 		BlockBypass:      slices.Contains(defaultGroupsOf(cfg), dohGroup),
 		BypassAvailable:  len(cfg.Blocking.Denylists[dohGroup]) > 0,
+		NRD:              nrdLevelOf(cfg),
 	}
 }
 
