@@ -530,15 +530,9 @@ func (d *Devices) Update(id string, change DeviceChange) (storedDevice, error) {
 		return storedDevice{}, err
 	}
 
-	cats := dev.Categories
-	if change.Categories != nil {
-		if cats, err = normalizeCategories(*change.Categories); err != nil {
-			return storedDevice{}, err
-		}
-	}
-
-	if len(cats) > 0 && set.Profile != ProfileKids && change.Categories != nil {
-		return storedDevice{}, ErrBadCategories
+	cats, err := categoriesChange(dev, set.Profile, change)
+	if err != nil {
+		return storedDevice{}, err
 	}
 
 	old := dev.clone()
@@ -557,6 +551,24 @@ func (d *Devices) Update(id string, change DeviceChange) (storedDevice, error) {
 	}
 
 	return dev.clone(), nil
+}
+
+// categoriesChange is the device's categories after change; only a kids device gets new ones.
+func categoriesChange(dev *storedDevice, profile Profile, change DeviceChange) ([]string, error) {
+	if change.Categories == nil {
+		return dev.Categories, nil
+	}
+
+	cats, err := normalizeCategories(*change.Categories)
+	if err != nil {
+		return nil, err
+	}
+
+	if len(cats) > 0 && profile != ProfileKids {
+		return nil, ErrBadCategories
+	}
+
+	return cats, nil
 }
 
 // timetableChange is the device's schedule and override after change, for a device with profile. An
