@@ -3,6 +3,7 @@ package panel
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -545,4 +546,61 @@ func (q *QueryLog) Counts(ctx context.Context, f QueryFilter) (QueryCounts, erro
 	c.Allowed = c.All - c.Blocked
 
 	return c, nil
+}
+
+// DomainCount is a name some clients asked for, and how often.
+type DomainCount struct {
+	Domain  string `json:"domain"`
+	Queries int    `json:"queries"`
+}
+
+// Domains lists the names clients asked for since the given time and got an answer for (not blocked),
+// the limit asked most often first.
+func (q *QueryLog) Domains(ctx context.Context, clients []string, since time.Time, limit int) ([]DomainCount, error) {
+	if len(clients) == 0 {
+		return nil, nil
+	}
+
+	if _, err := os.Stat(q.path); errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+
+	low, err := q.sinceRowid(ctx, since)
+	if err != nil {
+		return nil, err
+	}
+
+	list, err := json.Marshal(clients)
+	if err != nil {
+		return nil, fmt.Errorf("query log domains: %w", err)
+	}
+
+	args := append(append([]any{low, blockyBlocked}, probesArgs()...), string(list), limit)
+
+	rows, err := q.db.QueryContext(ctx, `
+		SELECT lower(rtrim(question_name, '.')) AS name, count(*) AS n FROM log_entries
+		WHERE rowid >= ? AND response_type <> ? AND `+probesCondition+`
+		  AND client_ip IN (SELECT value FROM json_each(?))
+		GROUP BY name ORDER BY n DESC, name LIMIT ?`, args...)
+	if err != nil {
+		return nil, fmt.Errorf("query log domains: %w", err)
+	}
+	defer rows.Close()
+
+	var out []DomainCount
+
+	for rows.Next() {
+		var d DomainCount
+		if err := rows.Scan(&d.Domain, &d.Queries); err != nil {
+			return nil, fmt.Errorf("query log domains: %w", err)
+		}
+
+		out = append(out, d)
+	}
+
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("query log domains: %w", err)
+	}
+
+	return out, nil
 }

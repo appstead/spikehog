@@ -82,6 +82,9 @@ type Device struct {
 	Categories []string `json:"categories,omitempty"`
 	// Quarantined: the device waits for the user's approval (quarantine.go).
 	Quarantined bool `json:"quarantined"`
+	// IoTAllow is an iot device's list; LearnSince, while the list is learned (iot.go).
+	IoTAllow   []string   `json:"iotAllow,omitempty"`
+	LearnSince *time.Time `json:"learnSince,omitempty"`
 }
 
 // DeviceCounts feed the UI's filter tabs.
@@ -123,6 +126,8 @@ type deviceBody struct {
 	Override   *OverrideChange `json:"override"`
 	Categories *[]string       `json:"categories"`
 	Approve    bool            `json:"approve"`
+	IoTAllow   *[]string       `json:"iotAllow"`
+	Learn      *bool           `json:"learn"`
 }
 
 // handleDevices serves GET /api/devices: every device seen in the last 30 days, named or with a profile,
@@ -220,6 +225,7 @@ func buildDeviceList(stored []storedDevice, owners map[string]string, activity [
 
 		slices.Sort(dev.Addresses)
 		dev.Schedule, dev.Override, dev.Categories = d.Schedule, d.activeOverride(now), d.Categories
+		dev.IoTAllow, dev.LearnSince = d.IoTAllow, d.LearnSince
 
 		if s, ok := d.timetable(now); ok {
 			dev.Mode = s.ModeAt(now)
@@ -266,7 +272,7 @@ func (s *Server) handleUpdateDevice(w http.ResponseWriter, r *http.Request) {
 	update, err := s.UpdateDevice(r.Context(), body.ID,
 		DeviceChange{
 			Name: body.Name, Kind: body.Kind, Profile: body.Profile, Schedule: body.Schedule, Override: body.Override,
-			Categories: body.Categories, Approve: body.Approve,
+			Categories: body.Categories, Approve: body.Approve, IoTAllow: body.IoTAllow, Learn: body.Learn,
 		}, clientAddr(r))
 
 	switch {
@@ -282,6 +288,8 @@ func (s *Server) handleUpdateDevice(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnprocessableEntity, "bad_override", err.Error())
 	case errors.Is(err, ErrBadCategories):
 		writeError(w, http.StatusUnprocessableEntity, "bad_categories", err.Error())
+	case errors.Is(err, ErrBadIoTAllow):
+		writeError(w, http.StatusUnprocessableEntity, "bad_iot_allow", err.Error())
 	case errors.Is(err, ErrDeviceNotFound):
 		writeError(w, http.StatusNotFound, "device_not_found", err.Error())
 	case errors.Is(err, errProfilesNotSaved):

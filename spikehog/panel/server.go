@@ -141,6 +141,7 @@ func (s *Server) Handler() http.Handler {
 			r.Post("/tokens", s.handleCreateToken)
 			r.Delete("/tokens", s.handleRevokeToken)
 			r.Route("/notifications", s.notifyRoutes)
+			r.Route("/iot", s.iotRoutes)
 		})
 
 		r.NotFound(func(w http.ResponseWriter, _ *http.Request) {

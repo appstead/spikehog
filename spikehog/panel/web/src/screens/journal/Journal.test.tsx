@@ -105,6 +105,30 @@ describe('Journal', () => {
     expect(screen.getByRole('button', { name: 'Скасувати' })).toBeTruthy();
   });
 
+  it('allows a name an iot device was refused for that device alone', async () => {
+    const iotBlock = {
+      ...blockedEntry, domain: 'firmware.samsung.com', reason: 'BLOCKED (iot: firmware.samsung.com)',
+      blockedBy: [{ list: 'iot', rule: 'firmware.samsung.com' }],
+    };
+    const calls = fakeApi({
+      ...routes(),
+      'GET /api/queries': ok({ items: [iotBlock], nextCursor: null }),
+      'POST /api/iot/allow': ok({ id: 'a1b2c3d4e5f6', domain: iotBlock.domain, applied: true }),
+    });
+    page();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'firmware.samsung.com' }));
+    expect(screen.getByText(/має профіль IoT/)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Дозволити для всіх пристроїв' })).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Дозволити для цього пристрою' }));
+
+    expect(await screen.findByText(/firmware\.samsung\.com додано до списку/)).toBeTruthy();
+    expect(calls.find((c) => c.key === 'POST /api/iot/allow')?.body).toEqual({
+      client: iotBlock.clientIp, domain: iotBlock.domain,
+    });
+  });
+
   it('holds the list still while a row is open', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const calls = fakeApi(routes());

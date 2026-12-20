@@ -47,6 +47,9 @@ const (
 	QuarantineFilter  = "filter"
 	QuarantineBlock   = "block"
 
+	// ProfileIoT is the profile of a device that may reach the domains on its own list and nothing else.
+	ProfileIoT = "iot"
+
 	// BrowserCheckDomain: rulesresolver answers every name under it with NXDOMAIN, so a query for one in the
 	// query log proves that the device which made it uses spikehog; the panel's setup check relies on it.
 	BrowserCheckDomain = "spikehog-check.internal"
@@ -122,6 +125,8 @@ type ProfilesDoc struct {
 	// but those in Known is then quarantined, from its first query on.
 	Quarantine string
 	Known      []KnownClient
+	// IoT are the domains an iot device may reach, by device id ("example.com" or "*.example.com").
+	IoT map[string][]string
 }
 
 // KnownClient is a client quarantine leaves alone: a MAC address, or an IP address with the MAC address of
@@ -145,6 +150,8 @@ func CategoryClient(category string) string {
 //	categories <id> <name>,<name>              extra list groups
 //	quarantine <filter|block>                  quarantine is on
 //	known <client> [<MAC address>]             a client quarantine leaves alone
+//	iot <client> <id>                          a device that reaches its own list only
+//	iotallow <id> <domain>                     on that list
 func RenderProfiles(doc ProfilesDoc) []byte {
 	var b bytes.Buffer
 
@@ -181,6 +188,12 @@ func RenderProfiles(doc ProfilesDoc) []byte {
 		}
 	}
 
+	for _, id := range slices.Sorted(maps.Keys(doc.IoT)) {
+		for _, d := range doc.IoT[id] {
+			writeLine(&b, lineIoTAllow, id, d)
+		}
+	}
+
 	if doc.Quarantine != "" {
 		writeLine(&b, lineQuarantine, doc.Quarantine)
 
@@ -203,6 +216,7 @@ const (
 	lineCategories = "categories"
 	lineQuarantine = "quarantine"
 	lineKnown      = "known"
+	lineIoTAllow   = "iotallow"
 )
 
 func writeLine(b *bytes.Buffer, fields ...string) {
@@ -217,6 +231,8 @@ type Profiles struct {
 	categories map[string][]string
 	quarantine string
 	known      map[string]string // client → the MAC address of the device at an IP address
+	iot        map[string]*Set   // iot device id → its list
+	iotLines   map[string][]string
 }
 
 type clientLine struct {
@@ -228,7 +244,7 @@ type clientLine struct {
 func ParseProfiles(data []byte) Profiles {
 	p := Profiles{
 		byClient: map[string]clientLine{}, schedules: map[string]*compiled{}, categories: map[string][]string{},
-		known: map[string]string{},
+		known: map[string]string{}, iot: map[string]*Set{}, iotLines: map[string][]string{},
 	}
 
 	sc := bufio.NewScanner(bytes.NewReader(data))
@@ -240,6 +256,13 @@ func ParseProfiles(data []byte) Profiles {
 	for _, s := range p.schedules {
 		s.allow = Parse([]byte(strings.Join(s.Allow, "\n")))
 	}
+
+	for id, lines := range p.iotLines {
+		set := Parse([]byte(strings.Join(lines, "\n")))
+		p.iot[id] = &set
+	}
+
+	p.iotLines = nil
 
 	return p
 }
@@ -258,6 +281,8 @@ func (p *Profiles) parseLine(fields []string) {
 		if mode := strings.ToLower(fields[1]); mode == QuarantineFilter || mode == QuarantineBlock {
 			p.quarantine = mode
 		}
+	case kind == lineIoTAllow && len(fields) == withSchedule:
+		p.iotLines[fields[1]] = append(p.iotLines[fields[1]], fields[2])
 	case kind == lineKnown && len(fields) <= withSchedule:
 		p.parseKnown(fields[1], fields[2:])
 	case kind == lineSchedule && len(fields) == scheduleFields:
@@ -367,6 +392,13 @@ func (p Profiles) Client(mac, ip string) Client {
 	}
 
 	c := Client{Profile: cl.profile}
+	if cl.profile == ProfileIoT {
+		c.iot = p.iot[cl.id]
+		if c.iot == nil {
+			c.iot = &Set{}
+		}
+	}
+
 	if cl.profile == ProfileKids && cl.id != "" {
 		c.schedule = p.schedules[cl.id]
 		c.Categories = p.categories[cl.id]

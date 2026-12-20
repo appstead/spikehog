@@ -54,10 +54,12 @@ const (
 	ProfileStandard Profile = "standard"
 	// ProfileKids adds the kids client groups (18+ list) and safe search; see rulefile.ProfileKids.
 	ProfileKids Profile = "kids"
+	// ProfileIoT lets a device reach the domains on its own list and nothing else (iot.go).
+	ProfileIoT Profile = "iot"
 )
 
 func (p Profile) valid() bool {
-	return p == ProfileStandard || p == ProfileKids
+	return p == ProfileStandard || p == ProfileKids || p == ProfileIoT
 }
 
 const (
@@ -94,6 +96,9 @@ type storedDevice struct {
 	Override  *DeviceOverride      `json:"override,omitempty"`
 	// Categories are list groups a kids device gets besides its profile's (categories.go).
 	Categories []string `json:"categories,omitempty"`
+	// IoTAllow is an iot device's list; LearnSince, while its list is learned (iot.go).
+	IoTAllow   []string   `json:"iotAllow,omitempty"`
+	LearnSince *time.Time `json:"learnSince,omitempty"`
 	// Quarantined: first seen while quarantine was on, and not approved yet (quarantine.go).
 	Quarantined bool      `json:"quarantined,omitempty"`
 	FirstSeen   time.Time `json:"firstSeen"`
@@ -163,6 +168,12 @@ func (d *storedDevice) clone() storedDevice {
 	c := *d
 	c.Addresses = maps.Clone(d.Addresses)
 	c.Categories = slices.Clone(d.Categories)
+	c.IoTAllow = slices.Clone(d.IoTAllow)
+
+	if d.LearnSince != nil {
+		t := *d.LearnSince
+		c.LearnSince = &t
+	}
 
 	if d.Schedule != nil {
 		s := DeviceSchedule{Blocked: slices.Clone(d.Schedule.Blocked), Allow: slices.Clone(d.Schedule.Allow)}
@@ -344,6 +355,9 @@ func (d *Devices) merge(into, from *storedDevice) {
 	if into.Categories == nil {
 		into.Categories = from.Categories
 	}
+	if into.IoTAllow == nil && into.LearnSince == nil {
+		into.IoTAllow, into.LearnSince = from.IoTAllow, from.LearnSince
+	}
 	// one device, approved under either identity
 	into.Quarantined = into.Quarantined && from.Quarantined
 	if from.FirstSeen.Before(into.FirstSeen) {
@@ -475,6 +489,9 @@ type DeviceChange struct {
 	Schedule   *DeviceSchedule
 	Override   *OverrideChange
 	Categories *[]string
+	// IoTAllow replaces an iot device's list and ends its learning; Learn starts (true) or ends it.
+	IoTAllow *[]string
+	Learn    *bool
 	// Approve lets a quarantined device out of quarantine; naming it or giving it a profile does too.
 	Approve bool
 }
@@ -535,9 +552,15 @@ func (d *Devices) Update(id string, change DeviceChange) (storedDevice, error) {
 		return storedDevice{}, err
 	}
 
+	iotAllow, learn, err := iotChange(dev, set.Profile, change, d.now())
+	if err != nil {
+		return storedDevice{}, err
+	}
+
 	old := dev.clone()
 	dev.Name, dev.Kind, dev.Profile = set.Name, set.Kind, set.Profile
 	dev.Schedule, dev.Override, dev.Categories = schedule, override, cats
+	dev.IoTAllow, dev.LearnSince = iotAllow, learn
 
 	if change.Approve || (change.Name != nil && set.Name != "") ||
 		(change.Profile != nil && set.Profile != ProfileStandard) {
@@ -609,8 +632,11 @@ type BackupDevice struct {
 	Profile    Profile              `json:"profile,omitempty"`
 	Schedule   *DeviceSchedule      `json:"schedule,omitempty"`
 	Categories []string             `json:"categories,omitempty"`
-	FirstSeen  time.Time            `json:"firstSeen,omitzero"`
-	LastSeen   time.Time            `json:"lastSeen,omitzero"`
+	// IoTAllow is an iot device's list; Learning, while it is learned.
+	IoTAllow  []string  `json:"iotAllow,omitempty"`
+	Learning  bool      `json:"learning,omitempty"`
+	FirstSeen time.Time `json:"firstSeen,omitzero"`
+	LastSeen  time.Time `json:"lastSeen,omitzero"`
 }
 
 // ErrBadDeviceAddress is a backup device without a valid MAC address or IP address.
@@ -631,6 +657,7 @@ func (d *Devices) Customized() []BackupDevice {
 		out = append(out, BackupDevice{
 			MAC: dev.MAC, Addresses: maps.Clone(dev.Addresses), Name: dev.Name, Kind: dev.Kind,
 			Profile: dev.profile(), Schedule: dev.Schedule, Categories: dev.Categories,
+			IoTAllow: dev.IoTAllow, Learning: dev.learning(),
 			FirstSeen: dev.FirstSeen, LastSeen: dev.LastSeen,
 		})
 	}
@@ -714,6 +741,18 @@ func (b BackupDevice) stored() (storedDevice, error) {
 		return storedDevice{}, err
 	}
 
+	if dev.Profile == ProfileIoT {
+		if dev.IoTAllow, err = normalizeIoTAllow(b.IoTAllow); err != nil {
+			return storedDevice{}, err
+		}
+
+		// learning starts again here: an iot device without a list would reach nothing
+		if b.Learning || len(dev.IoTAllow) == 0 {
+			now := time.Now().UTC()
+			dev.LearnSince = &now
+		}
+	}
+
 	if dev.FirstSeen.IsZero() {
 		dev.FirstSeen = dev.LastSeen
 	}
@@ -760,6 +799,7 @@ func (d *Devices) importOne(dev *storedDevice) (bool, error) {
 	if same != nil {
 		same.Name, same.Kind, same.Profile, same.Schedule = dev.Name, dev.Kind, dev.Profile, dev.Schedule
 		same.Categories, same.Quarantined = dev.Categories, false
+		same.IoTAllow, same.LearnSince = dev.IoTAllow, dev.LearnSince
 
 		return false, nil
 	}
@@ -785,6 +825,19 @@ func (d *Devices) cloneAll() map[string]*storedDevice {
 	}
 
 	return out
+}
+
+// Get returns a copy of the device with id.
+func (d *Devices) Get(id string) (storedDevice, bool) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
+	dev, ok := d.devices[id]
+	if !ok {
+		return storedDevice{}, false
+	}
+
+	return dev.clone(), true
 }
 
 // NamesByIP maps IP addresses to device names, for the journal. An address belongs to the device seen
@@ -819,10 +872,10 @@ func (d *Devices) owners() map[string]*storedDevice {
 	return out
 }
 
-// Profiles lists the clients rulesresolver gives a non-standard profile: a device by its MAC address and
-// by the addresses it owns. The DNS server often lacks a client's MAC address (its own host, or a
-// neighbour entry that expired), and a kids device must not go unfiltered then. A kids device's schedule,
-// override and categories are under its id.
+// Profiles lists the clients rulesresolver gives a non-standard profile (kids, iot once learned): a device
+// by its MAC address and by the addresses it owns. The DNS server often lacks a client's MAC address (its
+// own host, or a neighbour entry that expired), and a kids device must not go unfiltered then. A kids
+// device's schedule, override and categories are under its id, as an iot device's list is.
 func (d *Devices) Profiles() rulefile.ProfilesDoc {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -830,27 +883,39 @@ func (d *Devices) Profiles() rulefile.ProfilesDoc {
 	now := d.now()
 	doc := rulefile.ProfilesDoc{Schedules: map[string]rulefile.Schedule{}, Categories: map[string][]string{}}
 
-	entry := func(dev *storedDevice, client string) rulefile.ProfileEntry {
-		if s, ok := dev.timetable(now); ok {
-			doc.Schedules[dev.ID] = s
-		}
+	doc.IoT = map[string][]string{}
 
-		if len(dev.Categories) > 0 {
-			doc.Categories[dev.ID] = dev.Categories
-		}
+	// entry is dev's line for client, and the lines under its id; ok is false for a device without one
+	entry := func(dev *storedDevice, client string) (rulefile.ProfileEntry, bool) {
+		switch {
+		case dev.profile() == ProfileKids:
+			if s, ok := dev.timetable(now); ok {
+				doc.Schedules[dev.ID] = s
+			}
 
-		return rulefile.ProfileEntry{Profile: rulefile.ProfileKids, Client: client, ID: dev.ID}
+			if len(dev.Categories) > 0 {
+				doc.Categories[dev.ID] = dev.Categories
+			}
+
+			return rulefile.ProfileEntry{Profile: rulefile.ProfileKids, Client: client, ID: dev.ID}, true
+		case dev.profile() == ProfileIoT && !dev.learning():
+			doc.IoT[dev.ID] = dev.IoTAllow
+
+			return rulefile.ProfileEntry{Profile: rulefile.ProfileIoT, Client: client, ID: dev.ID}, true
+		default:
+			return rulefile.ProfileEntry{}, false
+		}
 	}
 
 	for addr, dev := range d.owners() {
-		if dev.profile() == ProfileKids {
-			doc.Entries = append(doc.Entries, entry(dev, addr))
+		if e, ok := entry(dev, addr); ok {
+			doc.Entries = append(doc.Entries, e)
 		}
 	}
 
 	for _, dev := range d.devices {
-		if dev.profile() == ProfileKids && dev.MAC != "" {
-			doc.Entries = append(doc.Entries, entry(dev, dev.MAC))
+		if e, ok := entry(dev, dev.MAC); ok && dev.MAC != "" {
+			doc.Entries = append(doc.Entries, e)
 		}
 	}
 

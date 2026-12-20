@@ -2,7 +2,7 @@ import { Ban, Check, ChevronDown, ListChecks, Pause, Play, RotateCcw, Search } f
 import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
 
 import { ApiError } from '../../api/client';
-import { getDevices } from '../../api/devices';
+import { allowForIoT, getDevices } from '../../api/devices';
 import type { Device } from '../../api/devices';
 import { getPreferences } from '../../api/preferences';
 import { getQueries, getQueryCounts, statusFilters, windows } from '../../api/queries';
@@ -481,11 +481,29 @@ function Details({ entry: e, deviceName, hide, onChanged }: DetailsProps) {
   const [busy, setBusy] = useState(false);
   const blocked = e.status === 'blocked';
   const threat = outcome(e).kind === 'threat';
+  // the network's allow rules do not widen an iot device's list: only its own list does
+  const iot = blocked && e.blockedBy.some((m) => m.list === 'iot');
 
   const act = async () => {
     setBusy(true);
     await applyRule(e.domain, blocked ? 'allow' : 'block', onChanged);
     setBusy(false);
+  };
+
+  const allowHere = async () => {
+    setBusy(true);
+    try {
+      const applied = await allowForIoT(e.clientIp, e.domain);
+      showToast({
+        tone: 'success',
+        text: applied ? `${e.domain} додано до списку ${who}.` : 'Збережено. Застосується, щойно spikehog відповість.',
+      });
+      onChanged();
+    } catch (err) {
+      showToast({ tone: 'error', text: errorText(err) });
+    } finally {
+      setBusy(false);
+    }
   };
 
   return (
@@ -508,7 +526,9 @@ function Details({ entry: e, deviceName, hide, onChanged }: DetailsProps) {
           <p class="muted mono">{e.reason}</p>
         )}
         <p class="muted">
-          {threat
+          {iot
+            ? `${who} має профіль IoT: він отримує лише домени зі свого списку. Якщо через це щось не працює (оновлення, застосунок) — додайте домен до списку.`
+            : threat
             ? 'Це домен зі списку загроз: фішинг, шкідливе ПЗ або шахрайство. Дозволяйте його, лише якщо точно знаєте, що сайт безпечний.'
             : blocked
             ? 'Якщо через блокування не працює потрібний сайт чи застосунок — дозвольте домен, і зміна діятиме за секунду.'
@@ -517,15 +537,22 @@ function Details({ entry: e, deviceName, hide, onChanged }: DetailsProps) {
       </div>
       <div class="details-actions">
         <h3 class="overline">Що зробити</h3>
-        <button
-          type="button"
-          class={threat ? 'button button-secondary' : blocked ? 'button button-primary' : 'button button-danger'}
-          disabled={busy}
-          onClick={() => void act()}
-        >
-          {blocked ? <Check size={16} aria-hidden="true" /> : <Ban size={16} aria-hidden="true" />}
-          {blocked ? 'Дозволити для всіх пристроїв' : 'Заблокувати для всіх пристроїв'}
-        </button>
+        {iot ? (
+          <button type="button" class="button button-primary" disabled={busy} onClick={() => void allowHere()}>
+            <Check size={16} aria-hidden="true" />
+            Дозволити для цього пристрою
+          </button>
+        ) : (
+          <button
+            type="button"
+            class={threat ? 'button button-secondary' : blocked ? 'button button-primary' : 'button button-danger'}
+            disabled={busy}
+            onClick={() => void act()}
+          >
+            {blocked ? <Check size={16} aria-hidden="true" /> : <Ban size={16} aria-hidden="true" />}
+            {blocked ? 'Дозволити для всіх пристроїв' : 'Заблокувати для всіх пристроїв'}
+          </button>
+        )}
       </div>
     </div>
   );

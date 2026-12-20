@@ -208,10 +208,11 @@ type compiled struct {
 
 // Client is what the profiles file says about one client.
 type Client struct {
-	// Profile is ProfileKids, ProfileQuarantine, or "" for the default.
+	// Profile is ProfileKids, ProfileQuarantine, ProfileIoT, or "" for the default.
 	Profile string
 	// NoInternet: a quarantined client gets no answers (QuarantineBlock).
 	NoInternet bool
+	iot        *Set
 	// Categories are a kids client's extra list groups (CategoryClient).
 	Categories []string
 	schedule   *compiled
@@ -229,6 +230,15 @@ func (c Client) ModeAt(t time.Time) string {
 	}
 
 	return c.schedule.ModeAt(t)
+}
+
+// IoTAllows reports whether an iot client may reach name, and the entry of its list that says so.
+func (c Client) IoTAllows(name string) (string, bool) {
+	if c.iot == nil {
+		return "", false
+	}
+
+	return c.iot.Match(name)
 }
 
 // AllowedWhileBlocked returns the rule of the schedule's allow list that covers name.

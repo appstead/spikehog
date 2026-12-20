@@ -147,6 +147,12 @@ func (r *Resolver) Resolve(ctx context.Context, request *model.Request) (*model.
 		client = rules.profiles.Client(r.mac(request.ClientIP), neigh.Key(request.ClientIP))
 	}
 
+	if client.Profile == rulefile.ProfileIoT {
+		if resp := iotBlock(request, client); resp != nil {
+			return resp, nil
+		}
+	}
+
 	// a quarantined device's answers expire soon, so approving it takes effect within a minute
 	if client.Profile == rulefile.ProfileQuarantine {
 		if client.NoInternet {

@@ -14,6 +14,7 @@ import { LoadError, PageHeader, Skeleton } from '../../ui/Page';
 import { Segmented } from '../../ui/Segmented';
 import { showToast } from '../../ui/toast';
 import { DeviceCategories } from './DeviceCategories';
+import { DeviceIoTRow } from './DeviceIoT';
 import { DeviceScheduleRow } from './DeviceSchedule';
 import { DevicesTransfer } from './DevicesTransfer';
 import { approve, QuarantineBar, QuarantineRow } from './Quarantine';
@@ -34,6 +35,8 @@ const sortLabels: Readonly<Record<Sort, string>> = {
 
 const kidsHint =
   'Дитячий: блокує вміст 18+ і вмикає безпечний пошук Google, YouTube, Bing і DuckDuckGo. Вимкніть на пристрої «Приватний DNS», інакше він обходить spikehog.';
+const iotHint =
+  'IoT: тиждень spikehog записує, куди ходить пристрій, і пропонує список. Після вашого перегляду пристрій отримуватиме лише ці домени.';
 const noKidsGroups =
   'У вашому config.yml немає групи для дитячих пристроїв — зараз діє лише безпечний пошук. Додайте spikehog-kids у clientGroupsBlock.';
 
@@ -266,7 +269,7 @@ function DeviceCard({ device: d, clock, onSaved }: CardProps) {
 
   const setProfile = async (profile: Profile) => {
     setBusy(true);
-    const done = profile === 'kids' ? kidsHint : `«${deviceTitle(d)}»: профіль «Стандартний».`;
+    const done = profile === 'kids' ? kidsHint : profile === 'iot' ? iotHint : `«${deviceTitle(d)}»: профіль «Стандартний».`;
     if (await save(d, { profile }, done)) {
       onSaved();
     }
@@ -322,6 +325,7 @@ function DeviceCard({ device: d, clock, onSaved }: CardProps) {
       </div>
       {d.profile === 'kids' && <DeviceScheduleRow device={d} clock={clock} onSaved={onSaved} />}
       {d.profile === 'kids' && <DeviceCategories device={d} onSaved={onSaved} />}
+      {d.profile === 'iot' && <DeviceIoTRow device={d} onSaved={onSaved} />}
       {d.quarantined && <QuarantineRow device={d} onSaved={onSaved} />}
       <div class="device-foot">
         <label class={d.profile === 'kids' ? 'select select-small profile-kids' : 'select select-small'}>
@@ -331,11 +335,13 @@ function DeviceCard({ device: d, clock, onSaved }: CardProps) {
             value={d.profile}
             disabled={busy}
             onChange={(e) => {
-              void setProfile(e.currentTarget.value === 'kids' ? 'kids' : 'standard');
+              const v = e.currentTarget.value;
+              void setProfile(v === 'kids' || v === 'iot' ? v : 'standard');
             }}
           >
             <option value="standard">Профіль: Стандартний</option>
             <option value="kids">Профіль: Дитячий</option>
+            <option value="iot">Профіль: IoT, лише дозволене</option>
           </select>
           <ChevronDown size={14} aria-hidden="true" />
         </label>

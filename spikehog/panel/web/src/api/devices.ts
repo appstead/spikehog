@@ -8,7 +8,7 @@ export const deviceKinds = [
 ] as const;
 export type DeviceKind = (typeof deviceKinds)[number];
 
-export const profiles = ['standard', 'kids'] as const;
+export const profiles = ['standard', 'kids', 'iot'] as const;
 export type Profile = (typeof profiles)[number];
 
 /** List groups a kids device can have besides its profile's. */
@@ -47,6 +47,9 @@ export interface Override {
   readonly until: number;
 }
 
+/** The panel's limit on an iot device's list. */
+export const maxIoTAllow = 300;
+
 /** The panel's limits on a schedule and on an override. */
 export const maxWindows = 14;
 export const maxAllow = 50;
@@ -78,6 +81,10 @@ export interface Device {
   readonly categories: readonly Category[];
   /** Waits for the user's approval while quarantine is on. */
   readonly quarantined: boolean;
+  /** An iot device's list: the domains it may reach. */
+  readonly iotAllow: readonly string[];
+  /** While an iot device's list is learned: since when; it resolves like a standard device meanwhile. */
+  readonly learnSince: number | null;
 }
 
 export interface DeviceList {
@@ -104,6 +111,10 @@ export interface DeviceChange {
   readonly categories?: readonly Category[];
   /** Lets a quarantined device out; a name or a kids profile does too. */
   readonly approve?: true;
+  /** Replaces an iot device's list and ends its learning. */
+  readonly iotAllow?: readonly string[];
+  /** Starts (true) or ends learning an iot device's list. */
+  readonly learn?: boolean;
 }
 
 export interface DeviceUpdate {
@@ -185,6 +196,8 @@ export function parseDevice(v: unknown): Device {
     modeUntil: optionalTime(o, 'modeUntil'),
     categories: listField(o, 'categories', parseCategory),
     quarantined: o.quarantined === true,
+    iotAllow: o.iotAllow === undefined ? [] : listField(o, 'iotAllow', asString),
+    learnSince: optionalTime(o, 'learnSince'),
   };
 }
 
@@ -224,6 +237,8 @@ export async function updateDevice(id: string, change: DeviceChange): Promise<De
       ...(change.schedule === undefined ? {} : { schedule: change.schedule }),
       ...(change.categories === undefined ? {} : { categories: change.categories }),
       ...(change.approve === undefined ? {} : { approve: true }),
+      ...(change.iotAllow === undefined ? {} : { iotAllow: change.iotAllow }),
+      ...(change.learn === undefined ? {} : { learn: change.learn }),
       ...(change.override === undefined
         ? {}
         : { override: change.override.mode === null ? { mode: '', minutes: 0 } : change.override }),
@@ -231,6 +246,36 @@ export async function updateDevice(id: string, change: DeviceChange): Promise<De
   );
 
   return { id: field(o, 'id', isString), applied: field(o, 'applied', isBool), restarting: o.restarting === true };
+}
+
+/** What an iot device asked for while learning, and the list that suggests. */
+export interface Learned {
+  readonly since: number;
+  /** When a week of learning ends: the list is complete enough then. */
+  readonly until: number;
+  readonly domains: readonly { readonly domain: string; readonly queries: number }[];
+  /** The current list and the names learned, a site with many names as "*.site". */
+  readonly proposal: readonly string[];
+}
+
+export async function getLearned(id: string): Promise<Learned> {
+  const o = asRecord(await request('GET', `/api/iot/learned?id=${encodeURIComponent(id)}`));
+
+  return {
+    since: timeField(o, 'since'),
+    until: timeField(o, 'until'),
+    domains: listField(o, 'domains', (v) => {
+      const d = asRecord(v);
+
+      return { domain: field(d, 'domain', isString), queries: field(d, 'queries', isNumber) };
+    }),
+    proposal: listField(o, 'proposal', asString),
+  };
+}
+
+/** Adds a domain to the list of the iot device at client; resolves to whether Blocky uses it already. */
+export async function allowForIoT(client: string, domain: string): Promise<boolean> {
+  return field(asRecord(await request('POST', '/api/iot/allow', { client, domain })), 'applied', isBool);
 }
 
 /** GET downloads the devices file (the panel names it); the browser sends the session cookie. */

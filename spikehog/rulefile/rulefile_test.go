@@ -178,3 +178,33 @@ func TestQuarantineCanCutTheInternet(t *testing.T) {
 		t.Fatal("without the quarantine line nobody is quarantined")
 	}
 }
+
+func TestAnIoTDeviceReachesItsOwnListOnly(t *testing.T) {
+	p := ParseProfiles(RenderProfiles(ProfilesDoc{
+		Entries: []ProfileEntry{
+			{Profile: ProfileIoT, Client: "3c:28:6d:11:22:b0", ID: "tv"},
+			{Profile: ProfileIoT, Client: "192.168.0.40", ID: "plug"},
+		},
+		IoT: map[string][]string{"tv": {"*.netflix.com", "api.samsung.com"}},
+	}))
+
+	tv := p.Client("3c:28:6d:11:22:b0", "")
+	for name, want := range map[string]bool{
+		"netflix.com": true, "www.netflix.com": true, "api.samsung.com": true,
+		"samsung.com": false, "log.samsung.com": false, "doubleclick.net": false,
+	} {
+		if _, got := tv.IoTAllows(name); tv.Profile != ProfileIoT || got != want {
+			t.Errorf("tv %s: %v", name, got)
+		}
+	}
+
+	if plug := p.Client("", "192.168.0.40"); plug.Profile != ProfileIoT {
+		t.Fatalf("plug: %+v", plug)
+	} else if _, ok := plug.IoTAllows("example.com"); ok {
+		t.Fatal("an iot device with an empty list reaches nothing")
+	}
+
+	if _, ok := p.Client("", "192.168.0.41").IoTAllows("netflix.com"); ok {
+		t.Fatal("another client has no iot list")
+	}
+}

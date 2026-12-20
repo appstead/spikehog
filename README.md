@@ -242,7 +242,23 @@ site; outside it the kids profile applies as usual. The journal shows these answ
 A device that finds another way out (mobile data, a VPN, a DNS server typed in by hand) is not stopped
 by a schedule: see [Bypass protection](#bypass-protection).
 
-## Quarantine for new devices
+## IoT devices
+
+TVs, cameras and smart plugs ask for many trackers and for things they do not need. The *IoT* profile
+(*Devices → Профіль: IoT, лише дозволене*) lets such a device reach the domains on its own list and nothing
+else:
+
+1. Choosing the profile starts **learning**: for a week the device works as usual, and spikehog notes
+   where it goes.
+2. *Переглянути список* proposes a list from what it asked for and got an answer to: a site's names one by
+   one, or `*.site` when it used more than three of them (CDNs make up new ones). Edit it and save.
+3. From then on every other name gets "does not exist"; the network's lists still apply to the names on
+   the list. The journal shows the rest as *Поза списком IoT*, with *Дозволити для цього пристрою* for a name
+   an update needs. *Навчити знову* learns once more on top of the list.
+
+The network's allow rules do not widen an IoT list. A backup keeps the list; a device still learning
+starts learning again after a restore.
+
 
 A device nobody recognises (a guest, a neighbour with your Wi-Fi password, a new smart plug) gets the
 whole network's access by default. *Devices → Нові пристрої* changes that:

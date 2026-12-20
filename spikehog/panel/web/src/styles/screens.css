@@ -1283,6 +1283,22 @@
   padding: 0 var(--space-sm);
 }
 
+/* ---- iot */
+
+.device-iot {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
+  font: var(--text-caption);
+  color: var(--color-text-secondary);
+}
+
+.device-iot-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-sm);
+}
+
 /* ---- quarantine */
 
 .quarantine-bar {
