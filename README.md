@@ -259,6 +259,7 @@ else:
 The network's allow rules do not widen an IoT list. A backup keeps the list; a device still learning
 starts learning again after a restore.
 
+## Quarantine for new devices
 
 A device nobody recognises (a guest, a neighbour with your Wi-Fi password, a new smart plug) gets the
 whole network's access by default. *Devices → Нові пристрої* changes that:
