@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { ago, compact, durationWords, eventTime, fileSize, percent } from './format';
+import { ago, clockTime, compact, durationWords, eventTime, fileSize, percent } from './format';
 
 const space = (s: string) => s.replace(/\s/g, ' ');
 
@@ -11,6 +11,12 @@ describe('format', () => {
     expect(space(fileSize(839_680))).toBe('820 КБ');
     expect(space(fileSize(43_000_000))).toBe('41 МБ');
     expect(space(fileSize(1.25 * 1024 ** 3))).toBe('1,3 ГБ');
+  });
+
+  it('names the day of a time that is not today', () => {
+    const now = new Date(2026, 11, 21, 21, 40).getTime();
+    expect(clockTime(new Date(2026, 11, 21, 22, 5).getTime(), now)).toBe('22:05');
+    expect(clockTime(new Date(2026, 11, 22, 7, 0).getTime(), now)).toBe('вт 07:00');
   });
 
   it('shows a share with one decimal below 10%', () => {

@@ -9,11 +9,15 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/0xERR0R/blocky/spikehog/layout"
 )
@@ -25,7 +29,8 @@ const (
 
 	AllowFile = "allowlist.txt"
 	DenyFile  = "denylist.txt"
-	// ProfilesFile maps devices (MAC or IP address) to a profile: "kids 3c:28:6d:11:22:b0".
+	// ProfilesFile maps devices (MAC or IP address) to a profile: "kids 3c:28:6d:11:22:b0", and kids devices
+	// to their schedules (RenderProfiles).
 	ProfilesFile = "profiles.txt"
 	// AppliedFile holds the Version of the rules the resolver uses right now.
 	AppliedFile = ".applied"
@@ -93,51 +98,139 @@ func Version(allow, deny, profiles []byte) string {
 	return hex.EncodeToString(h.Sum(nil)[:versionBytes])
 }
 
-// ProfileEntry assigns a profile to a client, given as a MAC address or an IP address.
+// ProfileEntry assigns a profile to a client, given as a MAC address or an IP address, and optionally the
+// schedule of ProfilesDoc.Schedules with this id.
 type ProfileEntry struct {
 	Profile, Client string
+	Schedule        string
 }
 
-// RenderProfiles writes one "profile client" line per entry, under a header.
-func RenderProfiles(entries []ProfileEntry) []byte {
+// ProfilesDoc is the content of the profiles file.
+type ProfilesDoc struct {
+	Entries []ProfileEntry
+	// Schedules by id: a short token without spaces (the panel's device id).
+	Schedules map[string]Schedule
+}
+
+// RenderProfiles writes the profiles file under a header:
+//
+//	kids <client> [<schedule id>]
+//	schedule <id> <days> <HH:MM>-<HH:MM>      one line per blocked window
+//	allow <id> <domain>                        reachable inside a blocked window
+//	override <id> <mode> <Unix seconds>        the mode until then
+func RenderProfiles(doc ProfilesDoc) []byte {
 	var b bytes.Buffer
 
 	b.WriteString(header)
 
-	for _, e := range entries {
-		b.WriteString(e.Profile)
-		b.WriteByte(' ')
-		b.WriteString(e.Client)
-		b.WriteByte('\n')
+	for _, e := range doc.Entries {
+		fields := []string{e.Profile, e.Client}
+		if e.Schedule != "" {
+			fields = append(fields, e.Schedule)
+		}
+
+		writeLine(&b, fields...)
+	}
+
+	for _, id := range slices.Sorted(maps.Keys(doc.Schedules)) {
+		s := doc.Schedules[id]
+
+		for _, w := range s.Blocked {
+			writeLine(&b, lineSchedule, id, w.String())
+		}
+
+		for _, d := range s.Allow {
+			writeLine(&b, lineAllow, id, d)
+		}
+
+		if o := s.Override; o != nil {
+			writeLine(&b, lineOverride, id, o.Mode, strconv.FormatInt(o.Until.Unix(), 10))
+		}
 	}
 
 	return b.Bytes()
 }
 
-// Profiles is a parsed profiles file.
-type Profiles struct {
-	byClient map[string]string
+const (
+	lineSchedule = "schedule"
+	lineAllow    = "allow"
+	lineOverride = "override"
+)
+
+func writeLine(b *bytes.Buffer, fields ...string) {
+	b.WriteString(strings.Join(fields, " "))
+	b.WriteByte('\n')
 }
 
-// ParseProfiles reads "profile client" lines; clients are normalized like neigh.Table keys.
+// Profiles is a parsed profiles file.
+type Profiles struct {
+	byClient  map[string]clientLine
+	schedules map[string]*compiled
+}
+
+type clientLine struct {
+	profile, schedule string
+}
+
+// ParseProfiles reads the lines RenderProfiles writes; clients are normalized like neigh.Table keys. A
+// line it cannot read is skipped, so one bad line costs one rule, not the file.
 func ParseProfiles(data []byte) Profiles {
-	p := Profiles{byClient: map[string]string{}}
+	p := Profiles{byClient: map[string]clientLine{}, schedules: map[string]*compiled{}}
 
 	sc := bufio.NewScanner(bytes.NewReader(data))
 	for sc.Scan() {
 		line, _, _ := strings.Cut(sc.Text(), "#")
+		p.parseLine(strings.Fields(line))
+	}
 
-		fields := strings.Fields(line)
-		if len(fields) != 2 {
-			continue
-		}
-
-		if client := normalizeClient(fields[1]); client != "" {
-			p.byClient[client] = strings.ToLower(fields[0])
-		}
+	for _, s := range p.schedules {
+		s.allow = Parse([]byte(strings.Join(s.Allow, "\n")))
 	}
 
 	return p
+}
+
+func (p *Profiles) parseLine(fields []string) {
+	const clientFields, withSchedule, scheduleFields, overrideFields = 2, 3, 4, 4
+
+	if len(fields) < clientFields {
+		return
+	}
+
+	kind := strings.ToLower(fields[0])
+
+	switch {
+	case kind == lineSchedule && len(fields) == scheduleFields:
+		if w, err := ParseWindow(fields[2], fields[3]); err == nil {
+			p.schedule(fields[1]).Blocked = append(p.schedule(fields[1]).Blocked, w)
+		}
+	case kind == lineAllow && len(fields) == withSchedule:
+		p.schedule(fields[1]).Allow = append(p.schedule(fields[1]).Allow, fields[2])
+	case kind == lineOverride && len(fields) == overrideFields:
+		until, err := strconv.ParseInt(fields[3], 10, 64)
+		if mode := strings.ToLower(fields[2]); err == nil && (mode == ModeBlocked || mode == ProfileKids) {
+			p.schedule(fields[1]).Override = &Override{Mode: mode, Until: time.Unix(until, 0)}
+		}
+	case len(fields) == clientFields || len(fields) == withSchedule:
+		if client := normalizeClient(fields[1]); client != "" {
+			cl := clientLine{profile: kind}
+			if len(fields) == withSchedule {
+				cl.schedule = fields[2]
+			}
+
+			p.byClient[client] = cl
+		}
+	}
+}
+
+func (p *Profiles) schedule(id string) *compiled {
+	s, ok := p.schedules[id]
+	if !ok {
+		s = &compiled{}
+		p.schedules[id] = s
+	}
+
+	return s
 }
 
 func normalizeClient(s string) string {
@@ -159,11 +252,23 @@ func (p Profiles) Len() int {
 
 // For returns the profile of a client by its MAC address, else its IP address; "" means the default.
 func (p Profiles) For(mac, ip string) string {
-	if prof, ok := p.byClient[mac]; ok && mac != "" {
-		return prof
+	return p.Client(mac, ip).Profile
+}
+
+// Client returns what the file says about a client by its MAC address, else its IP address. A kids client
+// whose schedule has no line is a kids client without a schedule.
+func (p Profiles) Client(mac, ip string) Client {
+	cl, ok := p.byClient[mac]
+	if !ok || mac == "" {
+		cl = p.byClient[ip]
 	}
 
-	return p.byClient[ip]
+	c := Client{Profile: cl.profile}
+	if cl.profile == ProfileKids && cl.schedule != "" {
+		c.schedule = p.schedules[cl.schedule]
+	}
+
+	return c
 }
 
 // ReadApplied returns the version the resolver last loaded, or "" if it has not written one.

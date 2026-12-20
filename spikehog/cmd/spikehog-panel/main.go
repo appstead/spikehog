@@ -19,6 +19,7 @@ import (
 	"sync"
 	"syscall"
 	"time"
+	_ "time/tzdata" // the image is scratch: no zoneinfo, and kids schedules run on the TZ wall clock
 
 	"github.com/0xERR0R/blocky/spikehog/panel"
 )
@@ -147,7 +148,7 @@ func newServer(cfg panel.Config, log *slog.Logger) (*panel.Server, func(), error
 		return nil, nil, err
 	}
 
-	rules, err := panel.LoadRules(panel.RulesPathsFor(cfg), devices.ProfileEntries())
+	rules, err := panel.LoadRules(panel.RulesPathsFor(cfg), devices.Profiles())
 	if err != nil {
 		_ = queries.Close()
 

@@ -63,5 +63,5 @@ func (o *Ops) syncProfiles() (bool, error) {
 	o.profilesMu.Lock()
 	defer o.profilesMu.Unlock()
 
-	return o.rules.SetProfiles(o.devices.ProfileEntries())
+	return o.rules.SetProfiles(o.devices.Profiles())
 }

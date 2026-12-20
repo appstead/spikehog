@@ -23,7 +23,8 @@ Out of the box:
   changes nothing.
 - **Encrypted upstreams**: your provider no longer sees which sites you visit.
 - **A kids profile** for chosen devices: adult sites blocked and safe search forced on Google,
-  YouTube, Bing and DuckDuckGo, and no encrypted DNS of their own to go around it.
+  YouTube, Bing and DuckDuckGo, and no encrypted DNS of their own to go around it; a schedule turns
+  their internet off at bedtime (see [Schedules for kids devices](#schedules-for-kids-devices)).
 - **Bypass protection**: Firefox's built-in DNS-over-HTTPS and iCloud Private Relay are told to use
   the network's DNS (see [Bypass protection](#bypass-protection)).
 - **DNS rebinding protection**, a response cache with prefetching, and a 7-day query log that
@@ -37,7 +38,8 @@ is Blocky's, and spikehog adds the web panel, the defaults and the installer
 works in spikehog's `config.yml`.
 
 **Contents:** [Install](#install) · [First run](#first-run) · [Point the network at it](#point-the-network-at-it) ·
-[Using the panel](#using-the-panel) · [Bypass protection](#bypass-protection) · [Files and commands](#files-and-commands) ·
+[Using the panel](#using-the-panel) · [Schedules for kids devices](#schedules-for-kids-devices) ·
+[Bypass protection](#bypass-protection) · [Files and commands](#files-and-commands) ·
 [When something does not work](#when-something-does-not-work) · [Update and uninstall](#update-and-uninstall) ·
 [Development](#development)
 
@@ -181,8 +183,8 @@ light or a dark theme.
   own rules: domains always allowed and always blocked, which beat every list. Rules from
   `config/allowlist.txt` and `config/denylist.txt` are shown read-only.
 - **Devices** — every device that used spikehog, known by its MAC address so it keeps its name when
-  its IP changes. Give devices names, and set the **kids profile** on children's devices. *Export* saves
-  the names, kinds and profiles in a file; *Import* gives them to the same devices on another install
+  its IP changes. Give devices names, and set the **kids profile** on children's devices, with a
+  schedule if you like. *Export* saves the names, kinds, profiles and schedules in a file; *Import* gives them to the same devices on another install
   (found by MAC address, or by IP address without one) and leaves rules and settings alone.
 - **Settings** — where allowed queries go (Quad9 + Cloudflare Security, Cloudflare, Google, or
   your own DoH / DoT / plain DNS server), the answer to a blocked query (`0.0.0.0` or NXDOMAIN),
@@ -194,6 +196,25 @@ light or a dark theme.
 
 The panel is the only way into spikehog from the network. The DNS server's own API on port 4000
 has no password, so it listens on the spikehog machine only.
+
+## Schedules for kids devices
+
+A device with the kids profile can have a schedule: weekly windows without internet, such as
+Sunday to Thursday 22:00–07:00 (a window whose end is before its start ends the next morning). Inside
+a window the device gets "does not exist" for every name except the few you allow, such as the school's
+site; outside it the kids profile applies as usual. The journal shows these answers as
+*blocked · розклад*.
+
+- **Пауза 30 хв** turns the device's internet off now; **Ще 30 хв** gives more time inside a window.
+  Both end by themselves; *Скасувати* ends them early.
+- The DNS server decides, not the panel, so a schedule keeps working while the panel is down. Answers to
+  a scheduled device live at most a minute, so a window starts on it within a minute.
+- Schedules run on the clock and time zone of the spikehog machine: the editor shows its time. The
+  installer gives the container the machine's time zone (`TZ` in `.env`); if the time is off, fix the
+  zone there, or the machine's own zone for a native install.
+
+A device that finds another way out (mobile data, a VPN, a DNS server typed in by hand) is not stopped
+by a schedule: see [Bypass protection](#bypass-protection).
 
 ## Bypass protection
 
@@ -366,7 +387,7 @@ exception is a single entry in Blocky's resolver chain (`server/server.go`) for 
 |---|---|
 | [`spikehog/config/`](spikehog/config) | default config and list files |
 | [`spikehog/panel/`](spikehog/panel), [`spikehog/cmd/spikehog-panel/`](spikehog/cmd/spikehog-panel) | the web panel: password, sessions, pause, statistics, query log, rules, blocklists and their refresh, devices and their profiles, access tokens and `/mcp` for AI assistants; the only way into Blocky's API from the network |
-| [`spikehog/rulesresolver/`](spikehog/rulesresolver), [`spikehog/rulefile/`](spikehog/rulefile) | applies the rules and device profiles made in the panel inside the DNS server within a second, without reloading the blocklists; the kids profile adds the 18+ list and safe search; answers the canary domains that turn Firefox's DoH and iCloud Private Relay off |
+| [`spikehog/rulesresolver/`](spikehog/rulesresolver), [`spikehog/rulefile/`](spikehog/rulefile) | applies the rules and device profiles made in the panel inside the DNS server within a second, without reloading the blocklists; the kids profile adds the 18+ list and safe search, and a kids device's schedule turns its internet off; answers the canary domains that turn Firefox's DoH and iCloud Private Relay off |
 | [`spikehog/neigh/`](spikehog/neigh) | reads the host's neighbour table, so a device is known by its MAC address across IPv4, IPv6 and DHCP changes |
 | [`spikehog/blockyconf/`](spikehog/blockyconf), [`spikehog/cmd/spikehog-dns/`](spikehog/cmd/spikehog-dns) | starts the DNS server with `config.yml` plus the panel's settings and restarts it when they change; back on `config.yml` alone if it cannot run with them |
 | [`spikehog/Dockerfile`](spikehog/Dockerfile) | the image: the `spikehog`, `spikehog-dns` and `spikehog-panel` binaries, default config, `/app/data` for the query log, list cache and panel state |

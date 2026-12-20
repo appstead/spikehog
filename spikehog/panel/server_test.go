@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/0xERR0R/blocky/spikehog/layout"
+	"github.com/0xERR0R/blocky/spikehog/rulefile"
 )
 
 // fakeBlocky imitates the parts of Blocky's API the panel calls.
@@ -219,7 +220,7 @@ func newHarnessWith(t *testing.T, configure func(*Config)) *harness {
 		t.Fatal(err)
 	}
 
-	rules, err := LoadRules(RulesPathsFor(cfg), nil)
+	rules, err := LoadRules(RulesPathsFor(cfg), rulefile.ProfilesDoc{})
 	if err != nil {
 		t.Fatal(err)
 	}

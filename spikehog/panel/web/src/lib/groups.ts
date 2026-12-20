@@ -10,6 +10,7 @@ const groupTitles: Readonly<Record<string, string>> = {
   adult: 'Вміст 18+',
   doh: 'Обхід DNS',
   bypass: 'Обхід DNS',
+  schedule: 'За розкладом',
 };
 
 /** The Ukrainian name of a list group; a group the user added keeps its own name. */
@@ -58,6 +59,7 @@ const shortGroup: Readonly<Record<string, string>> = {
   adult: '18+',
   doh: 'обхід DNS',
   bypass: 'обхід DNS',
+  schedule: 'розклад',
 };
 
 export function outcomeLabel(o: Outcome): string {

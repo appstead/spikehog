@@ -51,6 +51,7 @@ export const devicesBody = (over: Record<string, unknown> = {}) => ({
   devices: [stranger, tablet],
   counts: { all: 2, online: 2, new: 1 },
   kidsGroups: ['ads', 'threats', 'mine', 'adult'],
+  clock: { time: '21:40', zone: 'EET' },
   ...over,
 });
 

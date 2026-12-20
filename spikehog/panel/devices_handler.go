@@ -72,6 +72,12 @@ type Device struct {
 	Online bool `json:"online"`
 	// New means first seen in the last 24 hours and not named yet.
 	New bool `json:"new"`
+	// Schedule and Override are a kids device's timetable; Override only while it lasts.
+	Schedule *DeviceSchedule `json:"schedule,omitempty"`
+	Override *DeviceOverride `json:"override,omitempty"`
+	// Mode is what a kids device gets now (kids or blocked), until ModeUntil when its timetable says when.
+	Mode      string     `json:"mode,omitempty"`
+	ModeUntil *time.Time `json:"modeUntil,omitempty"`
 }
 
 // DeviceCounts feed the UI's filter tabs.
@@ -86,6 +92,8 @@ type deviceList struct {
 	Counts  DeviceCounts `json:"counts"`
 	// KidsGroups are the list groups the kids profile adds; empty means it gives safe search only.
 	KidsGroups []string `json:"kidsGroups"`
+	// Clock is the host's: the one schedules run on.
+	Clock HostClock `json:"clock"`
 }
 
 // deviceUpdate answers a change: what the user set, and whether Blocky uses a profile change yet.
@@ -99,10 +107,12 @@ type deviceUpdate struct {
 
 // deviceBody is a PUT /api/devices body; a missing field keeps its value.
 type deviceBody struct {
-	ID      string      `json:"id"`
-	Name    *string     `json:"name"`
-	Kind    *DeviceKind `json:"kind"`
-	Profile *Profile    `json:"profile"`
+	ID       string          `json:"id"`
+	Name     *string         `json:"name"`
+	Kind     *DeviceKind     `json:"kind"`
+	Profile  *Profile        `json:"profile"`
+	Schedule *DeviceSchedule `json:"schedule"`
+	Override *OverrideChange `json:"override"`
 }
 
 // handleDevices serves GET /api/devices: every device seen in the last 30 days, named or with a profile,
@@ -137,6 +147,7 @@ func (o *Ops) Devices(ctx context.Context) (deviceList, error) {
 	stored, owners := o.devices.Snapshot()
 	list := buildDeviceList(stored, owners, activity, now)
 	list.KidsGroups = append([]string{}, kidsGroups...)
+	list.Clock = hostClock(now)
 
 	return list, nil
 }
@@ -196,6 +207,14 @@ func buildDeviceList(stored []storedDevice, owners map[string]string, activity [
 		}
 
 		slices.Sort(dev.Addresses)
+		dev.Schedule, dev.Override = d.Schedule, d.activeOverride(now)
+
+		if s, ok := d.timetable(now); ok {
+			dev.Mode = s.ModeAt(now)
+			if until, ok := s.NextChange(now); ok {
+				dev.ModeUntil = &until
+			}
+		}
 
 		if sum := byID[d.ID]; sum != nil {
 			dev.QueriesDay, dev.BlockedDay, dev.Hostname = sum.queries, sum.blocked, sum.hostname
@@ -223,7 +242,8 @@ func buildDeviceList(stored []storedDevice, owners map[string]string, activity [
 	return list
 }
 
-// handleUpdateDevice serves PUT /api/devices {id, name?, kind?, profile?}: what the user sets for a device.
+// handleUpdateDevice serves PUT /api/devices {id, name?, kind?, profile?, schedule?, override?}: what the
+// user sets for a device.
 // Only the fields sent change, so a stale screen cannot undo a change made elsewhere.
 func (s *Server) handleUpdateDevice(w http.ResponseWriter, r *http.Request) {
 	var body deviceBody
@@ -232,7 +252,9 @@ func (s *Server) handleUpdateDevice(w http.ResponseWriter, r *http.Request) {
 	}
 
 	update, err := s.UpdateDevice(r.Context(), body.ID,
-		DeviceChange{Name: body.Name, Kind: body.Kind, Profile: body.Profile}, clientAddr(r))
+		DeviceChange{
+			Name: body.Name, Kind: body.Kind, Profile: body.Profile, Schedule: body.Schedule, Override: body.Override,
+		}, clientAddr(r))
 
 	switch {
 	case errors.Is(err, ErrBadDeviceName):
@@ -241,6 +263,10 @@ func (s *Server) handleUpdateDevice(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnprocessableEntity, "bad_kind", err.Error())
 	case errors.Is(err, ErrBadDeviceProfile):
 		writeError(w, http.StatusUnprocessableEntity, "bad_profile", err.Error())
+	case errors.Is(err, ErrBadSchedule):
+		writeError(w, http.StatusUnprocessableEntity, "bad_schedule", err.Error())
+	case errors.Is(err, ErrBadOverride):
+		writeError(w, http.StatusUnprocessableEntity, "bad_override", err.Error())
 	case errors.Is(err, ErrDeviceNotFound):
 		writeError(w, http.StatusNotFound, "device_not_found", err.Error())
 	case errors.Is(err, errProfilesNotSaved):

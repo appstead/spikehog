@@ -40,6 +40,8 @@ export function errorText(err: unknown): string {
     case 'bad_name':
     case 'bad_kind':
     case 'bad_profile':
+    case 'bad_schedule':
+    case 'bad_override':
     case 'device_not_found':
     case 'config_unreadable':
     case 'bad_settings':

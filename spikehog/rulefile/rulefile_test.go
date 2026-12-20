@@ -75,10 +75,10 @@ func TestVersionTracksEveryFile(t *testing.T) {
 }
 
 func TestProfilesRoundTrip(t *testing.T) {
-	raw := RenderProfiles([]ProfileEntry{
+	raw := RenderProfiles(ProfilesDoc{Entries: []ProfileEntry{
 		{Profile: ProfileKids, Client: "3C:28:6D:11:22:B0"},
 		{Profile: ProfileKids, Client: "::ffff:192.168.0.20"},
-	})
+	}})
 	raw = append(raw, []byte("kids not-a-client\nbroken line here\n")...)
 
 	p := ParseProfiles(raw)

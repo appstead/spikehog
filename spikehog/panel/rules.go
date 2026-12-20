@@ -106,7 +106,7 @@ type Rules struct {
 }
 
 // LoadRules reads the panel's rules and renders the rule files from them.
-func LoadRules(paths RulesPaths, profiles []rulefile.ProfileEntry) (*Rules, error) {
+func LoadRules(paths RulesPaths, profiles rulefile.ProfilesDoc) (*Rules, error) {
 	r := &Rules{
 		paths: paths, now: time.Now, max: maxRules, rules: map[string]storedRule{},
 		profiles: rulefile.RenderProfiles(profiles),
@@ -387,11 +387,11 @@ func (r *Rules) render() error {
 }
 
 // SetProfiles writes the profiles file when its content changes, and reports whether it changed.
-func (r *Rules) SetProfiles(entries []rulefile.ProfileEntry) (bool, error) {
+func (r *Rules) SetProfiles(doc rulefile.ProfilesDoc) (bool, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
-	data := rulefile.RenderProfiles(entries)
+	data := rulefile.RenderProfiles(doc)
 	if bytes.Equal(data, r.profiles) {
 		return false, nil
 	}

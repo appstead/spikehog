@@ -1172,6 +1172,100 @@
   gap: var(--space-sm);
 }
 
+.device-schedule {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-sm);
+  padding: var(--space-sm) var(--space-md);
+  border-radius: var(--radius-md);
+  background: var(--color-neutral-background);
+}
+
+.device-schedule-blocked {
+  background: var(--color-status-blocked-soft);
+}
+
+.device-schedule-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font: var(--text-caption);
+  color: var(--color-text-secondary);
+}
+
+.device-schedule-blocked .device-schedule-status {
+  color: var(--color-status-blocked-text);
+}
+
+.device-schedule-actions {
+  display: flex;
+  gap: var(--space-xs);
+}
+
+.schedule-editor {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-md);
+}
+
+.schedule-editor-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-sm);
+}
+
+.schedule-editor-head .muted {
+  margin-left: auto;
+  font: var(--text-caption);
+}
+
+.schedule-window {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
+  margin: 0;
+  padding: var(--space-sm);
+  border: 1px solid var(--color-neutral-border);
+  border-radius: var(--radius-md);
+}
+
+.schedule-days {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-xs);
+}
+
+.day-toggle {
+  min-width: 34px;
+  height: 28px;
+  padding: 0 var(--space-xs);
+  border: 1px solid var(--color-neutral-border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--color-neutral-surface);
+  color: var(--color-text-secondary);
+  font: var(--text-caption);
+  cursor: pointer;
+}
+
+.day-toggle-on {
+  border-color: var(--color-brand-primary);
+  background: var(--color-brand-soft);
+  color: var(--color-brand-text);
+}
+
+.schedule-times {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+}
+
+.input-time {
+  width: auto;
+}
+
 /* ---- narrow screens */
 
 @media (max-width: 1180px) {

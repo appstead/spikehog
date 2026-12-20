@@ -2,7 +2,7 @@ import { ChevronDown, ChevronRight, Lock, Pencil, Search, ShieldCheck, Wifi } fr
 import { useState } from 'preact/hooks';
 
 import { deviceKinds, getDevices, maxDeviceName, updateDevice } from '../../api/devices';
-import type { Device, DeviceChange, DeviceKind, Profile } from '../../api/devices';
+import type { Device, DeviceChange, DeviceKind, DeviceList, Profile } from '../../api/devices';
 import { ago, num, percent } from '../../lib/format';
 import { plural } from '../../lib/plural';
 import { navigate } from '../../lib/router';
@@ -13,6 +13,7 @@ import { errorText } from '../../ui/errors';
 import { LoadError, PageHeader, Skeleton } from '../../ui/Page';
 import { Segmented } from '../../ui/Segmented';
 import { showToast } from '../../ui/toast';
+import { DeviceScheduleRow } from './DeviceSchedule';
 import { DevicesTransfer } from './DevicesTransfer';
 
 /** Devices come and go; the screen follows them this often. */
@@ -76,7 +77,7 @@ export function Devices() {
     );
   }
 
-  const { devices, counts, kidsGroups } = state.data;
+  const { devices, counts, kidsGroups, clock } = state.data;
   const newcomer = devices.find((d) => d.new && !later.has(d.id));
   const q = search.trim().toLowerCase();
   const shown = devices
@@ -169,7 +170,7 @@ export function Devices() {
       ) : (
         <ul class="device-grid">
           {shown.map((d) => (
-            <DeviceCard key={d.id} device={d} onSaved={reload} />
+            <DeviceCard key={d.id} device={d} clock={clock} onSaved={reload} />
           ))}
         </ul>
       )}
@@ -232,7 +233,9 @@ function shortMAC(mac: string): string {
   return parts.length === 6 ? `${parts.slice(0, 3).join(':')}:…:${parts[5] ?? ''}` : mac;
 }
 
-function DeviceCard({ device: d, onSaved }: { readonly device: Device; readonly onSaved: () => void }) {
+type CardProps = { readonly device: Device; readonly clock: DeviceList['clock']; readonly onSaved: () => void };
+
+function DeviceCard({ device: d, clock, onSaved }: CardProps) {
   const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState(false);
   const share = d.queriesDay === 0 ? 0 : d.blockedDay / d.queriesDay;
@@ -293,6 +296,7 @@ function DeviceCard({ device: d, onSaved }: { readonly device: Device; readonly 
           <strong class={share >= highBlockedShare ? 'text-blocked' : undefined}>{percent(d.blockedDay, d.queriesDay)}</strong>
         </div>
       </div>
+      {d.profile === 'kids' && <DeviceScheduleRow device={d} clock={clock} onSaved={onSaved} />}
       <div class="device-foot">
         <label class={d.profile === 'kids' ? 'select select-small profile-kids' : 'select select-small'}>
           {d.profile === 'kids' ? <Lock size={14} aria-hidden="true" /> : <ShieldCheck size={14} aria-hidden="true" />}

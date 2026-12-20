@@ -102,6 +102,8 @@ type chainSetup struct {
 	allow, deny, profiles string
 	lists                 []string
 	cname                 map[string]string
+	// now is the host's clock; nil is time.Now
+	now func() time.Time
 }
 
 func newChainFixture(t *testing.T, s chainSetup) *chainFixture {
@@ -135,6 +137,7 @@ func newChainFixture(t *testing.T, s chainSetup) *chainFixture {
 		enabled: func() bool { return true },
 		bypass:  func() resolver.Resolver { return f.below },
 		mac:     func(ip net.IP) string { return macs[ip.String()] },
+		now:     s.now,
 	})
 	f.r.Next(f.blocking)
 

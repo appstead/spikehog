@@ -1,5 +1,6 @@
 import {
-  asRecord, asString, field, isBool, isNumber, isRecord, isString, listField, oneOf, optionalString, request, timeField,
+  asRecord, asString, field, isBool, isNumber, isRecord, isString, listField, oneOf, optionalString, optionalTime, request,
+  timeField,
 } from './client';
 
 export const deviceKinds = [
@@ -12,6 +13,36 @@ export type Profile = (typeof profiles)[number];
 
 /** The panel's limit on a device name, in characters. */
 export const maxDeviceName = 40;
+
+export const weekDays = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'] as const;
+export type WeekDay = (typeof weekDays)[number];
+
+/** A weekly window without internet, on the spikehog host's clock; "22:00"–"07:00" ends the next morning. */
+export interface ScheduleWindow {
+  readonly days: readonly WeekDay[];
+  readonly from: string;
+  readonly to: string;
+}
+
+/** A kids device's timetable: windows without internet, and the domains reachable in them. */
+export interface DeviceSchedule {
+  readonly blocked: readonly ScheduleWindow[];
+  readonly allow: readonly string[];
+}
+
+/** blocked: no internet; kids: the kids profile, whatever the schedule says. */
+export const modes = ['kids', 'blocked'] as const;
+export type Mode = (typeof modes)[number];
+
+export interface Override {
+  readonly mode: Mode;
+  readonly until: number;
+}
+
+/** The panel's limits on a schedule and on an override. */
+export const maxWindows = 14;
+export const maxAllow = 50;
+export const maxOverrideMinutes = 720;
 
 export interface Device {
   readonly id: string;
@@ -30,6 +61,12 @@ export interface Device {
   readonly lastSeen: number;
   readonly online: boolean;
   readonly new: boolean;
+  readonly schedule: DeviceSchedule | null;
+  /** Only while it lasts. */
+  readonly override: Override | null;
+  /** What a kids device with a timetable gets now, until modeUntil; null without a timetable. */
+  readonly mode: Mode | null;
+  readonly modeUntil: number | null;
 }
 
 export interface DeviceList {
@@ -37,6 +74,8 @@ export interface DeviceList {
   readonly counts: { readonly all: number; readonly online: number; readonly new: number };
   /** List groups the kids profile adds; empty means safe search only. */
   readonly kidsGroups: readonly string[];
+  /** The spikehog host's clock, which schedules run on: "21:40", "EET". */
+  readonly clock: { readonly time: string; readonly zone: string };
 }
 
 /** What to change on a device; an absent field keeps what the panel has, which another tab may have changed. */
@@ -46,6 +85,10 @@ export interface DeviceChange {
   /** null removes the kind. */
   readonly kind?: DeviceKind | null;
   readonly profile?: Profile;
+  /** Replaces the schedule; one with no windows and no domains removes it. */
+  readonly schedule?: DeviceSchedule;
+  /** Starts an override for minutes from now; mode null ends the current one. */
+  readonly override?: { readonly mode: Mode; readonly minutes: number } | { readonly mode: null };
 }
 
 export interface DeviceUpdate {
@@ -55,6 +98,41 @@ export interface DeviceUpdate {
 }
 
 const isKind = oneOf(deviceKinds);
+const isMode = oneOf(modes);
+
+function parseWindow(v: unknown): ScheduleWindow {
+  const o = asRecord(v);
+
+  return {
+    days: listField(o, 'days', (d) => {
+      if (!oneOf(weekDays)(d)) {
+        throw new TypeError(`unknown day ${String(d)}`);
+      }
+
+      return d;
+    }),
+    from: field(o, 'from', isString),
+    to: field(o, 'to', isString),
+  };
+}
+
+function parseSchedule(v: unknown): DeviceSchedule | null {
+  if (v === undefined || v === null) {
+    return null;
+  }
+  const o = asRecord(v);
+
+  return { blocked: listField(o, 'blocked', parseWindow), allow: listField(o, 'allow', asString) };
+}
+
+function parseOverride(v: unknown): Override | null {
+  if (v === undefined || v === null) {
+    return null;
+  }
+  const o = asRecord(v);
+
+  return { mode: field(o, 'mode', isMode), until: timeField(o, 'until') };
+}
 
 export function parseDevice(v: unknown): Device {
   const o = asRecord(v);
@@ -75,6 +153,10 @@ export function parseDevice(v: unknown): Device {
     lastSeen: timeField(o, 'lastSeen'),
     online: field(o, 'online', isBool),
     new: field(o, 'new', isBool),
+    schedule: parseSchedule(o.schedule),
+    override: parseOverride(o.override),
+    mode: o.mode === undefined ? null : field(o, 'mode', isMode),
+    modeUntil: optionalTime(o, 'modeUntil'),
   };
 }
 
@@ -90,6 +172,11 @@ export async function getDevices(): Promise<DeviceList> {
       new: field(counts, 'new', isNumber),
     },
     kidsGroups: listField(o, 'kidsGroups', asString),
+    clock: (() => {
+      const c = asRecord(o.clock);
+
+      return { time: field(c, 'time', isString), zone: field(c, 'zone', isString) };
+    })(),
   };
 }
 
@@ -100,6 +187,10 @@ export async function updateDevice(id: string, change: DeviceChange): Promise<De
       ...(change.name === undefined ? {} : { name: change.name }),
       ...(change.kind === undefined ? {} : { kind: change.kind ?? '' }),
       ...(change.profile === undefined ? {} : { profile: change.profile }),
+      ...(change.schedule === undefined ? {} : { schedule: change.schedule }),
+      ...(change.override === undefined
+        ? {}
+        : { override: change.override.mode === null ? { mode: '', minutes: 0 } : change.override }),
     }),
   );
 

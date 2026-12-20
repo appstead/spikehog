@@ -90,6 +90,8 @@ type storedDevice struct {
 	Name      string               `json:"name,omitempty"`
 	Kind      DeviceKind           `json:"kind,omitempty"`
 	Profile   Profile              `json:"profile,omitempty"`
+	Schedule  *DeviceSchedule      `json:"schedule,omitempty"`
+	Override  *DeviceOverride      `json:"override,omitempty"`
 	FirstSeen time.Time            `json:"firstSeen"`
 	LastSeen  time.Time            `json:"lastSeen"`
 }
@@ -125,9 +127,9 @@ func (d *storedDevice) profile() Profile {
 	return d.Profile
 }
 
-// customized: the user named the device, typed it or gave it a profile.
+// customized: the user named the device, typed it, gave it a profile or a schedule.
 func (d *storedDevice) customized() bool {
-	return d.Name != "" || d.Kind != "" || d.profile() != ProfileStandard
+	return d.Name != "" || d.Kind != "" || d.profile() != ProfileStandard || d.Schedule != nil
 }
 
 // onlyLoopback: the device is the machine spikehog runs on, asking itself (the panel's own check, say).
@@ -155,6 +157,16 @@ func isLoopback(addr string) bool {
 func (d *storedDevice) clone() storedDevice {
 	c := *d
 	c.Addresses = maps.Clone(d.Addresses)
+
+	if d.Schedule != nil {
+		s := DeviceSchedule{Blocked: slices.Clone(d.Schedule.Blocked), Allow: slices.Clone(d.Schedule.Allow)}
+		c.Schedule = &s
+	}
+
+	if d.Override != nil {
+		o := *d.Override
+		c.Override = &o
+	}
 
 	return c
 }
@@ -310,6 +322,9 @@ func (d *Devices) merge(into, from *storedDevice) {
 	if into.Profile == "" {
 		into.Profile = from.Profile
 	}
+	if into.Schedule == nil {
+		into.Schedule, into.Override = from.Schedule, from.Override
+	}
 	if from.FirstSeen.Before(into.FirstSeen) {
 		into.FirstSeen = from.FirstSeen
 	}
@@ -430,11 +445,14 @@ type DeviceSettings struct {
 	Profile Profile
 }
 
-// DeviceChange is a change to a device's settings; a nil field keeps what the device has.
+// DeviceChange is a change to a device's settings; a nil field keeps what the device has. An empty
+// Schedule removes the schedule.
 type DeviceChange struct {
-	Name    *string
-	Kind    *DeviceKind
-	Profile *Profile
+	Name     *string
+	Kind     *DeviceKind
+	Profile  *Profile
+	Schedule *DeviceSchedule
+	Override *OverrideChange
 }
 
 // normalized trims the name and fills in the standard profile, or says which setting is invalid.
@@ -483,8 +501,14 @@ func (d *Devices) Update(id string, change DeviceChange) (storedDevice, error) {
 		return storedDevice{}, err
 	}
 
+	schedule, override, err := d.timetableChange(dev, set.Profile, change)
+	if err != nil {
+		return storedDevice{}, err
+	}
+
 	old := dev.clone()
 	dev.Name, dev.Kind, dev.Profile = set.Name, set.Kind, set.Profile
+	dev.Schedule, dev.Override = schedule, override
 
 	if err := d.save(); err != nil {
 		*dev = old
@@ -495,6 +519,35 @@ func (d *Devices) Update(id string, change DeviceChange) (storedDevice, error) {
 	return dev.clone(), nil
 }
 
+// timetableChange is the device's schedule and override after change, for a device with profile. An
+// override that ended is dropped; a new one needs the kids profile. Callers hold d.mu.
+func (d *Devices) timetableChange(dev *storedDevice, profile Profile, change DeviceChange) (
+	*DeviceSchedule, *DeviceOverride, error,
+) {
+	now := d.now()
+	schedule, override := dev.Schedule, dev.activeOverride(now)
+
+	if change.Schedule != nil {
+		var err error
+		if schedule, err = change.Schedule.normalized(); err != nil {
+			return nil, nil, err
+		}
+	}
+
+	if change.Override != nil {
+		var err error
+		if override, err = change.Override.override(now); err != nil {
+			return nil, nil, err
+		}
+
+		if override != nil && profile != ProfileKids {
+			return nil, nil, ErrBadOverride
+		}
+	}
+
+	return schedule, override, nil
+}
+
 // BackupDevice is a device in a backup: what the user set for it, and where it was seen.
 type BackupDevice struct {
 	MAC       string               `json:"mac,omitempty"`
@@ -502,6 +555,7 @@ type BackupDevice struct {
 	Name      string               `json:"name,omitempty"`
 	Kind      DeviceKind           `json:"kind,omitempty"`
 	Profile   Profile              `json:"profile,omitempty"`
+	Schedule  *DeviceSchedule      `json:"schedule,omitempty"`
 	FirstSeen time.Time            `json:"firstSeen,omitzero"`
 	LastSeen  time.Time            `json:"lastSeen,omitzero"`
 }
@@ -523,7 +577,7 @@ func (d *Devices) Customized() []BackupDevice {
 
 		out = append(out, BackupDevice{
 			MAC: dev.MAC, Addresses: maps.Clone(dev.Addresses), Name: dev.Name, Kind: dev.Kind,
-			Profile: dev.profile(), FirstSeen: dev.FirstSeen, LastSeen: dev.LastSeen,
+			Profile: dev.profile(), Schedule: dev.Schedule, FirstSeen: dev.FirstSeen, LastSeen: dev.LastSeen,
 		})
 	}
 
@@ -596,6 +650,12 @@ func (b BackupDevice) stored() (storedDevice, error) {
 		FirstSeen: b.FirstSeen.UTC(), LastSeen: b.LastSeen.UTC(),
 	}
 
+	if b.Schedule != nil {
+		if dev.Schedule, err = b.Schedule.normalized(); err != nil {
+			return storedDevice{}, err
+		}
+	}
+
 	if dev.FirstSeen.IsZero() {
 		dev.FirstSeen = dev.LastSeen
 	}
@@ -640,7 +700,7 @@ func (d *Devices) importOne(dev *storedDevice) (bool, error) {
 	}
 
 	if same != nil {
-		same.Name, same.Kind, same.Profile = dev.Name, dev.Kind, dev.Profile
+		same.Name, same.Kind, same.Profile, same.Schedule = dev.Name, dev.Kind, dev.Profile, dev.Schedule
 
 		return false, nil
 	}
@@ -700,30 +760,42 @@ func (d *Devices) owners() map[string]*storedDevice {
 	return out
 }
 
-// ProfileEntries lists the clients rulesresolver gives a non-standard profile: a device by its MAC address
-// and by the addresses it owns. The DNS server often lacks a client's MAC address (its own host, or a
-// neighbour entry that expired), and a kids device must not go unfiltered then.
-func (d *Devices) ProfileEntries() []rulefile.ProfileEntry {
+// Profiles lists the clients rulesresolver gives a non-standard profile: a device by its MAC address and
+// by the addresses it owns. The DNS server often lacks a client's MAC address (its own host, or a
+// neighbour entry that expired), and a kids device must not go unfiltered then. A kids device with a
+// schedule or an override has them under its id.
+func (d *Devices) Profiles() rulefile.ProfilesDoc {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 
-	var out []rulefile.ProfileEntry
+	now := d.now()
+	doc := rulefile.ProfilesDoc{Schedules: map[string]rulefile.Schedule{}}
+
+	entry := func(dev *storedDevice, client string) rulefile.ProfileEntry {
+		e := rulefile.ProfileEntry{Profile: rulefile.ProfileKids, Client: client}
+		if s, ok := dev.timetable(now); ok {
+			e.Schedule = dev.ID
+			doc.Schedules[dev.ID] = s
+		}
+
+		return e
+	}
 
 	for addr, dev := range d.owners() {
 		if dev.profile() == ProfileKids {
-			out = append(out, rulefile.ProfileEntry{Profile: rulefile.ProfileKids, Client: addr})
+			doc.Entries = append(doc.Entries, entry(dev, addr))
 		}
 	}
 
 	for _, dev := range d.devices {
 		if dev.profile() == ProfileKids && dev.MAC != "" {
-			out = append(out, rulefile.ProfileEntry{Profile: rulefile.ProfileKids, Client: dev.MAC})
+			doc.Entries = append(doc.Entries, entry(dev, dev.MAC))
 		}
 	}
 
-	slices.SortFunc(out, func(a, b rulefile.ProfileEntry) int { return strings.Compare(a.Client, b.Client) })
+	slices.SortFunc(doc.Entries, func(a, b rulefile.ProfileEntry) int { return strings.Compare(a.Client, b.Client) })
 
-	return out
+	return doc
 }
 
 // Snapshot returns the devices seen within listedDeviceAge, named, or with a profile, and which device

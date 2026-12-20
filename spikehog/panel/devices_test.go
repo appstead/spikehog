@@ -165,7 +165,7 @@ func TestAReusedAddressDoesNotInheritAName(t *testing.T) {
 	if name := d.NamesByIP()["192.168.0.10"]; name != "" {
 		t.Fatalf("the journal must not show the old device's name: %q", name)
 	}
-	if got := d.ProfileEntries(); len(got) != 1 || got[0].Client != macA {
+	if got := d.Profiles().Entries; len(got) != 1 || got[0].Client != macA {
 		t.Fatalf("the profile stays with the MAC address: %v", got)
 	}
 }
@@ -183,7 +183,7 @@ func TestProfileEntries(t *testing.T) {
 	}
 	// by address too: the DNS server does not always know the client's MAC address
 	want := []rulefile.ProfileEntry{kids("192.168.0.10"), kids("192.168.0.20"), kids(v6A), kids(macA)}
-	if got := d.ProfileEntries(); !slices.Equal(got, want) {
+	if got := d.Profiles().Entries; !slices.Equal(got, want) {
 		t.Fatalf("by MAC and by the addresses the device owns: got %v, want %v", got, want)
 	}
 }
@@ -195,7 +195,7 @@ func TestAKidsDeviceIsFilteredWhenTheDNSServerCannotSeeItsMAC(t *testing.T) {
 	update(t, d, idAt(t, d, "192.168.0.10"), DeviceSettings{Profile: ProfileKids})
 
 	// what the DNS server reads; its neighbour table has no entry for the client's next query
-	profiles := rulefile.ParseProfiles(rulefile.RenderProfiles(d.ProfileEntries()))
+	profiles := rulefile.ParseProfiles(rulefile.RenderProfiles(d.Profiles()))
 	if got := profiles.For("", "192.168.0.10"); got != rulefile.ProfileKids {
 		t.Fatalf("a query without a known MAC address got profile %q, want kids", got)
 	}
@@ -521,7 +521,7 @@ func TestANewMACAtAnAddressLongLeftIsANewDevice(t *testing.T) {
 	if laptop.Name != "" || laptop.profile() != ProfileStandard {
 		t.Fatalf("the laptop must not inherit the tablet's settings: %+v", laptop)
 	}
-	if got := d.ProfileEntries(); len(got) != 0 {
+	if got := d.Profiles().Entries; len(got) != 0 {
 		t.Fatalf("the kids profile must not follow the address to the laptop: %v", got)
 	}
 }
@@ -579,7 +579,7 @@ func TestDeviceRenameWithoutProfileKeepsKids(t *testing.T) {
 		t.Fatalf("a rename must keep the profile: %v", body)
 	}
 
-	if got := h.ops.devices.ProfileEntries(); !slices.ContainsFunc(got, func(e rulefile.ProfileEntry) bool {
+	if got := h.ops.devices.Profiles().Entries; !slices.ContainsFunc(got, func(e rulefile.ProfileEntry) bool {
 		return e.Client == macA && e.Profile == rulefile.ProfileKids
 	}) {
 		t.Fatalf("profiles after the rename: %v", got)
