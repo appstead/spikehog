@@ -26,6 +26,7 @@ import { errorText } from '../../ui/errors';
 import { LoadError, PageHeader, Skeleton } from '../../ui/Page';
 import { PasswordField } from '../../ui/PasswordField';
 import { Segmented } from '../../ui/Segmented';
+import { SettingRow, Toggle } from '../../ui/SettingRow';
 import { showToast } from '../../ui/toast';
 import { AssistantsCard } from './AssistantsCard';
 
@@ -164,18 +165,6 @@ type CardProps = {
   readonly busy: boolean;
   readonly save: (change: SettingsChange) => Promise<boolean>;
 };
-
-function SettingRow({ title, text, children }: { readonly title: string; readonly text: string; readonly children: ComponentChildren }) {
-  return (
-    <div class="setting-row">
-      <div>
-        <p class="setting-title">{title}</p>
-        <p class="setting-text">{text}</p>
-      </div>
-      <div class="setting-control">{children}</div>
-    </div>
-  );
-}
 
 function ProviderCard({ settings, busy, save }: CardProps) {
   const [custom, setCustom] = useState(settings.provider === 'custom');
@@ -340,24 +329,6 @@ function BypassRow({ settings, busy, save }: CardProps) {
         блокує вихідні з’єднання на порти 53 і 853 для всіх, крім spikehog.
       </p>
     </>
-  );
-}
-
-function Toggle(props: { readonly label: string; readonly on: boolean; readonly disabled: boolean; readonly onChange: (on: boolean) => void }) {
-  return (
-    <button
-      type="button"
-      role="switch"
-      class="switch"
-      aria-checked={props.on}
-      aria-label={props.label}
-      disabled={props.disabled}
-      onClick={() => {
-        props.onChange(!props.on);
-      }}
-    >
-      <span class="switch-thumb" />
-    </button>
   );
 }
 
