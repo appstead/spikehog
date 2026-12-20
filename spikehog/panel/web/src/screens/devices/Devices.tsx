@@ -16,6 +16,7 @@ import { showToast } from '../../ui/toast';
 import { DeviceCategories } from './DeviceCategories';
 import { DeviceScheduleRow } from './DeviceSchedule';
 import { DevicesTransfer } from './DevicesTransfer';
+import { approve, QuarantineBar, QuarantineRow } from './Quarantine';
 
 /** Devices come and go; the screen follows them this often. */
 const pollMs = 30_000;
@@ -78,7 +79,7 @@ export function Devices() {
     );
   }
 
-  const { devices, counts, kidsGroups, clock } = state.data;
+  const { devices, counts, kidsGroups, clock, quarantine } = state.data;
   const newcomer = devices.find((d) => d.new && !later.has(d.id));
   const q = search.trim().toLowerCase();
   const shown = devices
@@ -113,6 +114,8 @@ export function Devices() {
       )}
 
       {kidsGroups.length === 0 && devices.some((d) => d.profile === 'kids') && <Alert tone="info">{noKidsGroups}</Alert>}
+
+      <QuarantineBar mode={quarantine} onSaved={reload} />
 
       <div class="filters">
         <Segmented
@@ -201,10 +204,12 @@ function NewDeviceBanner({ device, onSaved, onLater }: { readonly device: Device
         <Wifi size={18} />
       </span>
       <div class="banner-text">
-        <strong>У мережі новий пристрій</strong>
+        <strong>{device.quarantined ? 'Новий пристрій у карантині' : 'У мережі новий пристрій'}</strong>
         <p class="muted">
           {device.hostname === null ? device.ip : `${device.hostname} · ${device.ip}`} · підключився {ago(device.firstSeen, Date.now())}.
-          Дайте йому назву, щоб журнал був зрозумілим.
+          {device.quarantined
+            ? ' Якщо ви знаєте цей пристрій, дозвольте його або дайте назву. Телефон, що змінює MAC-адресу, теж потрапляє сюди знову.'
+            : ' Дайте йому назву, щоб журнал був зрозумілим.'}
         </p>
       </div>
       <label class="input banner-input">
@@ -221,6 +226,24 @@ function NewDeviceBanner({ device, onSaved, onLater }: { readonly device: Device
       <button type="submit" class="button button-primary" disabled={busy || name.trim() === ''}>
         Зберегти
       </button>
+      {device.quarantined && (
+        <button
+          type="button"
+          class="button button-secondary"
+          disabled={busy}
+          onClick={() => {
+            setBusy(true);
+            void approve(device).then((ok) => {
+              setBusy(false);
+              if (ok) {
+                onSaved();
+              }
+            });
+          }}
+        >
+          Дозволити
+        </button>
+      )}
       <button type="button" class="button button-ghost" onClick={onLater}>
         Пізніше
       </button>
@@ -299,6 +322,7 @@ function DeviceCard({ device: d, clock, onSaved }: CardProps) {
       </div>
       {d.profile === 'kids' && <DeviceScheduleRow device={d} clock={clock} onSaved={onSaved} />}
       {d.profile === 'kids' && <DeviceCategories device={d} onSaved={onSaved} />}
+      {d.quarantined && <QuarantineRow device={d} onSaved={onSaved} />}
       <div class="device-foot">
         <label class={d.profile === 'kids' ? 'select select-small profile-kids' : 'select select-small'}>
           {d.profile === 'kids' ? <Lock size={14} aria-hidden="true" /> : <ShieldCheck size={14} aria-hidden="true" />}

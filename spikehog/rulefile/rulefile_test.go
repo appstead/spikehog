@@ -136,3 +136,45 @@ func TestAppliedRoundTrip(t *testing.T) {
 		t.Fatalf("got %q %v", v, err)
 	}
 }
+
+func TestQuarantineCoversEveryClientButTheKnownOnes(t *testing.T) {
+	const laptop, phone, stranger = "3c:28:6d:11:22:b0", "aa:bb:cc:dd:ee:01", "de:ad:be:ef:00:01"
+
+	p := ParseProfiles(RenderProfiles(ProfilesDoc{
+		Entries:    []ProfileEntry{{Profile: ProfileKids, Client: phone, ID: "p1"}},
+		Quarantine: QuarantineFilter,
+		Known: []KnownClient{
+			{Client: laptop}, {Client: "192.168.0.10", MAC: laptop}, {Client: "192.168.0.20"},
+		},
+	}))
+
+	for _, c := range []struct {
+		name, mac, ip, want string
+	}{
+		{"a known device", laptop, "192.168.0.99", ""},
+		{"a known device whose MAC address the DNS server lacks", "", "192.168.0.10", ""},
+		{"a device known by its address only, now with a MAC address", stranger, "192.168.0.20", ""},
+		{"a kids device keeps its profile", phone, "192.168.0.30", ProfileKids},
+		{"a new device", stranger, "192.168.0.99", ProfileQuarantine},
+		{"a new device at an address a known device used", stranger, "192.168.0.10", ProfileQuarantine},
+		{"a new device without a MAC address", "", "192.168.0.99", ProfileQuarantine},
+		{"the machine itself", "", "127.0.0.1", ""},
+	} {
+		if got := p.Client(c.mac, c.ip); got.Profile != c.want || got.NoInternet {
+			t.Errorf("%s: %+v, want profile %q", c.name, got, c.want)
+		}
+	}
+}
+
+func TestQuarantineCanCutTheInternet(t *testing.T) {
+	p := ParseProfiles(RenderProfiles(ProfilesDoc{Quarantine: QuarantineBlock}))
+
+	if c := p.Client("", "192.168.0.99"); c.Profile != ProfileQuarantine || !c.NoInternet || !p.Active() {
+		t.Fatalf("client = %+v, active = %v", c, p.Active())
+	}
+
+	if off := ParseProfiles(RenderProfiles(ProfilesDoc{Known: []KnownClient{{Client: "192.168.0.1"}}})); off.Active() ||
+		off.Client("", "192.168.0.99").Profile != "" {
+		t.Fatal("without the quarantine line nobody is quarantined")
+	}
+}

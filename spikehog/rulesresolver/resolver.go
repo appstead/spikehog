@@ -143,8 +143,19 @@ func (r *Resolver) Resolve(ctx context.Context, request *model.Request) (*model.
 	rules := r.rules.Load()
 
 	var client rulefile.Client
-	if rules.profiles.Len() > 0 {
+	if rules.profiles.Active() {
 		client = rules.profiles.Client(r.mac(request.ClientIP), neigh.Key(request.ClientIP))
+	}
+
+	// a quarantined device's answers expire soon, so approving it takes effect within a minute
+	if client.Profile == rulefile.ProfileQuarantine {
+		if client.NoInternet {
+			return quarantineBlock(request), nil
+		}
+
+		resp, err := r.resolve(ctx, request, rules, client)
+
+		return withShortTTL(resp), err
 	}
 
 	if !client.Scheduled() {
@@ -162,20 +173,13 @@ func (r *Resolver) Resolve(ctx context.Context, request *model.Request) (*model.
 	return withShortTTL(resp), err
 }
 
-// resolve applies the user's rules, and for a kids device its client groups, those of its categories, and
+// resolve applies the user's rules, the client names of its profile (clientNames), and for a kids device
 // safe search.
 func (r *Resolver) resolve(ctx context.Context, request *model.Request, rules *ruleSets,
 	client rulefile.Client,
 ) (*model.Response, error) {
 	kids := client.Profile == rulefile.ProfileKids
-	if kids {
-		names := make([]string, 0, 1+len(client.Categories))
-		names = append(names, rulefile.KidsClient)
-
-		for _, c := range client.Categories {
-			names = append(names, rulefile.CategoryClient(c))
-		}
-
+	if names := clientNames(client); len(names) > 0 {
 		request = withClientNames(request, names...)
 	}
 

@@ -80,6 +80,8 @@ type Device struct {
 	ModeUntil *time.Time `json:"modeUntil,omitempty"`
 	// Categories are a kids device's extra list groups (categories.go).
 	Categories []string `json:"categories,omitempty"`
+	// Quarantined: the device waits for the user's approval (quarantine.go).
+	Quarantined bool `json:"quarantined"`
 }
 
 // DeviceCounts feed the UI's filter tabs.
@@ -96,6 +98,8 @@ type deviceList struct {
 	KidsGroups []string `json:"kidsGroups"`
 	// Clock is the host's: the one schedules run on.
 	Clock HostClock `json:"clock"`
+	// Quarantine is what new devices get: "" (the network's defaults), filter or block.
+	Quarantine QuarantineMode `json:"quarantine"`
 }
 
 // deviceUpdate answers a change: what the user set, and whether Blocky uses a profile change yet.
@@ -118,6 +122,7 @@ type deviceBody struct {
 	Schedule   *DeviceSchedule `json:"schedule"`
 	Override   *OverrideChange `json:"override"`
 	Categories *[]string       `json:"categories"`
+	Approve    bool            `json:"approve"`
 }
 
 // handleDevices serves GET /api/devices: every device seen in the last 30 days, named or with a profile,
@@ -153,6 +158,7 @@ func (o *Ops) Devices(ctx context.Context) (deviceList, error) {
 	list := buildDeviceList(stored, owners, activity, now)
 	list.KidsGroups = append([]string{}, kidsGroups...)
 	list.Clock = hostClock(now)
+	list.Quarantine = o.devices.Quarantine()
 
 	return list, nil
 }
@@ -201,8 +207,9 @@ func buildDeviceList(stored []storedDevice, owners map[string]string, activity [
 		dev := Device{
 			ID: d.ID, IP: d.IP(), MAC: d.MAC, Name: d.Name, Kind: d.Kind, Profile: d.profile(),
 			FirstSeen: d.FirstSeen, LastSeen: d.LastSeen,
-			Online: now.Sub(d.LastSeen) <= onlineWindow,
-			New:    d.Name == "" && now.Sub(d.FirstSeen) <= newDeviceWindow,
+			Online:      now.Sub(d.LastSeen) <= onlineWindow,
+			New:         d.Name == "" && (d.Quarantined || now.Sub(d.FirstSeen) <= newDeviceWindow),
+			Quarantined: d.Quarantined,
 		}
 
 		for addr := range d.Addresses {
@@ -259,7 +266,7 @@ func (s *Server) handleUpdateDevice(w http.ResponseWriter, r *http.Request) {
 	update, err := s.UpdateDevice(r.Context(), body.ID,
 		DeviceChange{
 			Name: body.Name, Kind: body.Kind, Profile: body.Profile, Schedule: body.Schedule, Override: body.Override,
-			Categories: body.Categories,
+			Categories: body.Categories, Approve: body.Approve,
 		}, clientAddr(r))
 
 	switch {

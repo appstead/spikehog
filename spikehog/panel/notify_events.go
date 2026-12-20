@@ -152,6 +152,10 @@ func (o *Ops) notifyNewDevices(ctx context.Context, before map[string]bool, host
 			text = "spikehog: у мережі новий пристрій — " + name + " (" + d.IP() + ")."
 		}
 
+		if d.Quarantined {
+			text += " Він у карантині, поки ви не дозволите його в панелі."
+		}
+
 		o.notify.notify(ctx, eventNewDevice, text)
 	}
 }

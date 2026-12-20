@@ -242,7 +242,27 @@ site; outside it the kids profile applies as usual. The journal shows these answ
 A device that finds another way out (mobile data, a VPN, a DNS server typed in by hand) is not stopped
 by a schedule: see [Bypass protection](#bypass-protection).
 
-## Bypass protection
+## Quarantine for new devices
+
+A device nobody recognises (a guest, a neighbour with your Wi-Fi password, a new smart plug) gets the
+whole network's access by default. *Devices → Нові пристрої* changes that:
+
+| | |
+|---|---|
+| Пускати | a new device gets what every device gets (the default) |
+| Карантин: фільтр | the kids lists (ads, threats, 18+, encrypted DNS bypass), without safe search |
+| Карантин: без інтернету | no answers at all |
+
+Quarantine starts with a device's first query; the panel lists the device within about two minutes, with
+*Дозволити* on it and in the new-device banner. The devices already in the
+list when you switch it on count as yours. A quarantined device stays there until you approve it,
+name it, or give it the kids profile; its answers expire within a minute, so it is let out right away.
+Switching quarantine off lets every device out.
+
+A phone that rotates its MAC address per network (Private Wi-Fi Address on iOS, randomized MAC on
+Android) comes back as a new device when it picks a new one, and lands in quarantine again: switch that
+off for your home network on the phone, or approve it once more.
+
 
 spikehog filters only the queries that reach it. Three ways around it, and what stops each:
 

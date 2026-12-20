@@ -208,8 +208,10 @@ type compiled struct {
 
 // Client is what the profiles file says about one client.
 type Client struct {
-	// Profile is ProfileKids, or "" for the default.
+	// Profile is ProfileKids, ProfileQuarantine, or "" for the default.
 	Profile string
+	// NoInternet: a quarantined client gets no answers (QuarantineBlock).
+	NoInternet bool
 	// Categories are a kids client's extra list groups (CategoryClient).
 	Categories []string
 	schedule   *compiled

@@ -1283,6 +1283,32 @@
   padding: 0 var(--space-sm);
 }
 
+/* ---- quarantine */
+
+.quarantine-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-sm) var(--space-md);
+}
+
+.quarantine-bar p {
+  flex-basis: 100%;
+  font: var(--text-caption);
+}
+
+.device-quarantine {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-sm);
+  font: var(--text-caption);
+}
+
+.device-quarantine .button {
+  margin-left: auto;
+}
+
 /* ---- narrow screens */
 
 @media (max-width: 1180px) {

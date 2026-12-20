@@ -43,6 +43,7 @@ export function errorText(err: unknown): string {
     case 'bad_schedule':
     case 'bad_override':
     case 'bad_categories':
+    case 'bad_quarantine':
     case 'bad_telegram':
     case 'bad_ntfy':
     case 'bad_channel':

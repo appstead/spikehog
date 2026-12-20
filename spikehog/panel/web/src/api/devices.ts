@@ -15,6 +15,10 @@ export type Profile = (typeof profiles)[number];
 export const categories = ['social', 'gaming', 'gambling', 'video'] as const;
 export type Category = (typeof categories)[number];
 
+/** What a device the user has not approved gets: '' the network's defaults (quarantine off), filter the kids lists, block no internet. */
+export const quarantineModes = ['', 'filter', 'block'] as const;
+export type QuarantineMode = (typeof quarantineModes)[number];
+
 /** The panel's limit on a device name, in characters. */
 export const maxDeviceName = 40;
 
@@ -72,6 +76,8 @@ export interface Device {
   readonly mode: Mode | null;
   readonly modeUntil: number | null;
   readonly categories: readonly Category[];
+  /** Waits for the user's approval while quarantine is on. */
+  readonly quarantined: boolean;
 }
 
 export interface DeviceList {
@@ -81,6 +87,7 @@ export interface DeviceList {
   readonly kidsGroups: readonly string[];
   /** The spikehog host's clock, which schedules run on: "21:40", "EET". */
   readonly clock: { readonly time: string; readonly zone: string };
+  readonly quarantine: QuarantineMode;
 }
 
 /** What to change on a device; an absent field keeps what the panel has, which another tab may have changed. */
@@ -95,6 +102,8 @@ export interface DeviceChange {
   /** Starts an override for minutes from now; mode null ends the current one. */
   readonly override?: { readonly mode: Mode; readonly minutes: number } | { readonly mode: null };
   readonly categories?: readonly Category[];
+  /** Lets a quarantined device out; a name or a kids profile does too. */
+  readonly approve?: true;
 }
 
 export interface DeviceUpdate {
@@ -175,6 +184,7 @@ export function parseDevice(v: unknown): Device {
     mode: o.mode === undefined ? null : field(o, 'mode', isMode),
     modeUntil: optionalTime(o, 'modeUntil'),
     categories: listField(o, 'categories', parseCategory),
+    quarantined: o.quarantined === true,
   };
 }
 
@@ -195,7 +205,13 @@ export async function getDevices(): Promise<DeviceList> {
 
       return { time: field(c, 'time', isString), zone: field(c, 'zone', isString) };
     })(),
+    quarantine: field(o, 'quarantine', oneOf(quarantineModes)),
   };
+}
+
+/** Sets what new devices get; resolves to whether Blocky uses it already. */
+export async function setQuarantine(mode: QuarantineMode): Promise<boolean> {
+  return field(asRecord(await request('PUT', '/api/devices/quarantine', { mode })), 'applied', isBool);
 }
 
 export async function updateDevice(id: string, change: DeviceChange): Promise<DeviceUpdate> {
@@ -207,6 +223,7 @@ export async function updateDevice(id: string, change: DeviceChange): Promise<De
       ...(change.profile === undefined ? {} : { profile: change.profile }),
       ...(change.schedule === undefined ? {} : { schedule: change.schedule }),
       ...(change.categories === undefined ? {} : { categories: change.categories }),
+      ...(change.approve === undefined ? {} : { approve: true }),
       ...(change.override === undefined
         ? {}
         : { override: change.override.mode === null ? { mode: '', minutes: 0 } : change.override }),

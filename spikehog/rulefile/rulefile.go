@@ -41,6 +41,12 @@ const (
 	// clientGroupsBlock gives this name its groups.
 	KidsClient = "spikehog-kids"
 
+	// ProfileQuarantine is the profile of a device the user has not approved yet, while quarantine is on: it
+	// gets the KidsClient groups without safe search (QuarantineFilter), or no answers (QuarantineBlock).
+	ProfileQuarantine = "quarantine"
+	QuarantineFilter  = "filter"
+	QuarantineBlock   = "block"
+
 	// BrowserCheckDomain: rulesresolver answers every name under it with NXDOMAIN, so a query for one in the
 	// query log proves that the device which made it uses spikehog; the panel's setup check relies on it.
 	BrowserCheckDomain = "spikehog-check.internal"
@@ -112,6 +118,16 @@ type ProfilesDoc struct {
 	Schedules map[string]Schedule
 	// Categories are the extra list groups of a kids device, as names CategoryClient takes.
 	Categories map[string][]string
+	// Quarantine is QuarantineFilter or QuarantineBlock while quarantine is on, else "". Every client
+	// but those in Known is then quarantined, from its first query on.
+	Quarantine string
+	Known      []KnownClient
+}
+
+// KnownClient is a client quarantine leaves alone: a MAC address, or an IP address with the MAC address of
+// the device seen at it ("" when it has none).
+type KnownClient struct {
+	Client, MAC string
 }
 
 // CategoryClient is the client name the resolver adds to the queries of a kids device with category: the
@@ -127,6 +143,8 @@ func CategoryClient(category string) string {
 //	allow <id> <domain>                        reachable inside a blocked window
 //	override <id> <mode> <Unix seconds>        the mode until then
 //	categories <id> <name>,<name>              extra list groups
+//	quarantine <filter|block>                  quarantine is on
+//	known <client> [<MAC address>]             a client quarantine leaves alone
 func RenderProfiles(doc ProfilesDoc) []byte {
 	var b bytes.Buffer
 
@@ -163,6 +181,18 @@ func RenderProfiles(doc ProfilesDoc) []byte {
 		}
 	}
 
+	if doc.Quarantine != "" {
+		writeLine(&b, lineQuarantine, doc.Quarantine)
+
+		for _, k := range doc.Known {
+			if k.MAC == "" {
+				writeLine(&b, lineKnown, k.Client)
+			} else {
+				writeLine(&b, lineKnown, k.Client, k.MAC)
+			}
+		}
+	}
+
 	return b.Bytes()
 }
 
@@ -171,6 +201,8 @@ const (
 	lineAllow      = "allow"
 	lineOverride   = "override"
 	lineCategories = "categories"
+	lineQuarantine = "quarantine"
+	lineKnown      = "known"
 )
 
 func writeLine(b *bytes.Buffer, fields ...string) {
@@ -183,6 +215,8 @@ type Profiles struct {
 	byClient   map[string]clientLine
 	schedules  map[string]*compiled
 	categories map[string][]string
+	quarantine string
+	known      map[string]string // client → the MAC address of the device at an IP address
 }
 
 type clientLine struct {
@@ -192,7 +226,10 @@ type clientLine struct {
 // ParseProfiles reads the lines RenderProfiles writes; clients are normalized like neigh.Table keys. A
 // line it cannot read is skipped, so one bad line costs one rule, not the file.
 func ParseProfiles(data []byte) Profiles {
-	p := Profiles{byClient: map[string]clientLine{}, schedules: map[string]*compiled{}, categories: map[string][]string{}}
+	p := Profiles{
+		byClient: map[string]clientLine{}, schedules: map[string]*compiled{}, categories: map[string][]string{},
+		known: map[string]string{},
+	}
 
 	sc := bufio.NewScanner(bytes.NewReader(data))
 	for sc.Scan() {
@@ -217,6 +254,12 @@ func (p *Profiles) parseLine(fields []string) {
 	kind := strings.ToLower(fields[0])
 
 	switch {
+	case kind == lineQuarantine:
+		if mode := strings.ToLower(fields[1]); mode == QuarantineFilter || mode == QuarantineBlock {
+			p.quarantine = mode
+		}
+	case kind == lineKnown && len(fields) <= withSchedule:
+		p.parseKnown(fields[1], fields[2:])
 	case kind == lineSchedule && len(fields) == scheduleFields:
 		if w, err := ParseWindow(fields[2], fields[3]); err == nil {
 			p.schedule(fields[1]).Blocked = append(p.schedule(fields[1]).Blocked, w)
@@ -242,6 +285,20 @@ func (p *Profiles) parseLine(fields []string) {
 			p.byClient[client] = cl
 		}
 	}
+}
+
+// parseKnown reads "known <client> [<MAC address>]"; rest is what follows the client.
+func (p *Profiles) parseKnown(client string, rest []string) {
+	if client = normalizeClient(client); client == "" {
+		return
+	}
+
+	mac := ""
+	if len(rest) == 1 {
+		mac = normalizeClient(rest[0])
+	}
+
+	p.known[client] = mac
 }
 
 func (p *Profiles) schedule(id string) *compiled {
@@ -271,6 +328,27 @@ func (p Profiles) Len() int {
 	return len(p.byClient)
 }
 
+// Active reports whether any client can get a profile: one has it, or quarantine is on.
+func (p Profiles) Active() bool {
+	return len(p.byClient) > 0 || p.quarantine != ""
+}
+
+// isKnown reports whether quarantine leaves a client alone. With its MAC address, that address decides, or
+// an address of a device seen without one; a reused IP address does not let a new device through.
+func (p Profiles) isKnown(mac, ip string) bool {
+	if addr, err := netip.ParseAddr(ip); err == nil && addr.IsLoopback() {
+		return true
+	}
+
+	if _, ok := p.known[mac]; ok && mac != "" {
+		return true
+	}
+
+	owner, ok := p.known[ip]
+
+	return ok && (mac == "" || owner == "" || owner == mac)
+}
+
 // For returns the profile of a client by its MAC address, else its IP address; "" means the default.
 func (p Profiles) For(mac, ip string) string {
 	return p.Client(mac, ip).Profile
@@ -281,7 +359,11 @@ func (p Profiles) For(mac, ip string) string {
 func (p Profiles) Client(mac, ip string) Client {
 	cl, ok := p.byClient[mac]
 	if !ok || mac == "" {
-		cl = p.byClient[ip]
+		cl, ok = p.byClient[ip]
+	}
+
+	if !ok && p.quarantine != "" && !p.isKnown(mac, ip) {
+		return Client{Profile: ProfileQuarantine, NoInternet: p.quarantine == QuarantineBlock}
 	}
 
 	c := Client{Profile: cl.profile}

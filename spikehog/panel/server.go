@@ -125,6 +125,7 @@ func (s *Server) Handler() http.Handler {
 			r.Post("/lists/refresh", s.handleRefreshLists)
 			r.Get("/devices", s.handleDevices)
 			r.Put("/devices", s.handleUpdateDevice)
+			r.Put("/devices/quarantine", s.handleSetQuarantine)
 			r.Get("/devices/export", s.handleExportDevices)
 			r.Post("/devices/import", s.handleImportDevices)
 			r.Get("/settings", s.handleSettings)

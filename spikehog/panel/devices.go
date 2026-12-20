@@ -93,9 +93,11 @@ type storedDevice struct {
 	Schedule  *DeviceSchedule      `json:"schedule,omitempty"`
 	Override  *DeviceOverride      `json:"override,omitempty"`
 	// Categories are list groups a kids device gets besides its profile's (categories.go).
-	Categories []string  `json:"categories,omitempty"`
-	FirstSeen  time.Time `json:"firstSeen"`
-	LastSeen   time.Time `json:"lastSeen"`
+	Categories []string `json:"categories,omitempty"`
+	// Quarantined: first seen while quarantine was on, and not approved yet (quarantine.go).
+	Quarantined bool      `json:"quarantined,omitempty"`
+	FirstSeen   time.Time `json:"firstSeen"`
+	LastSeen    time.Time `json:"lastSeen"`
 }
 
 // IP is the address to show: the IPv4 address seen last, else the address seen last.
@@ -178,6 +180,8 @@ func (d *storedDevice) clone() storedDevice {
 type devicesFile struct {
 	Version int                      `json:"version"`
 	Devices map[string]*storedDevice `json:"devices"`
+	// Quarantine is the mode for new devices: QuarantineOff, QuarantineFilter or QuarantineBlock.
+	Quarantine QuarantineMode `json:"quarantine,omitempty"`
 }
 
 // Sighting is an address's activity in the query log, with its MAC address when the neighbour table has it.
@@ -192,9 +196,10 @@ type Devices struct {
 	now  func() time.Time
 	max  int
 
-	mu      sync.Mutex
-	devices map[string]*storedDevice // by ID
-	saved   map[string]time.Time     // LastSeen as last written, by ID
+	mu         sync.Mutex
+	devices    map[string]*storedDevice // by ID
+	saved      map[string]time.Time     // LastSeen as last written, by ID
+	quarantine QuarantineMode
 }
 
 // LoadDevices reads devices.json from dir; a missing file means no devices yet.
@@ -225,6 +230,10 @@ func LoadDevices(dir string) (*Devices, error) {
 
 		d.devices[id] = dev
 		d.saved[id] = dev.LastSeen
+	}
+
+	if f.Quarantine.valid() {
+		d.quarantine = f.Quarantine
 	}
 
 	return d, nil
@@ -287,7 +296,10 @@ func (d *Devices) observe(s Sighting) (bool, error) {
 			return false, err
 		}
 
-		dev = &storedDevice{ID: id, MAC: s.MAC, Addresses: map[string]time.Time{}, FirstSeen: s.First}
+		dev = &storedDevice{
+			ID: id, MAC: s.MAC, Addresses: map[string]time.Time{}, FirstSeen: s.First,
+			Quarantined: d.quarantine != QuarantineOff,
+		}
 		d.devices[id] = dev
 		dirty = true
 	}
@@ -332,6 +344,8 @@ func (d *Devices) merge(into, from *storedDevice) {
 	if into.Categories == nil {
 		into.Categories = from.Categories
 	}
+	// one device, approved under either identity
+	into.Quarantined = into.Quarantined && from.Quarantined
 	if from.FirstSeen.Before(into.FirstSeen) {
 		into.FirstSeen = from.FirstSeen
 	}
@@ -461,6 +475,8 @@ type DeviceChange struct {
 	Schedule   *DeviceSchedule
 	Override   *OverrideChange
 	Categories *[]string
+	// Approve lets a quarantined device out of quarantine; naming it or giving it a profile does too.
+	Approve bool
 }
 
 // normalized trims the name and fills in the standard profile, or says which setting is invalid.
@@ -528,6 +544,11 @@ func (d *Devices) Update(id string, change DeviceChange) (storedDevice, error) {
 	old := dev.clone()
 	dev.Name, dev.Kind, dev.Profile = set.Name, set.Kind, set.Profile
 	dev.Schedule, dev.Override, dev.Categories = schedule, override, cats
+
+	if change.Approve || (change.Name != nil && set.Name != "") ||
+		(change.Profile != nil && set.Profile != ProfileStandard) {
+		dev.Quarantined = false
+	}
 
 	if err := d.save(); err != nil {
 		*dev = old
@@ -726,7 +747,7 @@ func (d *Devices) importOne(dev *storedDevice) (bool, error) {
 
 	if same != nil {
 		same.Name, same.Kind, same.Profile, same.Schedule = dev.Name, dev.Kind, dev.Profile, dev.Schedule
-		same.Categories = dev.Categories
+		same.Categories, same.Quarantined = dev.Categories, false
 
 		return false, nil
 	}
@@ -823,6 +844,10 @@ func (d *Devices) Profiles() rulefile.ProfilesDoc {
 
 	slices.SortFunc(doc.Entries, func(a, b rulefile.ProfileEntry) int { return strings.Compare(a.Client, b.Client) })
 
+	if d.quarantine != QuarantineOff {
+		doc.Quarantine, doc.Known = string(d.quarantine), d.known()
+	}
+
 	return doc
 }
 
@@ -860,7 +885,7 @@ func (d *Devices) Snapshot() ([]storedDevice, map[string]string) {
 	out := make([]storedDevice, 0, len(d.devices))
 
 	for _, dev := range d.devices {
-		if dev.Name != "" || dev.profile() != ProfileStandard || dev.LastSeen.After(cutoff) {
+		if dev.Name != "" || dev.profile() != ProfileStandard || dev.Quarantined || dev.LastSeen.After(cutoff) {
 			out = append(out, dev.clone())
 		}
 	}
@@ -875,7 +900,8 @@ func (d *Devices) Snapshot() ([]storedDevice, map[string]string) {
 
 // save writes devices.json. Callers hold d.mu.
 func (d *Devices) save() error {
-	raw, err := json.MarshalIndent(devicesFile{Version: devicesFileVer, Devices: d.devices}, "", "  ")
+	raw, err := json.MarshalIndent(
+		devicesFile{Version: devicesFileVer, Devices: d.devices, Quarantine: d.quarantine}, "", "  ")
 	if err != nil {
 		return fmt.Errorf("encode devices: %w", err)
 	}
