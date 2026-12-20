@@ -134,6 +134,22 @@ before=$(cat "$cfg")
 eq "upgrade_lists a second time" "" "$(upgrade_lists "$cfg" 2>&1)"
 eq "upgrade_lists a second time changes nothing" "$before" "$(cat "$cfg")"
 eq "shipped config.yml needs no upgrade" "" "$(cp "$here/../config/config.yml" "$work/shipped.yml" && upgrade_lists "$work/shipped.yml" 2>&1)"
+
+# ---- upgrade_doh: a config.yml from before 0.4 gets the doh group, for kids devices; a reinstall changes nothing
+grep -v -e 'doh' -e 'encrypted DNS servers' -e "the panel's setting" "$here/../config/config.yml" > "$work/old.yml"
+printf 'clientLookup:\n  upstream: 192.168.0.1\n' >> "$work/old.yml"
+out=$(upgrade_doh "$work/old.yml" 2>&1); got=$(cat "$work/old.yml")
+contains "upgrade_doh says so" "$out" "encrypted DNS"
+eq "upgrade_doh gives the old file the shipped lists" \
+  "$(sed -n '/^blocking:/,/^  blockType:/p' "$here/../config/config.yml")" "$(sed -n '/^blocking:/,/^  blockType:/p' "$work/old.yml")"
+contains "upgrade_doh keeps the rest" "$got" "  upstream: 192.168.0.1"
+before=$(cat "$work/old.yml")
+eq "upgrade_doh a second time" "" "$(upgrade_doh "$work/old.yml" 2>&1)"
+eq "upgrade_doh a second time changes nothing" "$before" "$(cat "$work/old.yml")"
+eq "shipped config.yml needs no doh upgrade" "" "$(cp "$here/../config/config.yml" "$work/shipped-doh.yml" && upgrade_doh "$work/shipped-doh.yml" 2>&1)"
+printf 'blocking:\n  clientGroupsBlock:\n    default: [ads]\n' > "$work/own.yml"
+contains "upgrade_doh leaves a file of the user's own" "$(upgrade_doh "$work/own.yml" 2>&1)" "no doh list group"
+eq "upgrade_doh does not edit it" "$(printf 'blocking:\n  clientGroupsBlock:\n    default: [ads]')" "$(cat "$work/own.yml")"
 rm -rf "$work"
 
 if [ "$failures" -gt 0 ]; then

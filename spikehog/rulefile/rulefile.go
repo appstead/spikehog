@@ -36,6 +36,10 @@ const (
 	// clientGroupsBlock gives this name its groups.
 	KidsClient = "spikehog-kids"
 
+	// BrowserCheckDomain: rulesresolver answers every name under it with NXDOMAIN, so a query for one in the
+	// query log proves that the device which made it uses spikehog; the panel's setup check relies on it.
+	BrowserCheckDomain = "spikehog-check.internal"
+
 	// Group is the list name block reasons carry ("BLOCKED (mine: rule)"), shared with config/denylist.txt.
 	Group = "mine"
 

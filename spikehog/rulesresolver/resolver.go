@@ -47,7 +47,7 @@ type fileStamp struct {
 
 // Resolver answers queries for the user's blocked names itself and sends queries for allowed names past
 // Blocky's lists. Queries from a kids device get the kids client groups and safe search. Everything else
-// goes on unchanged. While blocking is paused it does nothing.
+// goes on unchanged. While blocking is paused it answers only the canary domains (bypass.go).
 type Resolver struct {
 	resolver.NextResolver
 
@@ -122,6 +122,10 @@ func (r *Resolver) LogConfig(logger *logrus.Entry) {
 
 // Resolve implements resolver.Resolver.
 func (r *Resolver) Resolve(ctx context.Context, request *model.Request) (*model.Response, error) {
+	if resp := answerLocal(request); resp != nil {
+		return resp, nil
+	}
+
 	if !r.enabled() {
 		return r.GetNext().Resolve(ctx, request)
 	}

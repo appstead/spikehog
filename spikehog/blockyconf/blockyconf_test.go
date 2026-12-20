@@ -4,6 +4,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -64,6 +65,7 @@ func TestSettingsRoundTrip(t *testing.T) {
 		Rebinding:        new(false),
 		Prefetching:      new(true),
 		LogRetentionDays: new(30),
+		DefaultGroups:    []string{"ads", "doh"},
 	}
 
 	b, err := want.Marshal()
@@ -81,7 +83,7 @@ func TestSettingsRoundTrip(t *testing.T) {
 	if got.BlockType != want.BlockType || *got.RefreshPeriod != *want.RefreshPeriod ||
 		*got.Rebinding != *want.Rebinding || *got.Prefetching != *want.Prefetching ||
 		*got.LogRetentionDays != *want.LogRetentionDays || len(got.Upstreams) != 1 ||
-		got.Upstreams[0] != want.Upstreams[0] {
+		got.Upstreams[0] != want.Upstreams[0] || !slices.Equal(got.DefaultGroups, want.DefaultGroups) {
 		t.Errorf("round trip = %+v, want %+v", got, want)
 	}
 }
@@ -101,6 +103,21 @@ func TestSettingsEmptyIsNoKeys(t *testing.T) {
 	}
 	if got.Upstreams != nil || got.BlockType != "" || got.RefreshPeriod != nil || got.Rebinding != nil {
 		t.Errorf("parsed empty settings = %+v", got)
+	}
+}
+
+func TestOnlyTheDefaultClientGroupIsManaged(t *testing.T) {
+	got, err := ParseSettings([]byte("blocking:\n  clientGroupsBlock:\n    default: [ads]\n    spikehog-kids: []\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	b, err := got.Marshal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(got.DefaultGroups, []string{"ads"}) || strings.Contains(string(b), "spikehog-kids") {
+		t.Errorf("a hand-edited kids entry must not reach Blocky:\n%s", b)
 	}
 }
 

@@ -8,6 +8,8 @@ const groupTitles: Readonly<Record<string, string>> = {
   threats: 'Загрози',
   mine: 'Ваш список у config',
   adult: 'Вміст 18+',
+  doh: 'Обхід DNS',
+  bypass: 'Обхід DNS',
 };
 
 /** The Ukrainian name of a list group; a group the user added keeps its own name. */
@@ -20,6 +22,7 @@ const groupDescriptions: Readonly<Record<string, string>> = {
   threats: 'Фішинг, шкідливе ПЗ, шахрайство, криптоджекінг.',
   mine: 'Домени з config/denylist.txt на сервері.',
   adult: 'Сайти для дорослих — лише на пристроях з дитячим профілем.',
+  doh: 'Сервери зашифрованого DNS, через які пристрій міг би обійти spikehog. Дитячі пристрої — завжди, інші — якщо це ввімкнено в налаштуваннях.',
 };
 
 export function groupDescription(name: string): string | null {
@@ -49,7 +52,13 @@ export function outcome(e: QueryEntry): Outcome {
   return e.responseType === 'CACHED' ? { kind: 'cached' } : { kind: 'allowed' };
 }
 
-const shortGroup: Readonly<Record<string, string>> = { ads: 'Реклама', mine: 'Ваш список', adult: '18+' };
+const shortGroup: Readonly<Record<string, string>> = {
+  ads: 'Реклама',
+  mine: 'Ваш список',
+  adult: '18+',
+  doh: 'обхід DNS',
+  bypass: 'обхід DNS',
+};
 
 export function outcomeLabel(o: Outcome): string {
   switch (o.kind) {

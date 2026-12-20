@@ -89,6 +89,7 @@ type settingsInput struct {
 	Rebinding        *bool    `json:"rebinding,omitempty"        jsonschema:"protection from DNS rebinding"`
 	Prefetching      *bool    `json:"prefetching,omitempty"      jsonschema:"prefetch popular names into the cache"`
 	LogRetentionDays *int     `json:"logRetentionDays,omitempty" jsonschema:"how many days the journal keeps, 1 to 365"`
+	BlockBypass      *bool    `json:"blockBypass,omitempty"      jsonschema:"block encrypted DNS servers for all devices"`
 }
 
 func (s *Server) addMCPManageTools(srv *mcp.Server) {

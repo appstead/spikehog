@@ -16,6 +16,7 @@ import (
 
 	"github.com/0xERR0R/blocky/spikehog/blockyconf"
 	"github.com/0xERR0R/blocky/spikehog/layout"
+	"github.com/0xERR0R/blocky/spikehog/rulefile"
 	"github.com/go-chi/chi/v5"
 )
 
@@ -24,8 +25,10 @@ const (
 	maxBodyBytes = 4 << 10
 	maxPause     = 24 * time.Hour
 
-	contentSecurityPolicy = "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; " +
-		"frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+	// img-src lets the setup check load an image from a probe name (rulefile.BrowserCheckDomain), which
+	// never resolves: only the DNS lookup it makes matters, and spikehog answers it locally
+	contentSecurityPolicy = "default-src 'self'; img-src 'self' data: http://*." + rulefile.BrowserCheckDomain +
+		"; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
 )
 
 // Server is the panel's HTTP API plus the static web UI: sessions, the password and HTTP on top of Ops.
@@ -131,6 +134,7 @@ func (s *Server) Handler() http.Handler {
 			r.Post("/backup", s.handleRestore)
 			r.Get("/system", s.handleSystem)
 			r.Get("/check", s.handleCheck)
+			r.Get("/check/browser", s.handleBrowserCheck)
 			r.Get("/tokens", s.handleTokens)
 			r.Post("/tokens", s.handleCreateToken)
 			r.Delete("/tokens", s.handleRevokeToken)

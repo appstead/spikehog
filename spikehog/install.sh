@@ -365,6 +365,32 @@ upgrade_lists() {
   ok "config/config.yml: the HaGeZi lists now block subdomains too"
 }
 
+# upgrade_doh <config.yml>: a config.yml from before 0.4 has no doh list group (encrypted DNS servers a device
+# could go around spikehog with). Add it and give it to kids devices where the file still has the stock lines.
+upgrade_doh() {
+  grep -q '^    doh:' "$1" && return 0
+  if ! grep -q '^      - https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@latest/wildcard/nsfw.txt$' "$1" ||
+    ! grep -q '^    spikehog-kids:$' "$1"; then
+    warn "config/config.yml: no doh list group, so kids devices can use encrypted DNS of their own (README: Bypass protection)"
+    return 0
+  fi
+  new=$(awk '
+    kids && !/^      - / { print "      - doh"; kids = 0 }
+    { print }
+    /^    spikehog-kids:$/ { kids = 1 }
+    /^      - https:\/\/cdn\.jsdelivr\.net\/gh\/hagezi\/dns-blocklists@latest\/wildcard\/nsfw\.txt$/ && !added {
+      print "    # encrypted DNS servers (DoH, DoT) a device could use to go around spikehog; kids devices always,"
+      print "    # everyone else when the panel'"'"'s setting \"Блокувати обхід DNS\" is on"
+      print "    doh:"
+      print "      - https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@latest/wildcard/doh.txt"
+      added = 1
+    }
+    END { if (kids) print "      - doh" }
+  ' "$1") || return 1
+  printf '%s\n' "$new" | $SUDO tee "$1" > /dev/null || return 1
+  ok "config/config.yml: kids devices are now blocked from encrypted DNS servers (doh list)"
+}
+
 # install_config: config.yml and the lists, never over the user's own on a reinstall.
 install_config() {
   for f in config.yml allowlist.txt denylist.txt; do
@@ -372,6 +398,7 @@ install_config() {
       ok "kept existing config/$f"
       if [ "$f" = config.yml ]; then
         upgrade_lists "$SPIKEHOG_DIR/config/$f" || die "could not update the lists in config/$f"
+        upgrade_doh "$SPIKEHOG_DIR/config/$f" || die "could not add the doh list to config/$f"
       fi
       continue
     fi

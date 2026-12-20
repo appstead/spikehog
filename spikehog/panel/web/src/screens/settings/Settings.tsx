@@ -315,7 +315,31 @@ function BlockingCard({ settings, busy, save }: CardProps) {
           onChange={(on) => void save({ prefetching: on })}
         />
       </SettingRow>
+      <BypassRow settings={settings} busy={busy} save={save} />
     </section>
+  );
+}
+
+function BypassRow({ settings, busy, save }: CardProps) {
+  const text = settings.bypassAvailable
+    ? 'Не дає пристроям ходити повз spikehog через зашифрований DNS (DoH, DoT). На дитячих пристроях — завжди. Може зламати робочий VPN.'
+    : 'У вашому config.yml немає списку doh. Його додає повторний запуск інсталятора.';
+
+  return (
+    <>
+      <SettingRow title="Блокувати обхід DNS для всіх" text={text}>
+        <Toggle
+          label="Блокувати обхід DNS для всіх"
+          on={settings.blockBypass}
+          disabled={busy || (!settings.bypassAvailable && !settings.blockBypass)}
+          onChange={(on) => void save({ blockBypass: on })}
+        />
+      </SettingRow>
+      <p class="setting-text">
+        Пристрій із DNS-сервером, прописаним вручну (наприклад, 8.8.8.8), DNS не зупинить. Це робить роутер: правило, що
+        блокує вихідні з’єднання на порти 53 і 853 для всіх, крім spikehog.
+      </p>
+    </>
   );
 }
 

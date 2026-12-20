@@ -25,6 +25,10 @@ export interface Settings {
   readonly prefetching: boolean;
   /** 0 keeps the journal forever. */
   readonly logRetentionDays: number;
+  /** Devices without a profile are blocked from encrypted DNS servers too (kids devices always are). */
+  readonly blockBypass: boolean;
+  /** False when config.yml has no doh list group (one from before 0.4). */
+  readonly bypassAvailable: boolean;
   readonly logBytes: number;
   readonly apply: ApplyState;
 }
@@ -38,6 +42,7 @@ export interface SettingsChange {
   readonly rebinding?: boolean;
   readonly prefetching?: boolean;
   readonly logRetentionDays?: number;
+  readonly blockBypass?: boolean;
 }
 
 /** At most this many own servers. */
@@ -54,6 +59,8 @@ export function parseSettings(v: unknown): Settings {
     rebinding: field(o, 'rebinding', isBool),
     prefetching: field(o, 'prefetching', isBool),
     logRetentionDays: field(o, 'logRetentionDays', isNumber),
+    blockBypass: field(o, 'blockBypass', isBool),
+    bypassAvailable: field(o, 'bypassAvailable', isBool),
     logBytes: field(o, 'logBytes', isNumber),
     apply: field(o, 'apply', oneOf(applyStates)),
   };

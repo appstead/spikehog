@@ -23,6 +23,8 @@ type Settings struct {
 	Prefetching *bool
 	// LogRetentionDays is queryLog.logRetentionDays.
 	LogRetentionDays *int
+	// DefaultGroups replace blocking.clientGroupsBlock.default: the list groups of devices without a profile.
+	DefaultGroups []string
 }
 
 // settingsDoc is Settings in config.yml's shape; Blocky merges maps key by key and replaces lists.
@@ -32,12 +34,7 @@ type settingsDoc struct {
 			Default []string `yaml:"default"`
 		} `yaml:"groups"`
 	} `yaml:"upstreams,omitempty"`
-	Blocking *struct {
-		BlockType string `yaml:"blockType,omitempty"`
-		Loading   *struct {
-			RefreshPeriod string `yaml:"refreshPeriod"`
-		} `yaml:"loading,omitempty"`
-	} `yaml:"blocking,omitempty"`
+	Blocking            *blockingDoc `yaml:"blocking,omitempty"`
 	RebindingProtection *struct {
 		Enable bool `yaml:"enable"`
 	} `yaml:"rebindingProtection,omitempty"`
@@ -48,6 +45,17 @@ type settingsDoc struct {
 		LogRetentionDays int `yaml:"logRetentionDays"`
 	} `yaml:"queryLog,omitempty"`
 }
+
+type blockingDoc struct {
+	BlockType string `yaml:"blockType,omitempty"`
+	Loading   *struct {
+		RefreshPeriod string `yaml:"refreshPeriod"`
+	} `yaml:"loading,omitempty"`
+	ClientGroupsBlock map[string][]string `yaml:"clientGroupsBlock,omitempty"`
+}
+
+// defaultClient is clientGroupsBlock's entry for every client without one of its own.
+const defaultClient = "default"
 
 const header = "# Written by the spikehog panel (Settings); it overrides the same keys of config.yml.\n"
 
@@ -66,6 +74,7 @@ func ParseSettings(b []byte) (Settings, error) {
 
 	if d.Blocking != nil {
 		s.BlockType = d.Blocking.BlockType
+		s.DefaultGroups = d.Blocking.ClientGroupsBlock[defaultClient]
 
 		if d.Blocking.Loading != nil {
 			p, err := parseDuration(d.Blocking.Loading.RefreshPeriod)
@@ -105,13 +114,12 @@ func (s Settings) Marshal() ([]byte, error) {
 		d.Upstreams.Groups.Default = s.Upstreams
 	}
 
-	if s.BlockType != "" || s.RefreshPeriod != nil {
-		d.Blocking = &struct {
-			BlockType string `yaml:"blockType,omitempty"`
-			Loading   *struct {
-				RefreshPeriod string `yaml:"refreshPeriod"`
-			} `yaml:"loading,omitempty"`
-		}{BlockType: s.BlockType}
+	if s.BlockType != "" || s.RefreshPeriod != nil || s.DefaultGroups != nil {
+		d.Blocking = &blockingDoc{BlockType: s.BlockType}
+
+		if s.DefaultGroups != nil {
+			d.Blocking.ClientGroupsBlock = map[string][]string{defaultClient: s.DefaultGroups}
+		}
 
 		if s.RefreshPeriod != nil {
 			d.Blocking.Loading = &struct {

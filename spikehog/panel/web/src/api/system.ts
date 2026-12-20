@@ -26,6 +26,16 @@ export interface SetupCheck {
   readonly thisDevice: { readonly ip: string; readonly seen: boolean };
 }
 
+/**
+ * Whether a lookup of the probe name with this token reached spikehog (see lib/browserProbe). False can also
+ * mean the query log has not been written yet: ask again for a few seconds.
+ */
+export async function checkBrowser(token: string): Promise<boolean> {
+  const o = asRecord(await request('GET', `/api/check/browser?token=${encodeURIComponent(token)}`));
+
+  return field(o, 'seen', isBool);
+}
+
 export async function getCheck(): Promise<SetupCheck> {
   const o = asRecord(await request('GET', '/api/check'));
   const dns = asRecord(o.dns);

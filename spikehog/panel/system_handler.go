@@ -7,9 +7,12 @@ import (
 	"net/http"
 	"net/netip"
 	"os"
+	"regexp"
 	"time"
 
 	"github.com/miekg/dns"
+
+	"github.com/0xERR0R/blocky/spikehog/rulefile"
 )
 
 // version is the spikehog release, set at build time (-ldflags -X …/spikehog/panel.version=X.Y.Z).
@@ -24,7 +27,43 @@ const (
 	checkTimeout = 2 * time.Second
 	// seenWithin: a device that queried this recently uses spikehog.
 	seenWithin = 10 * time.Minute
+	// probeWithin bounds the query log read for a browser probe; the UI asks within seconds of making it.
+	probeWithin = 5 * time.Minute
 )
+
+// probeTokenRE is a browser probe's token: the UI's random label under rulefile.BrowserCheckDomain.
+var probeTokenRE = regexp.MustCompile(`^[0-9a-f]{16,32}$`)
+
+type browserCheck struct {
+	// Seen: the browser's lookup of the probe name reached spikehog, so it does not use DNS of its own.
+	Seen bool `json:"seen"`
+}
+
+// handleBrowserCheck serves GET /api/check/browser?token= : whether the probe name with this token
+// reached spikehog. A miss while the query log still waits to be flushed is no answer yet: the UI asks again.
+func (s *Server) handleBrowserCheck(w http.ResponseWriter, r *http.Request) {
+	token := r.URL.Query().Get("token")
+	if !probeTokenRE.MatchString(token) {
+		writeError(w, http.StatusUnprocessableEntity, "bad_token", "token must be 16 to 32 lower-case hex digits")
+
+		return
+	}
+
+	seen, err := s.BrowserSeen(r.Context(), token)
+	if err != nil {
+		s.log.Error("Server.handleBrowserCheck: reading the query log failed", "error", err)
+		writeError(w, http.StatusServiceUnavailable, "querylog_unavailable", "the query log cannot be read")
+
+		return
+	}
+
+	writeJSON(w, http.StatusOK, browserCheck{Seen: seen})
+}
+
+// BrowserSeen reports whether the probe name with token (checked by the caller) was asked lately.
+func (o *Ops) BrowserSeen(ctx context.Context, token string) (bool, error) {
+	return o.queries.Asked(ctx, token+"."+rulefile.BrowserCheckDomain, time.Now().Add(-probeWithin))
+}
 
 type systemView struct {
 	Version string `json:"version"`

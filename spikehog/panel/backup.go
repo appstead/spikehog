@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/0xERR0R/blocky/config"
@@ -130,6 +131,10 @@ func changeFromSettings(st blockyconf.Settings) *settingsChange {
 		c.RefreshPeriodSec = &sec
 	}
 
+	if st.DefaultGroups != nil {
+		c.BlockBypass = new(slices.Contains(st.DefaultGroups, dohGroup))
+	}
+
 	return c
 }
 
@@ -242,7 +247,10 @@ func (s *Server) restoredSettings(w http.ResponseWriter, change *settingsChange)
 		return nil, false, true
 	}
 
-	next, code, err := applyChange(nil, *change)
+	// a restore replaces the saved settings, so its change applies to config.yml alone
+	base, _ := s.loadWith(nil)
+
+	next, code, err := applyChange(baseOf(nil, base), *change)
 	if err != nil {
 		writeError(w, http.StatusUnprocessableEntity, code, "settings: "+err.Error())
 

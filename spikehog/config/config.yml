@@ -45,6 +45,10 @@ blocking:
     # adult content; only devices with the kids profile in the panel get it
     adult:
       - https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@latest/wildcard/nsfw.txt
+    # encrypted DNS servers (DoH, DoT) a device could use to go around spikehog; kids devices always,
+    # everyone else when the panel's setting "Блокувати обхід DNS" is on
+    doh:
+      - https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@latest/wildcard/doh.txt
   # an allowlist entry wins over every denylist group of the client,
   # so listing the file in one group is enough
   allowlists:
@@ -61,6 +65,7 @@ blocking:
       - threats
       - mine
       - adult
+      - doh
   blockType: zeroIp
   blockTTL: 1m
   loading:

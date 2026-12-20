@@ -1,9 +1,10 @@
 import type { ComponentChildren } from 'preact';
 import { Check, ChevronRight, RefreshCw, ShieldAlert, Undo2, X } from 'lucide-preact';
-import { useState } from 'preact/hooks';
+import { useEffect, useState } from 'preact/hooks';
 
 import { getDevices } from '../../api/devices';
-import { getCheck, getSystem } from '../../api/system';
+import { checkBrowser, getCheck, getSystem } from '../../api/system';
+import { newProbeToken, sendProbe } from '../../lib/browserProbe';
 import { num } from '../../lib/format';
 import { plural } from '../../lib/plural';
 import { useLoad } from '../../lib/useLoad';
@@ -19,6 +20,10 @@ import type { DeviceSystem, Router } from './guides';
 
 /** The check step asks this often while the user reconfigures the router. */
 const checkPollMs = 3000;
+
+/** The browser check asks this often, and gives up after this long: the query log is written every 5 s. */
+export const probePollMs = 1500;
+export const probeGiveUpMs = 15_000;
 
 type Step = 'router' | 'device' | 'check';
 
@@ -215,6 +220,70 @@ function CheckRow({ state, title, detail }: CheckRowProps) {
   );
 }
 
+/** ok: the browser's lookups reach spikehog; bypass: they do not; unknown: the panel could not tell. */
+type ProbeState = 'wait' | 'ok' | 'bypass' | 'unknown';
+
+/** Sends one probe and asks the panel whether it arrived, until it did or probeGiveUpMs passed. */
+function useBrowserProbe(): ProbeState {
+  const [state, setState] = useState<ProbeState>('wait');
+
+  useEffect(() => {
+    const token = newProbeToken();
+    const started = Date.now();
+    let done = false;
+    let failed = false;
+
+    const finish = (s: ProbeState) => {
+      done = true;
+      clearInterval(timer);
+      setState(s);
+    };
+    const ask = () => {
+      checkBrowser(token).then(
+        (seen) => {
+          if (done) return;
+          if (seen) finish('ok');
+          else if (Date.now() - started >= probeGiveUpMs) finish(failed ? 'unknown' : 'bypass');
+        },
+        () => {
+          failed = true;
+          if (!done && Date.now() - started >= probeGiveUpMs) finish('unknown');
+        },
+      );
+    };
+
+    sendProbe(token);
+    const timer = setInterval(ask, probePollMs);
+
+    return () => {
+      done = true;
+      clearInterval(timer);
+    };
+  }, []);
+
+  return state;
+}
+
+function BrowserRow() {
+  const state = useBrowserProbe();
+  switch (state) {
+    case 'wait':
+      return <CheckRow state="wait" title="Перевіряємо цей браузер…" detail="чи не має він власного DNS" />;
+    case 'ok':
+      return <CheckRow state="ok" title="Браузер користується spikehog" detail="власного DNS у нього немає" />;
+    case 'bypass':
+      return (
+        <CheckRow
+          state="fail"
+          title="Цей браузер обходить spikehog"
+          detail="У нього ввімкнено власний DNS: «DNS через HTTPS» у налаштуваннях браузера або приватний ретранслятор iCloud. Вимкніть його, щоб реклама й загрози блокувались і тут."
+        />
+      );
+    case 'unknown':
+      return <CheckRow state="fail" title="Не вдалося перевірити браузер" detail="Журнал запитів зараз недоступний." />;
+  }
+}
+
 function CheckStep({ onBack, onDone }: { readonly onBack: () => void; readonly onDone: () => void }) {
   const [check, reloadCheck] = useLoad(getCheck, checkPollMs);
   const [devices] = useLoad(getDevices, checkPollMs);
@@ -250,6 +319,8 @@ function CheckStep({ onBack, onDone }: { readonly onBack: () => void; readonly o
                 : `від ${thisDevice.ip} ще не було запитів — перепідключіться до Wi-Fi`
             }
           />
+          {/* before the device uses spikehog at all, its browser cannot either */}
+          {thisDevice.seen && <BrowserRow />}
           {devices.kind === 'ok' && (
             <CheckRow
               state="wait"

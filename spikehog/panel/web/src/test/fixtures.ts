@@ -113,6 +113,8 @@ export const settingsBody = (over: Record<string, unknown> = {}) => ({
   rebinding: true,
   prefetching: true,
   logRetentionDays: 7,
+  blockBypass: false,
+  bypassAvailable: true,
   logBytes: 43_000_000,
   apply: 'applied',
   ...over,

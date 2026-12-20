@@ -23,7 +23,9 @@ Out of the box:
   changes nothing.
 - **Encrypted upstreams**: your provider no longer sees which sites you visit.
 - **A kids profile** for chosen devices: adult sites blocked and safe search forced on Google,
-  YouTube, Bing and DuckDuckGo.
+  YouTube, Bing and DuckDuckGo, and no encrypted DNS of their own to go around it.
+- **Bypass protection**: Firefox's built-in DNS-over-HTTPS and iCloud Private Relay are told to use
+  the network's DNS (see [Bypass protection](#bypass-protection)).
 - **DNS rebinding protection**, a response cache with prefetching, and a 7-day query log that
   never leaves the machine.
 - **Small**: a ~25 MB download for amd64, arm64, armv7 and armv6; the DNS server and the panel
@@ -35,7 +37,7 @@ is Blocky's, and spikehog adds the web panel, the defaults and the installer
 works in spikehog's `config.yml`.
 
 **Contents:** [Install](#install) · [First run](#first-run) · [Point the network at it](#point-the-network-at-it) ·
-[Using the panel](#using-the-panel) · [Files and commands](#files-and-commands) ·
+[Using the panel](#using-the-panel) · [Bypass protection](#bypass-protection) · [Files and commands](#files-and-commands) ·
 [When something does not work](#when-something-does-not-work) · [Update and uninstall](#update-and-uninstall) ·
 [Development](#development)
 
@@ -184,14 +186,35 @@ light or a dark theme.
   (found by MAC address, or by IP address without one) and leaves rules and settings alone.
 - **Settings** — where allowed queries go (Quad9 + Cloudflare Security, Cloudflare, Google, or
   your own DoH / DoT / plain DNS server), the answer to a blocked query (`0.0.0.0` or NXDOMAIN),
-  how often lists refresh, DNS rebinding protection, cache prefetching, how long the journal is
-  kept (1, 7 or 30 days), and the panel password. Applying them restarts the DNS server, which
+  how often lists refresh, DNS rebinding protection, cache prefetching, blocking DNS bypass for every
+  device, how long the journal is kept (1, 7 or 30 days), and the panel password. Applying them restarts the DNS server, which
   takes a few seconds.
 
 <p align="center"><img src="spikehog/docs/assets/screens/journal.jpg" alt="Journal: every query with its device and result" width="900"></p>
 
 The panel is the only way into spikehog from the network. The DNS server's own API on port 4000
 has no password, so it listens on the spikehog machine only.
+
+## Bypass protection
+
+spikehog filters only the queries that reach it. Three ways around it, and what stops each:
+
+- **Firefox's DNS-over-HTTPS and iCloud Private Relay** ask the network first: spikehog answers
+  `use-application-dns.net`, `mask.icloud.com` and `mask-h2.icloud.com` with "does not exist", so
+  Firefox keeps its default DoH off and Apple devices turn Private Relay off for this network. The
+  journal shows these answers as *blocked · обхід DNS*.
+- **A browser or app with its own encrypted DNS server** (DoH, DoT) is stopped by the `doh` list
+  ([HaGeZi Encrypted DNS Bypass](https://github.com/hagezi/dns-blocklists)): always on kids devices, and
+  on every device with *Settings → Блокувати обхід DNS для всіх*. That switch is off by default, since it
+  can break a work laptop whose VPN uses DoH. The setup check tells you when the browser you use goes
+  around spikehog.
+- **A device with a DNS server typed in by hand** (`8.8.8.8`) or a VPN cannot be stopped by DNS. Only
+  the router can: a firewall rule that blocks outgoing ports 53 and 853 (TCP and UDP) for every device
+  but the spikehog machine.
+
+A `config.yml` from before 0.4 has no `doh` list; running the installer again adds it when the file
+still has the shipped kids lines. Otherwise add the group yourself, as in
+[`spikehog/config/config.yml`](spikehog/config/config.yml).
 
 ## Files and commands
 
@@ -343,7 +366,7 @@ exception is a single entry in Blocky's resolver chain (`server/server.go`) for 
 |---|---|
 | [`spikehog/config/`](spikehog/config) | default config and list files |
 | [`spikehog/panel/`](spikehog/panel), [`spikehog/cmd/spikehog-panel/`](spikehog/cmd/spikehog-panel) | the web panel: password, sessions, pause, statistics, query log, rules, blocklists and their refresh, devices and their profiles, access tokens and `/mcp` for AI assistants; the only way into Blocky's API from the network |
-| [`spikehog/rulesresolver/`](spikehog/rulesresolver), [`spikehog/rulefile/`](spikehog/rulefile) | applies the rules and device profiles made in the panel inside the DNS server within a second, without reloading the blocklists; the kids profile adds the 18+ list and safe search |
+| [`spikehog/rulesresolver/`](spikehog/rulesresolver), [`spikehog/rulefile/`](spikehog/rulefile) | applies the rules and device profiles made in the panel inside the DNS server within a second, without reloading the blocklists; the kids profile adds the 18+ list and safe search; answers the canary domains that turn Firefox's DoH and iCloud Private Relay off |
 | [`spikehog/neigh/`](spikehog/neigh) | reads the host's neighbour table, so a device is known by its MAC address across IPv4, IPv6 and DHCP changes |
 | [`spikehog/blockyconf/`](spikehog/blockyconf), [`spikehog/cmd/spikehog-dns/`](spikehog/cmd/spikehog-dns) | starts the DNS server with `config.yml` plus the panel's settings and restarts it when they change; back on `config.yml` alone if it cannot run with them |
 | [`spikehog/Dockerfile`](spikehog/Dockerfile) | the image: the `spikehog`, `spikehog-dns` and `spikehog-panel` binaries, default config, `/app/data` for the query log, list cache and panel state |

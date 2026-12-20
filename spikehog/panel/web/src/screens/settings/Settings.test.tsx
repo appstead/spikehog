@@ -177,6 +177,35 @@ describe('Settings', () => {
     expect(screen.getByText('Версія 0.1.0')).toBeTruthy();
   });
 
+  it('blocks DNS bypass for every device when switched on', async () => {
+    const calls = fakeApi({
+      ...routes(),
+      'PUT /api/settings': ok(settingsBody({ blockBypass: true })),
+      'GET /api/settings': () => ok(settingsBody({ blockBypass: calls.some((c) => c.key === 'PUT /api/settings') })),
+    });
+    page();
+
+    const toggle = await screen.findByRole('switch', { name: 'Блокувати обхід DNS для всіх' });
+    expect(toggle.getAttribute('aria-checked')).toBe('false');
+
+    fireEvent.click(toggle);
+
+    await vi.waitFor(() => {
+      expect(toggle.getAttribute('aria-checked')).toBe('true');
+    });
+    expect(calls.find((c) => c.key === 'PUT /api/settings')?.body).toEqual({ blockBypass: true });
+  });
+
+  it('cannot switch DNS bypass blocking on with a config.yml that has no doh list', async () => {
+    fakeApi({ ...routes(), 'GET /api/settings': ok(settingsBody({ bypassAvailable: false })) });
+    page();
+
+    const toggle = await screen.findByRole('switch', { name: 'Блокувати обхід DNS для всіх' });
+
+    expect((toggle as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByText(/немає списку doh/)).toBeTruthy();
+  });
+
   it('saves a change and follows the restart until it applies', async () => {
     let saved: Record<string, unknown> = {};
     const calls = fakeApi({

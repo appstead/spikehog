@@ -45,6 +45,10 @@ const (
 	minRefreshPeriod   = time.Hour
 	maxRefreshPeriod   = 7 * 24 * time.Hour
 	maxLogRetentionDay = 365
+
+	// dohGroup is config.yml's list group of encrypted DNS servers, which devices could use to go around
+	// spikehog; kids devices always get it, the others when the setting blockBypass is on.
+	dohGroup = "doh"
 )
 
 // Apply states of the panel's settings.
@@ -68,6 +72,10 @@ type settingsView struct {
 	Rebinding        bool     `json:"rebinding"`
 	Prefetching      bool     `json:"prefetching"`
 	LogRetentionDays uint64   `json:"logRetentionDays"`
+	// BlockBypass: devices without a profile are blocked from encrypted DNS servers too (dohGroup).
+	BlockBypass bool `json:"blockBypass"`
+	// BypassAvailable: config.yml has dohGroup (one from before 0.4 does not).
+	BypassAvailable bool `json:"bypassAvailable"`
 	// LogBytes is the query log's size on disk.
 	LogBytes int64  `json:"logBytes"`
 	Apply    string `json:"apply"`
@@ -82,6 +90,7 @@ type settingsChange struct {
 	Rebinding        *bool    `json:"rebinding,omitempty"`
 	Prefetching      *bool    `json:"prefetching,omitempty"`
 	LogRetentionDays *int     `json:"logRetentionDays,omitempty"`
+	BlockBypass      *bool    `json:"blockBypass,omitempty"`
 }
 
 // settingsStore serializes changes to the panel's settings.yml.
@@ -194,14 +203,16 @@ func (o *Ops) ChangeSettings(ctx context.Context, change settingsChange) (settin
 		return settingsView{}, fmt.Errorf("read settings: %w", err)
 	}
 
-	if _, err := o.loadWith(current); errors.Is(err, errBadSettings) {
+	running, err := o.loadWith(current)
+	if errors.Is(err, errBadSettings) {
 		// edited by hand into something Blocky rejects: the change starts over from config.yml
 		o.log.Warn("Ops.ChangeSettings: the saved settings are invalid and are replaced", "error", err)
 
 		current = nil
+		running, _ = o.loadWith(nil)
 	}
 
-	next, code, err := applyChange(current, change)
+	next, code, err := applyChange(baseOf(current, running), change)
 	if err != nil {
 		return settingsView{}, &SettingsError{Code: code, Message: err.Error()}
 	}
@@ -231,9 +242,35 @@ func (o *Ops) ChangeSettings(ctx context.Context, change settingsChange) (settin
 	return view, nil
 }
 
+// settingsBase is what a settings change applies to.
+type settingsBase struct {
+	// current is the saved settings file.
+	current []byte
+	// defaultGroups are the list groups Blocky gives devices without a profile with current settings.
+	defaultGroups []string
+	// hasDoH: config.yml defines dohGroup.
+	hasDoH bool
+}
+
+// baseOf is the base for a change to current, which Blocky loaded as cfg; cfg is nil when it could not.
+func baseOf(current []byte, cfg *config.Config) settingsBase {
+	base := settingsBase{current: current}
+	if cfg != nil {
+		base.defaultGroups = defaultGroupsOf(cfg)
+		base.hasDoH = len(cfg.Blocking.Denylists[dohGroup]) > 0
+	}
+
+	return base
+}
+
+// defaultGroupsOf is clientGroupsBlock's default entry of a loaded config.
+func defaultGroupsOf(cfg *config.Config) []string {
+	return cfg.Blocking.ClientGroupsBlock[upstreamDefaultGroup]
+}
+
 // applyChange validates change and returns the new settings file, or the error code and reason.
-func applyChange(current []byte, change settingsChange) ([]byte, string, error) {
-	st, err := blockyconf.ParseSettings(current)
+func applyChange(base settingsBase, change settingsChange) ([]byte, string, error) {
+	st, err := blockyconf.ParseSettings(base.current)
 	if err != nil {
 		// the panel wrote this file; a broken one is replaced rather than kept
 		st = blockyconf.Settings{}
@@ -283,12 +320,49 @@ func applyChange(current []byte, change settingsChange) ([]byte, string, error) 
 		st.Prefetching = change.Prefetching
 	}
 
+	if st.DefaultGroups, err = bypassGroups(st.DefaultGroups, base, change.BlockBypass); err != nil {
+		return nil, codeBadSettings, err
+	}
+
 	b, err := st.Marshal()
 	if err != nil {
 		return nil, codeBadSettings, err
 	}
 
 	return b, "", nil
+}
+
+// bypassGroups is the settings' default groups (saved) with dohGroup switched on or off; nil changes nothing.
+func bypassGroups(saved []string, base settingsBase, on *bool) ([]string, error) {
+	if on == nil {
+		return saved, nil
+	}
+
+	// Blocky's loader accepts a group config.yml does not define, and then blocks nothing with it
+	if *on && !base.hasDoH {
+		return nil, errors.New("config.yml has no " + dohGroup + " list group")
+	}
+
+	return withGroup(saved, base.defaultGroups, *on), nil
+}
+
+// withGroup adds dohGroup to the default groups Blocky runs with, or takes it out. saved is the settings'
+// own list: nil while config.yml decides, and it stays as it is when the change would change nothing.
+func withGroup(saved, running []string, on bool) []string {
+	if slices.Contains(running, dohGroup) == on {
+		return saved
+	}
+
+	if on {
+		return append(slices.Clone(running), dohGroup)
+	}
+
+	out := slices.DeleteFunc(slices.Clone(running), func(g string) bool { return g == dohGroup })
+	if out == nil {
+		out = []string{}
+	}
+
+	return out
 }
 
 func upstreamsFor(provider string, servers []string) ([]string, string, error) {
@@ -401,6 +475,8 @@ func viewOf(cfg *config.Config) settingsView {
 		Rebinding:        cfg.RebindingProtection.Enable,
 		Prefetching:      cfg.Caching.Prefetching,
 		LogRetentionDays: cfg.QueryLog.LogRetentionDays,
+		BlockBypass:      slices.Contains(defaultGroupsOf(cfg), dohGroup),
+		BypassAvailable:  len(cfg.Blocking.Denylists[dohGroup]) > 0,
 	}
 }
 

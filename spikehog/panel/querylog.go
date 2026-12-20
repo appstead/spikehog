@@ -12,6 +12,8 @@ import (
 	"time"
 
 	_ "github.com/glebarez/go-sqlite" // registers the "sqlite" driver, the one Blocky writes the log with
+
+	"github.com/0xERR0R/blocky/spikehog/rulefile"
 )
 
 const (
@@ -241,10 +243,18 @@ func (q *QueryLog) List(ctx context.Context, f QueryFilter) (QueryPage, error) {
 	return page, nil
 }
 
+// probesCondition leaves out spikehog's own probes, which are no device's queries: the panel's DNS check
+// (checkDomain) and the setup check's browser probes (rulefile.BrowserCheckDomain); probesArgs binds it.
+const probesCondition = `question_name <> ? AND question_name NOT LIKE ? ESCAPE '\'`
+
+func probesArgs() []any {
+	return []any{checkDomain, "%." + escapeLike(rulefile.BrowserCheckDomain)}
+}
+
 // conditions turns f into a WHERE clause of fixed strings and its bound arguments.
 func (q *QueryLog) conditions(ctx context.Context, f QueryFilter) (string, []any, error) {
-	where := []string{"question_name <> ?"}
-	args := []any{checkDomain}
+	where := []string{probesCondition}
+	args := probesArgs()
 
 	if !f.Since.IsZero() {
 		low, err := q.sinceRowid(ctx, f.Since)
@@ -400,6 +410,28 @@ func escapeLike(s string) string {
 	return strings.NewReplacer(`\`, `\\`, "%", `\%`, "_", `\_`).Replace(s)
 }
 
+// Asked reports whether a query for name (lower case, no trailing dot) was logged at or after since.
+func (q *QueryLog) Asked(ctx context.Context, name string, since time.Time) (bool, error) {
+	if _, err := os.Stat(q.path); errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+
+	low, err := q.sinceRowid(ctx, since)
+	if err != nil {
+		return false, err
+	}
+
+	var n int
+	err = q.db.QueryRowContext(ctx,
+		"SELECT count(*) FROM (SELECT 1 FROM log_entries WHERE rowid >= ? AND question_name = ? LIMIT 1)",
+		low, name).Scan(&n)
+	if err != nil {
+		return false, fmt.Errorf("query log lookup: %w", err)
+	}
+
+	return n > 0, nil
+}
+
 // DeviceActivity is one device's queries in a time window, from the query log.
 type DeviceActivity struct {
 	IP string
@@ -428,13 +460,14 @@ func (q *QueryLog) Activity(ctx context.Context, since time.Time) ([]DeviceActiv
 			SELECT client_ip, max(client_name) AS name, count(*) AS queries,
 			       sum(response_type = ?) AS blocked, min(rowid) AS first_id, max(rowid) AS last_id
 			FROM log_entries
-			WHERE rowid >= ? AND question_name <> ?
+			WHERE rowid >= ? AND `+probesCondition+`
 			GROUP BY client_ip
 			ORDER BY last_id DESC
 			LIMIT ?
 		) g
 		JOIN log_entries f ON f.rowid = g.first_id
-		JOIN log_entries l ON l.rowid = g.last_id`, blockyBlocked, low, checkDomain, q.maxClients)
+		JOIN log_entries l ON l.rowid = g.last_id`, append(append([]any{blockyBlocked, low}, probesArgs()...),
+		q.maxClients)...)
 	if err != nil {
 		return nil, fmt.Errorf("query log activity: %w", err)
 	}
