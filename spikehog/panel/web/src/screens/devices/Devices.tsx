@@ -11,7 +11,7 @@ import { navigate } from '../../lib/router';
 import { useLoad } from '../../lib/useLoad';
 import { Alert } from '../../ui/Alert';
 import { AnomalyList } from '../../ui/Anomalies';
-import { DeviceIcon, deviceTitle, kindTitles } from '../../ui/DeviceIcon';
+import { DeviceIcon, autoName, deviceTitle, kindTitles } from '../../ui/DeviceIcon';
 import { errorText } from '../../ui/errors';
 import { LoadError, PageHeader, Skeleton } from '../../ui/Page';
 import { Segmented } from '../../ui/Segmented';
@@ -220,7 +220,7 @@ function NewDeviceBanner({ device, onSaved, onLater }: { readonly device: Device
       <div class="banner-text">
         <strong>{device.quarantined ? 'Новий пристрій у карантині' : 'У мережі новий пристрій'}</strong>
         <p class="muted">
-          {device.hostname === null ? device.ip : `${device.hostname} · ${device.ip}`} · підключився {ago(device.firstSeen, Date.now())}.
+          {[autoName(device), device.ip].filter((s) => s !== null).join(' · ')} · підключився {ago(device.firstSeen, Date.now())}.
           {device.quarantined
             ? ' Якщо ви знаєте цей пристрій, дозвольте його або дайте назву. Телефон, що змінює MAC-адресу, теж потрапляє сюди знову.'
             : ' Дайте йому назву, щоб журнал був зрозумілим.'}
@@ -333,6 +333,7 @@ function DeviceCard({ device: d, clock, onSaved, anomalies, onAnomaliesChanged }
             <span class="mono muted device-address">
               {d.ip}
               {d.mac !== null && ` · ${shortMAC(d.mac)}`}
+              {d.privateMac && ' · приватна адреса'}
             </span>
           </div>
           <span class={d.online ? 'presence presence-on' : 'presence'}>{d.online ? 'онлайн' : ago(d.lastSeen, Date.now())}</span>
@@ -420,7 +421,7 @@ function EditDevice({ device: d, onDone }: { readonly device: Device; readonly o
           <input
             value={name}
             maxLength={maxDeviceName}
-            placeholder={d.hostname ?? 'Наприклад, «Телевізор у вітальні»'}
+            placeholder={autoName(d) ?? 'Наприклад, «Телевізор у вітальні»'}
             onInput={(e) => {
               setName(e.currentTarget.value);
             }}

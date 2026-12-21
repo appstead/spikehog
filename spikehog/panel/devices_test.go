@@ -758,3 +758,31 @@ func TestProfileSyncKeepsAConcurrentChange(t *testing.T) {
 		t.Fatalf("the kids profile was lost to a stale snapshot: %q", got)
 	}
 }
+
+func TestADeviceIsNamedByTheBrandOfItsMACAddress(t *testing.T) {
+	h := loggedIn(t)
+	h.macs.set(map[string]string{"192.168.0.10": macA, "192.168.0.11": "da:a1:19:00:00:01"})
+	writeBlockyLog(t, h.cfg.QueryLogPath(), time.Now(), []logRow{
+		{time.Minute, time.UTC, "192.168.0.10", "a.example", "RESOLVED", "RESOLVED (upstream)"},
+		{time.Minute, time.UTC, "192.168.0.11", "a.example", "RESOLVED", "RESOLVED (upstream)"},
+		{time.Minute, time.UTC, "192.168.0.12", "a.example", "RESOLVED", "RESOLVED (upstream)"},
+	})
+	h.syncDevices()
+
+	res, body := h.do(http.MethodGet, "/api/devices", "")
+	expectStatus(t, res, http.StatusOK)
+
+	byIP := map[string]map[string]any{}
+	for _, d := range body["devices"].([]any) {
+		byIP[d.(map[string]any)["ip"].(string)] = d.(map[string]any)
+	}
+	if d := byIP["192.168.0.10"]; d["vendor"] != "Google" || d["privateMac"] != nil {
+		t.Errorf("a Google device: %v", d)
+	}
+	if d := byIP["192.168.0.11"]; d["vendor"] != nil || d["privateMac"] != true {
+		t.Errorf("a phone's private Wi-Fi address names no brand: %v", d)
+	}
+	if d := byIP["192.168.0.12"]; d["vendor"] != nil || d["privateMac"] != nil {
+		t.Errorf("a device without a MAC address: %v", d)
+	}
+}

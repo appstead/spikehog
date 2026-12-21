@@ -10,7 +10,7 @@ import { plural } from '../../lib/plural';
 import { useLoad } from '../../lib/useLoad';
 import { AddressBox } from '../../ui/AddressBox';
 import { Alert } from '../../ui/Alert';
-import { DeviceIcon } from '../../ui/DeviceIcon';
+import { DeviceIcon, autoName } from '../../ui/DeviceIcon';
 import { errorText } from '../../ui/errors';
 import { LoadError, Skeleton } from '../../ui/Page';
 import { Segmented } from '../../ui/Segmented';
@@ -348,7 +348,7 @@ function CheckStep({ onBack, onDone }: { readonly onBack: () => void; readonly o
           {online.map((d) => (
             <li key={d.id} class="device-chip">
               <DeviceIcon kind={d.kind} size={14} />
-              {d.name ?? d.hostname ?? d.ip}
+              {d.name ?? autoName(d) ?? d.ip}
             </li>
           ))}
         </ul>

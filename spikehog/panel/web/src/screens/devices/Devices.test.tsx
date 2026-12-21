@@ -41,6 +41,19 @@ describe('Devices', () => {
     expect(screen.getByText('24%')).toBeTruthy();
   });
 
+  it('names a device the router does not name by its brand, and marks a made-up MAC address', async () => {
+    fakeApi({
+      'GET /api/devices': ok(devicesBody({
+        devices: [{ ...stranger, hostname: undefined, vendor: 'Apple' }, { ...tablet, mac: 'da:a1:19:00:00:01', privateMac: true }],
+      })),
+    });
+    page();
+
+    expect(await screen.findByText(/^Пристрій Apple · 192\.168\.0\.143 · підключився/)).toBeTruthy();
+    expect(screen.getByText('Пристрій Apple', { selector: 'strong' })).toBeTruthy();
+    expect(screen.getByText('192.168.0.131 · da:a1:19:…:01 · приватна адреса')).toBeTruthy();
+  });
+
   it('asks to name a new device and saves the name', async () => {
     const calls = fakeApi({
       'GET /api/devices': ok(devicesBody()),

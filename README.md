@@ -184,7 +184,8 @@ light or a dark theme.
   own rules: domains always allowed and always blocked, which beat every list. Rules from
   `config/allowlist.txt` and `config/denylist.txt` are shown read-only.
 - **Devices** — every device that used spikehog, known by its MAC address so it keeps its name when
-  its IP changes. Give devices names, and set the **kids profile** on children's devices, with
+  its IP changes. Until you name one, it shows the name the router gives it, else the brand its MAC
+  address belongs to ("Пристрій Apple"; a phone's private Wi-Fi address names none). Give devices names, and set the **kids profile** on children's devices, with
   categories and a schedule if you like. *Export* saves the names, kinds, profiles, categories and
   schedules in a file; *Import* gives them to the same devices on another install
   (found by MAC address, or by IP address without one) and leaves rules and settings alone.

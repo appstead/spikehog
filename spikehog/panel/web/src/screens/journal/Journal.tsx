@@ -14,7 +14,7 @@ import { queryParam, replaceQuery } from '../../lib/router';
 import { Alert } from '../../ui/Alert';
 import { Badge } from '../../ui/Badge';
 import type { Tone } from '../../ui/Badge';
-import { DeviceIcon } from '../../ui/DeviceIcon';
+import { DeviceIcon, autoName } from '../../ui/DeviceIcon';
 import { errorText } from '../../ui/errors';
 import { LoadError, PageHeader, Skeleton } from '../../ui/Page';
 import { applyRule } from '../../ui/ruleActions';
@@ -270,7 +270,7 @@ export function Journal() {
             )}
             {deviceOptions.map((d) => (
               <option key={d.id} value={d.ip}>
-                {d.name ?? d.hostname ?? (hide ? unnamedDevice : d.ip)}
+                {d.name ?? autoName(d) ?? (hide ? unnamedDevice : d.ip)}
               </option>
             ))}
           </select>
@@ -394,7 +394,7 @@ const unnamedDevice = 'Пристрій без назви';
 
 /** Blocky names a client by its address when it knows no other name, so that name hides too. */
 function deviceName(e: QueryEntry, device: Device | null, hide: boolean): string {
-  const name = e.deviceName ?? device?.hostname ?? e.clientName;
+  const name = e.deviceName ?? (device === null ? null : autoName(device)) ?? e.clientName;
   if (!hide) {
     return name ?? e.clientIp;
   }

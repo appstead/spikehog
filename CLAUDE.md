@@ -84,6 +84,7 @@ spikehog/
   rulefile/            rule files shared by the panel (writes) and rulesresolver (reads)
   rulesresolver/       Blocky resolver for the panel's rules and device profiles, above blocking (server/server.go)
   neigh/               the host's neighbour table (IP → MAC: netlink, or the routing table on macOS)
+  oui/                 MAC address → brand, for unnamed devices: oui.txt from the IEEE registry (oui/gen, brands.txt)
   layout/              default config and data directories (/app in the image, /opt/spikehog native), and the platform
   integrations/        for AI assistants: claude-code/skills/spikehog-install (SKILL.md + preflight.sh, POSIX sh)
   docs/                plans/ and audits/ of this fork

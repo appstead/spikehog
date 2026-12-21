@@ -41,7 +41,12 @@ export function DeviceIcon({ kind, size = 18 }: { readonly kind: DeviceKind | nu
   );
 }
 
-/** The name to show: the user's, else the router's, else a stand-in. */
-export function deviceTitle(d: Pick<Device, 'name' | 'hostname'>): string {
-  return d.name ?? d.hostname ?? 'Невідомий пристрій';
+/** What the network tells about a device: the name the router gave, else the brand of its MAC address. */
+export function autoName(d: Pick<Device, 'hostname' | 'vendor'>): string | null {
+  return d.hostname ?? (d.vendor === null ? null : `Пристрій ${d.vendor}`);
+}
+
+/** The name to show: the user's, else autoName, else a stand-in. */
+export function deviceTitle(d: Pick<Device, 'name' | 'hostname' | 'vendor'>): string {
+  return d.name ?? autoName(d) ?? 'Невідомий пристрій';
 }

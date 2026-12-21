@@ -38,9 +38,20 @@ func writeBlockyLog(tb testing.TB, path string, now time.Time, rows []logRow) {
 // writeBlockyLogNX is writeBlockyLog with NXDOMAIN answers for the domains in nx.
 func writeBlockyLogNX(tb testing.TB, path string, now time.Time, rows []logRow, nx map[string]bool) {
 	tb.Helper()
+	writeBlockyLogWith(tb, path, now, rows, logOptions{nx: nx})
+}
+
+// logOptions vary what writeBlockyLogWith writes: NXDOMAIN answers for the domains in nx, and no client name
+// (a router that does not answer reverse lookups) for the clients in unnamed.
+type logOptions struct {
+	nx, unnamed map[string]bool
+}
+
+func writeBlockyLogWith(tb testing.TB, path string, now time.Time, rows []logRow, opts logOptions) {
+	tb.Helper()
 
 	code := func(domain string) string {
-		if nx[domain] {
+		if opts.nx[domain] {
 			return "NXDOMAIN"
 		}
 
@@ -70,10 +81,15 @@ func writeBlockyLogNX(tb testing.TB, path string, now time.Time, rows []logRow, 
 	}
 
 	for _, r := range rows {
+		names := []string{"dev-" + r.client}
+		if opts.unnamed[r.client] {
+			names = nil
+		}
+
 		w.Write(&querylog.LogEntry{
 			Start:          now.Add(-r.ago).In(r.zone),
 			ClientIP:       r.client,
-			ClientNames:    []string{"dev-" + r.client},
+			ClientNames:    names,
 			DurationMs:     3,
 			ResponseReason: r.reason,
 			ResponseType:   r.respType,

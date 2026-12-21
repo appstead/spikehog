@@ -414,3 +414,29 @@ func TestAChannelIsFoundWhenTheMachinesOwnDNSIsDown(t *testing.T) {
 		t.Fatalf("dialled %v, want the address the fallback DNS gave", got)
 	}
 }
+
+func TestANewDeviceWithoutANameIsToldByItsBrand(t *testing.T) {
+	h := loggedIn(t)
+	c := h.withChannels()
+	h.macs.set(map[string]string{"192.168.0.77": "b8:27:eb:00:00:01", "192.168.0.78": "da:a1:19:00:00:01"})
+	unnamed := logOptions{unnamed: map[string]bool{"192.168.0.77": true, "192.168.0.78": true}}
+
+	writeBlockyLogWith(t, h.cfg.QueryLogPath(), time.Now(), []logRow{
+		{time.Minute, time.UTC, "192.168.0.77", "a.example", "RESOLVED", "RESOLVED (upstream)"},
+	}, unnamed)
+	h.syncDevices()
+	writeBlockyLogWith(t, h.cfg.QueryLogPath(), time.Now(), []logRow{
+		{time.Minute, time.UTC, "192.168.0.78", "a.example", "RESOLVED", "RESOLVED (upstream)"},
+	}, unnamed)
+	h.syncDevices()
+
+	msgs := c.messages()
+	bodies := make([]string, 0, len(msgs))
+	for _, m := range msgs {
+		bodies = append(bodies, m.body)
+	}
+	if len(bodies) != 4 || !strings.Contains(bodies[0], "пристрій Raspberry Pi (192.168.0.77)") ||
+		!strings.Contains(bodies[2], "новий пристрій — 192.168.0.78.") {
+		t.Fatalf("a known brand names the device, a private address does not: %q", bodies)
+	}
+}

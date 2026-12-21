@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/0xERR0R/blocky/spikehog/neigh"
+	"github.com/0xERR0R/blocky/spikehog/oui"
 )
 
 // activityTTL is how long the 24-hour activity is reused: summing a busy day takes ~0.3 s on a laptop
@@ -60,14 +61,18 @@ type Device struct {
 	Addresses []string `json:"addresses"`
 	MAC       string   `json:"mac,omitempty"`
 	// Name, Kind and Profile are what the user set; Hostname is what the router told Blocky.
-	Name       string     `json:"name,omitempty"`
-	Kind       DeviceKind `json:"kind,omitempty"`
-	Profile    Profile    `json:"profile"`
-	Hostname   string     `json:"hostname,omitempty"`
-	QueriesDay int        `json:"queriesDay"`
-	BlockedDay int        `json:"blockedDay"`
-	FirstSeen  time.Time  `json:"firstSeen"`
-	LastSeen   time.Time  `json:"lastSeen"`
+	Name     string     `json:"name,omitempty"`
+	Kind     DeviceKind `json:"kind,omitempty"`
+	Profile  Profile    `json:"profile"`
+	Hostname string     `json:"hostname,omitempty"`
+	// Vendor is the brand its MAC address belongs to; PrivateMAC, an address the device made up, which names
+	// no brand (spikehog/oui).
+	Vendor     string    `json:"vendor,omitempty"`
+	PrivateMAC bool      `json:"privateMac,omitempty"`
+	QueriesDay int       `json:"queriesDay"`
+	BlockedDay int       `json:"blockedDay"`
+	FirstSeen  time.Time `json:"firstSeen"`
+	LastSeen   time.Time `json:"lastSeen"`
 	// Online means a query in the last 10 minutes.
 	Online bool `json:"online"`
 	// New means first seen in the last 24 hours and not named yet.
@@ -161,6 +166,12 @@ func (o *Ops) Devices(ctx context.Context) (deviceList, error) {
 
 	stored, owners := o.devices.Snapshot()
 	list := buildDeviceList(stored, owners, activity, now)
+
+	for i := range list.Devices {
+		d := &list.Devices[i]
+		d.Vendor, d.PrivateMAC = o.vendors.Vendor(d.MAC), oui.Private(d.MAC)
+	}
+
 	list.KidsGroups = append([]string{}, kidsGroups...)
 	list.Clock = hostClock(now)
 	list.Quarantine = o.devices.Quarantine()

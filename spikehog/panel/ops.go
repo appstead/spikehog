@@ -7,6 +7,8 @@ import (
 	"log/slog"
 	"sync"
 	"time"
+
+	"github.com/0xERR0R/blocky/spikehog/oui"
 )
 
 // Ops is what the panel does for a user, apart from HTTP: the web API calls it, and so can other front
@@ -20,8 +22,9 @@ type Ops struct {
 	activity  *activityCache
 	refresher *listRefresher
 	settings  *settingsStore
-	// neighbours maps IP addresses to MAC addresses (the host's neighbour table)
+	// neighbours maps IP addresses to MAC addresses (the host's neighbour table); vendors names their brands.
 	neighbours func() (map[string]string, error)
+	vendors    oui.Table
 	// applyWait is how long a rule change waits for Blocky to use it.
 	applyWait time.Duration
 	// profilesMu keeps a profile snapshot and its write together (syncProfiles).

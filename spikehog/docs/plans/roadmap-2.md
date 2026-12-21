@@ -30,6 +30,10 @@ offline because one board died.
 
 ## 1. Automatic device names
 
+**Done.** Brands from `spikehog/oui` (an embedded table of the IEEE MA-L blocks of 83 household brands, built by
+`spikehog/oui/gen` from `brands.txt`): ~60 KB in memory once a device list is read, 86 KB of binary. The Settings
+line on whether the router answers PTR was left out: the device list shows the router's names where it does.
+
 **Why.** The installers already point Blocky's `clientLookup` at the router, so a device gets a name when the
 router answers reverse DNS (PTR). Many ISP routers do not, or answer with nothing useful. Those devices stay
 `192.168.1.37` in the journal, the quarantine list and the weekly report until the user names each one.

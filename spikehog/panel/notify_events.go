@@ -122,7 +122,7 @@ func (o *Ops) deviceIDs() map[string]bool {
 }
 
 // notifyNewDevices tells about the devices that are not in before, by name, else by the host name Blocky
-// found, and their address.
+// found, else by the brand of their MAC address, and their address.
 func (o *Ops) notifyNewDevices(ctx context.Context, before map[string]bool, hostnames map[string]string) {
 	devs, _ := o.devices.Snapshot()
 
@@ -147,6 +147,11 @@ func (o *Ops) notifyNewDevices(ctx context.Context, before map[string]bool, host
 		name := d.Name
 		if name == "" {
 			name = hostnames[d.IP()]
+		}
+		if name == "" {
+			if vendor := o.vendors.Vendor(d.MAC); vendor != "" {
+				name = "пристрій " + vendor
+			}
 		}
 
 		text := "spikehog: у мережі новий пристрій — " + d.IP() + "."

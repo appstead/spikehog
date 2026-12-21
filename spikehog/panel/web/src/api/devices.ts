@@ -66,6 +66,10 @@ export interface Device {
   readonly profile: Profile;
   /** What the router told Blocky. */
   readonly hostname: string | null;
+  /** The brand the MAC address belongs to, when spikehog knows it. */
+  readonly vendor: string | null;
+  /** The MAC address is one the device made up (a phone's private Wi-Fi address): it names no brand. */
+  readonly privateMac: boolean;
   readonly queriesDay: number;
   readonly blockedDay: number;
   readonly firstSeen: number;
@@ -184,6 +188,8 @@ export function parseDevice(v: unknown): Device {
     kind: kind === null ? null : field(o, 'kind', isKind),
     profile: field(o, 'profile', oneOf(profiles)),
     hostname: optionalString(o, 'hostname'),
+    vendor: optionalString(o, 'vendor'),
+    privateMac: o.privateMac === true,
     queriesDay: field(o, 'queriesDay', isNumber),
     blockedDay: field(o, 'blockedDay', isNumber),
     firstSeen: timeField(o, 'firstSeen'),
