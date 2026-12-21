@@ -36,6 +36,16 @@ export function timeOfDay(ms: number): string {
   return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
 }
 
+const weekday = new Intl.DateTimeFormat('uk-UA', { weekday: 'short' });
+
+/** 07:00 today, local time; "пт 07:00" on another day. */
+export function clockTime(ms: number, now: number): string {
+  const d = new Date(ms);
+  const time = `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+
+  return d.toDateString() === new Date(now).toDateString() ? time : `${weekday.format(d)} ${time}`;
+}
+
 const dateTime = new Intl.DateTimeFormat('uk-UA', { dateStyle: 'medium', timeStyle: 'medium' });
 
 export interface EventTime {

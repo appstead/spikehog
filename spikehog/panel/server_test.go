@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/0xERR0R/blocky/spikehog/layout"
+	"github.com/0xERR0R/blocky/spikehog/rulefile"
 )
 
 // fakeBlocky imitates the parts of Blocky's API the panel calls.
@@ -136,10 +137,14 @@ type harness struct {
 	macs    *fakeNeighbours
 	// ops is the server's Ops, for tests that call the operations without HTTP.
 	ops *Ops
+	// server is the server itself, for tests that change how it was built (HTTPS).
+	server *Server
 	// tokens is the server's access tokens.
 	tokens *Tokens
 	// logs is what the server logged.
 	logs *logBuffer
+	// base replaces srv.URL in requests: the server under another host name (see at).
+	base string
 }
 
 // logBuffer collects log lines from the server's goroutines.
@@ -219,7 +224,7 @@ func newHarnessWith(t *testing.T, configure func(*Config)) *harness {
 		t.Fatal(err)
 	}
 
-	rules, err := LoadRules(RulesPathsFor(cfg), nil)
+	rules, err := LoadRules(RulesPathsFor(cfg), rulefile.ProfilesDoc{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -232,9 +237,15 @@ func newHarnessWith(t *testing.T, configure func(*Config)) *harness {
 		t.Fatal(err)
 	}
 
+	passkeys, err := LoadPasskeys(cfg.PanelDir(), slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+
 	s := NewServer(cfg, Deps{
 		Auth:       auth,
 		Tokens:     tokens,
+		Passkeys:   passkeys,
 		Blocky:     NewBlocky(blockySrv.URL),
 		Queries:    queries,
 		Rules:      rules,
@@ -251,7 +262,7 @@ func newHarnessWith(t *testing.T, configure func(*Config)) *harness {
 
 	jar, _ := cookiejar.New(nil)
 
-	return &harness{t: t, cfg: cfg, dataDir: cfg.DataDir, srv: srv, client: &http.Client{Jar: jar}, macs: macs, blocky: fb, ops: s.Ops, tokens: tokens, logs: logs}
+	return &harness{t: t, cfg: cfg, dataDir: cfg.DataDir, srv: srv, client: &http.Client{Jar: jar}, macs: macs, blocky: fb, ops: s.Ops, server: s, tokens: tokens, logs: logs}
 }
 
 // result is a finished response: the body is already read and closed.
@@ -266,7 +277,12 @@ type result struct {
 func (h *harness) request(method, path, contentType, body string, header http.Header) result {
 	h.t.Helper()
 
-	req, err := http.NewRequestWithContext(h.t.Context(), method, h.srv.URL+path, strings.NewReader(body))
+	base := h.srv.URL
+	if h.base != "" {
+		base = h.base
+	}
+
+	req, err := http.NewRequestWithContext(h.t.Context(), method, base+path, strings.NewReader(body))
 	if err != nil {
 		h.t.Fatal(err)
 	}

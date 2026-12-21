@@ -26,7 +26,21 @@ type Ops struct {
 	applyWait time.Duration
 	// profilesMu keeps a profile snapshot and its write together (syncProfiles).
 	profilesMu sync.Mutex
-	log        *slog.Logger
+	// notify tells the user about new devices, threats and a DNS server that stopped (notify*.go).
+	notify *notifier
+	// anomalies are the findings of the anomaly passes (anomaly*.go).
+	anomalies *anomalyStore
+	// reportCache and reportState: the weekly report (report.go).
+	reportCache reportCache
+	reportState *reportState
+	// prefs are the panel's own choices, shared with Server; updates is the release check (update.go).
+	prefs   *preferencesStore
+	updates *updateChecker
+	// release is the running release (the build's version).
+	release string
+	// settingsSaved runs after settings.yml changed: the HTTPS certificate follows the local names.
+	settingsSaved func()
+	log           *slog.Logger
 }
 
 // ErrBadDuration: a pause must last 1 minute to maxPause.

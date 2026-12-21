@@ -81,7 +81,7 @@ func (s *Server) addNetworkTools(srv *mcp.Server) {
 	mcp.AddTool(srv, &mcp.Tool{
 		Name: "list_devices",
 		Description: "The devices on the network seen in the last 30 days, busiest first: name, kind, " +
-			"profile (standard, kids or off), addresses, queries and blocks in the last 24 hours, online and new." +
+			"profile (standard, kids, iot or off), addresses, queries and blocks in the last 24 hours, online and new." +
 			networkData,
 		Annotations: readOnly(),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, _ noInput) (*mcp.CallToolResult, deviceList, error) {

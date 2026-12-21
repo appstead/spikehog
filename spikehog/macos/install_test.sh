@@ -78,6 +78,15 @@ for label in $DNS_LABEL $PANEL_LABEL; do
   grep -q "<string>$SERVICE_USER</string>" "$here/$label.plist" || fail "$label.plist does not run as $SERVICE_USER"
 done
 
+# ---- the updater job: root, the panel's request, its log where only root writes
+plist=$here/$UPDATE_LABEL.plist
+grep -q "<string>$UPDATE_LABEL</string>" "$plist" || fail "$UPDATE_LABEL.plist has another Label"
+grep -q "<key>UserName</key>" "$plist" && fail "$UPDATE_LABEL.plist must run as root"
+grep -q "<string>$DIR/data/panel/update-request</string>" "$plist" || fail "$UPDATE_LABEL.plist does not watch the panel's request"
+grep -q "<string>$DIR/bin/spikehog-update</string>" "$plist" || fail "$UPDATE_LABEL.plist does not run spikehog-update"
+grep -q "<string>$LOGS/" "$plist" && fail "$UPDATE_LABEL.plist logs where the service account writes"
+grep -q "$UPDATE_LABEL.plist" "$here/../build-archive.sh" || fail "build-archive.sh does not ship $UPDATE_LABEL.plist"
+
 # ---- the panel job's environment: a reinstall keeps SPIKEHOG_PANEL_HOSTS (plutil exists only on macOS)
 if command -v plutil > /dev/null 2>&1; then
   work=$(mktemp -d)
@@ -134,7 +143,38 @@ before=$(cat "$cfg")
 eq "upgrade_lists a second time" "" "$(upgrade_lists "$cfg" 2>&1)"
 eq "upgrade_lists a second time changes nothing" "$before" "$(cat "$cfg")"
 eq "shipped config.yml needs no upgrade" "" "$(cp "$here/../config/config.yml" "$work/shipped.yml" && upgrade_lists "$work/shipped.yml" 2>&1)"
+
+# ---- upgrade_doh: a config.yml from before 0.4 gets the doh group, for kids devices; a reinstall changes nothing
+grep -v -e 'doh' -e 'encrypted DNS servers' -e "the panel's setting" "$here/../config/config.yml" > "$work/old.yml"
+printf 'clientLookup:\n  upstream: 192.168.0.1\n' >> "$work/old.yml"
+out=$(upgrade_doh "$work/old.yml" 2>&1); got=$(cat "$work/old.yml")
+contains "upgrade_doh says so" "$out" "encrypted DNS"
+eq "upgrade_doh gives the old file the shipped lists" \
+  "$(sed -n '/^blocking:/,/^  blockType:/p' "$here/../config/config.yml")" "$(sed -n '/^blocking:/,/^  blockType:/p' "$work/old.yml")"
+contains "upgrade_doh keeps the rest" "$got" "  upstream: 192.168.0.1"
+before=$(cat "$work/old.yml")
+eq "upgrade_doh a second time" "" "$(upgrade_doh "$work/old.yml" 2>&1)"
+eq "upgrade_doh a second time changes nothing" "$before" "$(cat "$work/old.yml")"
+eq "shipped config.yml needs no doh upgrade" "" "$(cp "$here/../config/config.yml" "$work/shipped-doh.yml" && upgrade_doh "$work/shipped-doh.yml" 2>&1)"
+printf 'blocking:\n  clientGroupsBlock:\n    default: [ads]\n' > "$work/own.yml"
+contains "upgrade_doh leaves a file of the user's own" "$(upgrade_doh "$work/own.yml" 2>&1)" "no doh list group"
+eq "upgrade_doh does not edit it" "$(printf 'blocking:\n  clientGroupsBlock:\n    default: [ads]')" "$(cat "$work/own.yml")"
 rm -rf "$work"
+
+# ---- the CA fingerprint: read as the service account, printed with the HTTPS address
+sudo() { [ "$1 $2 $3 $4" = "-u $SERVICE_USER $DIR/bin/spikehog-panel ca-fingerprint" ] && printf '%s\n' "$FP"; }
+FP=AB:CD:EF:01:23:45:67:89:AB:CD:EF:01:23:45:67:89:AB:CD:EF:01:23:45:67:89:AB:CD:EF:01:23:45:67:89
+read_ca_fingerprint
+[ "$CA_FINGERPRINT" = "$FP" ] || fail "fingerprint not read: [$CA_FINGERPRINT]"
+LAN_IP=192.168.1.30 SETUP_CODE=''
+out=$(next_steps)
+contains "HTTPS address on the LAN IP" "$out" "https://192.168.1.30:8443"
+contains "fingerprint shown" "$out" "$FP"
+FP='not a fingerprint'
+read_ca_fingerprint
+[ -z "$CA_FINGERPRINT" ] || fail "a bad fingerprint was kept: [$CA_FINGERPRINT]"
+lacks "no HTTPS address without a fingerprint" "$(next_steps)" "https://"
+unset -f sudo
 
 if [ "$failures" -gt 0 ]; then
   printf '%s failure(s)\n' "$failures"

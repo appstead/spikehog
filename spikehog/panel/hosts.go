@@ -57,7 +57,7 @@ func hostAllowed(hostport string, extra []string) bool {
 	if host == "" {
 		return false
 	}
-	if host == "localhost" || !strings.Contains(host, ".") {
+	if host == localhost || !strings.Contains(host, ".") {
 		return true
 	}
 

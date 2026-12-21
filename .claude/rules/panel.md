@@ -15,7 +15,8 @@ password, sessions, and the endpoints the web UI needs. It runs as its own proce
   platform's maintenance commands (`web/src/lib/platform.ts`), never hard-coded docker ones.
 - JSON only, under `/api/`. Errors are `{"error": "<stable_code>", "message": "<English text>"}`; the UI
   branches on `error`, never on `message`, and shows its own Ukrainian text.
-- Every new endpoint goes inside the `requireSession` group unless it is part of logging in.
+- Every new endpoint goes inside the `requireSession` group unless it is part of logging in (`/api/login`,
+  `/api/login/passkey/begin`, `/api/login/passkey`).
 - `checkHost` (`hosts.go`) wraps every route but `/healthz`: keep new routes behind it.
 - `/mcp` (`mcp.go`) is the one door without a session: an access token from `tokens.go` (bearer), wrong
   tokens throttled by their own `LoginLimiter`, 404 while no token exists. Its tools call `Ops`, like the
@@ -44,7 +45,9 @@ password, sessions, and the endpoints the web UI needs. It runs as its own proce
   `panel/settings.yml` (format and paths: `spikehog/blockyconf`), checked first with Blocky's own loader
   (`loadBlockyConfig`); custom upstreams must answer a test query first (`upstream_probe.go`: miekg/dns,
   not Blocky's `resolver` package, which doubles the panel's memory). `spikehog-dns` restarts Blocky with
-  them. Never make the panel restart Blocky
+  them. Local names are `customDNS.mapping` there (`localnames.go`: private addresses, one of the
+  suffixes `checkHost` and the CA already trust); a save also reissues the HTTPS certificate. Never make
+  the panel restart Blocky
   itself (no docker socket). `GET /api/lists` reads its denylist groups;
   a list refresh (`POST /api/lists/refresh`) runs in the background, one at a time, since Blocky answers
   only when every download is done.
@@ -52,8 +55,23 @@ password, sessions, and the endpoints the web UI needs. It runs as its own proce
 ## Data and secrets
 
 - Panel state lives in `Config.PanelDir()` (`auth.json`, `tokens.json`, `rules.json`, `devices.json`,
-  `settings.yml`, `preferences.json` — the panel's own choices, which restart nothing; `setup-code` while
-  no password is set), written with `writeFileAtomic` (fsynced) and mode `0600`.
+  `settings.yml`, `preferences.json` — the panel's own choices, which restart nothing; `notify.json` — the
+  notification channels, whose secrets no answer, log or backup carries; `anomalies.json` — the findings
+  of the anomaly passes and their mutes; `report.json` — when the weekly report last went out (`report.go`);
+  `update-request` — the release `spikehog-update` is asked to install (`update.go`, native installs only;
+  root reads it, so it holds one `X.Y.Z` and nothing else); `setup-code` while no password is set), written with `writeFileAtomic` (fsynced) and mode `0600`.
+- `tls/` holds the panel's own CA and certificate (`tlscert.go`). The CA key is a secret: never in a
+  backup, an answer or a log; only its certificate (`GET /api/tls/ca.crt`, with a session) and its
+  fingerprint leave the machine. Its name constraints keep it to local names and private addresses.
+- The release check (`update.go`) is one request a day to the project's GitHub releases, without
+  credentials or anything about the install; `updateCheckOff` in `preferences.json` stops it. The panel reads
+  the updater's outcome from `<InstallDir>/update/status.json` (root's) and checks every field it shows.
+- Cookies are `Secure` on a TLS request. "HTTPS only" and HSTS (`preferences.json`) can be turned on only
+  over TLS, and the redirect (`https.go`) works only while the HTTPS server serves; `allow-http` undoes them.
+- Passkeys (`passkeys.go`, `passkeys.json`): public keys only, each tied to the host name it was made on
+  (the WebAuthn relying party is the request's own host, never an IP address; HTTPS or `localhost`). A passkey
+  login goes through `LoginLimiter` like a password; adding one asks for the password again; `reset-password`
+  deletes them; a backup does not carry them.
 - Access tokens for AI assistants (`tokens.go`) are stored as SHA-256 hashes; the secret is shown once,
   in the `POST /api/tokens` answer. `reset-password` revokes them all.
 - The password is a bcrypt hash; it is never logged, echoed or returned. Session tokens are stored as

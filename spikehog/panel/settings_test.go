@@ -8,6 +8,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/0xERR0R/blocky/config"
 	"github.com/0xERR0R/blocky/spikehog/blockyconf"
+	"github.com/0xERR0R/blocky/spikehog/rulefile"
 )
 
 func (h *harness) settingsPaths() blockyconf.Paths {
@@ -55,6 +57,7 @@ func TestSettingsNeedSession(t *testing.T) {
 		{http.MethodPut, "/api/settings", `{"blockType":"nxDomain"}`},
 		{http.MethodGet, "/api/system", ""},
 		{http.MethodGet, "/api/check", ""},
+		{http.MethodGet, "/api/check/browser?token=0123456789abcdef", ""},
 	} {
 		res, _ := h.do(req.method, req.path, req.body)
 		expectStatus(t, res, http.StatusUnauthorized)
@@ -455,5 +458,87 @@ func TestSettingsReadsDoNotWriteToDisk(t *testing.T) {
 
 	if _, body := h.do(http.MethodGet, "/api/settings", ""); body["blockType"] != blockTypeNXDomain {
 		t.Fatalf("after settings.yml changed: blockType = %v", body["blockType"])
+	}
+}
+
+func TestBlockBypassAddsTheDoHGroupForEveryoneAndTakesItOut(t *testing.T) {
+	h := loggedIn(t)
+	h.withShippedConfig()
+
+	_, body := h.do(http.MethodGet, "/api/settings", "")
+	if body["bypassAvailable"] != true || body["blockBypass"] != false {
+		t.Fatalf("shipped config: available %v, on %v; want available and off", body["bypassAvailable"], body["blockBypass"])
+	}
+
+	res, body := h.do(http.MethodPut, "/api/settings", `{"blockBypass":true}`)
+	expectStatus(t, res, http.StatusOK)
+	if body["blockBypass"] != true {
+		t.Fatalf("after switching on: %v", body["blockBypass"])
+	}
+
+	saved, _ := blockyconf.ReadSettings(h.settingsPaths())
+	st, err := blockyconf.ParseSettings(saved)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(st.DefaultGroups, []string{"ads", "threats", "mine", "doh"}) {
+		t.Errorf("default groups = %v, want config.yml's plus doh", st.DefaultGroups)
+	}
+
+	res, body = h.do(http.MethodPut, "/api/settings", `{"blockBypass":false}`)
+	expectStatus(t, res, http.StatusOK)
+	if body["blockBypass"] != false {
+		t.Errorf("after switching off: %v", body["blockBypass"])
+	}
+}
+
+func TestBlockBypassIsRefusedWithAConfigWithoutTheDoHGroup(t *testing.T) {
+	h := loggedIn(t)
+
+	old := strings.ReplaceAll(string(shippedConfig(t)), "\n      - doh\n", "\n")
+	old = strings.Replace(old, "    doh:\n", "    unused:\n", 1)
+	if err := os.WriteFile(filepath.Join(h.cfg.ConfigDir, "config.yml"), []byte(old), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, body := h.do(http.MethodGet, "/api/settings", ""); body["bypassAvailable"] != false {
+		t.Fatalf("bypassAvailable = %v, want false", body["bypassAvailable"])
+	}
+
+	res, body := h.do(http.MethodPut, "/api/settings", `{"blockBypass":true}`)
+	expectStatus(t, res, http.StatusUnprocessableEntity)
+	if body["error"] != codeBadSettings {
+		t.Errorf("error = %v", body["error"])
+	}
+}
+
+func TestBrowserCheckFindsTheProbeOfThisToken(t *testing.T) {
+	h := loggedIn(t)
+
+	writeBlockyLog(t, h.cfg.QueryLogPath(), time.Now(), []logRow{
+		{ago: time.Second, zone: time.UTC, client: "127.0.0.1", domain: "0123456789abcdef." + rulefile.BrowserCheckDomain,
+			respType: "SPECIAL"},
+		// the helper waits for rows the journal shows, and the probe is not one
+		{ago: time.Second, zone: time.UTC, client: "127.0.0.1", domain: "example.com", respType: "RESOLVED"},
+	})
+
+	for token, want := range map[string]bool{"0123456789abcdef": true, "fedcba9876543210": false} {
+		res, body := h.do(http.MethodGet, "/api/check/browser?token="+token, "")
+		expectStatus(t, res, http.StatusOK)
+		if body["seen"] != want {
+			t.Errorf("token %s: seen = %v, want %v", token, body["seen"], want)
+		}
+	}
+}
+
+func TestBrowserCheckTakesOnlyAHexToken(t *testing.T) {
+	h := loggedIn(t)
+
+	for _, token := range []string{"", "short", "0123456789ABCDEF", "0123456789abcdef%25", "0123456789abcdef.evil"} {
+		res, body := h.do(http.MethodGet, "/api/check/browser?token="+token, "")
+		expectStatus(t, res, http.StatusUnprocessableEntity)
+		if body["error"] != "bad_token" {
+			t.Errorf("token %q: error = %v", token, body["error"])
+		}
 	}
 }

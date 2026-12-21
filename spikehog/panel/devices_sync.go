@@ -2,6 +2,7 @@ package panel
 
 import (
 	"context"
+	"sync"
 	"time"
 )
 
@@ -10,8 +11,17 @@ import (
 const deviceSyncEvery = time.Minute
 
 // RunBackground keeps the devices and Blocky's profile file in step with the query log: once at the start,
-// then every deviceSyncEvery, until ctx ends. Errors are logged; the next round tries again.
+// then every deviceSyncEvery, until ctx ends; and it watches the DNS server (watchDNS). Errors are logged;
+// the next round tries again.
 func (o *Ops) RunBackground(ctx context.Context) {
+	var wg sync.WaitGroup
+	defer wg.Wait()
+
+	wg.Go(func() { o.watchDNS(ctx) })
+	wg.Go(func() { o.watchAnomalies(ctx) })
+	wg.Go(func() { o.watchReport(ctx) })
+	wg.Go(func() { o.watchUpdates(ctx) })
+
 	ticker := time.NewTicker(deviceSyncEvery)
 	defer ticker.Stop()
 
@@ -43,16 +53,28 @@ func (o *Ops) syncDevices(ctx context.Context) {
 	}
 
 	sightings := make([]Sighting, 0, len(activity))
+	hostnames := make(map[string]string, len(activity))
+
 	for _, a := range activity {
 		sightings = append(sightings, Sighting{IP: a.IP, MAC: macs[a.IP], First: a.First, Last: a.LastSeen})
+		hostnames[a.IP] = a.Hostname
 	}
+
+	before := o.deviceIDs()
 
 	if err := o.devices.Observe(sightings); err != nil {
 		o.log.Error("Ops.syncDevices: saving devices failed", "error", err)
 	}
 
+	o.notifyNewDevices(ctx, before, hostnames)
+	o.notifyThreats(ctx)
+
 	if _, err := o.syncProfiles(); err != nil {
 		o.log.Error("Ops.syncDevices: writing profiles failed", "error", err)
+	}
+
+	if _, err := o.syncCategories(); err != nil {
+		o.log.Error("Ops.syncDevices: giving the DNS server the categories failed", "error", err)
 	}
 }
 
@@ -63,5 +85,5 @@ func (o *Ops) syncProfiles() (bool, error) {
 	o.profilesMu.Lock()
 	defer o.profilesMu.Unlock()
 
-	return o.rules.SetProfiles(o.devices.ProfileEntries())
+	return o.rules.SetProfiles(o.devices.Profiles())
 }

@@ -3,6 +3,7 @@ import type { ComponentChildren } from 'preact';
 import type { LucideIcon } from 'lucide-preact';
 import { useState } from 'preact/hooks';
 
+import { getAnomalies } from '../../api/anomalies';
 import { ApiError } from '../../api/client';
 import { getDevices } from '../../api/devices';
 import type { Device } from '../../api/devices';
@@ -19,11 +20,13 @@ import { useLoad } from '../../lib/useLoad';
 import type { Load } from '../../lib/useLoad';
 import { PauseMenu } from '../../shell/PauseMenu';
 import { Alert } from '../../ui/Alert';
+import { AnomalyList } from '../../ui/Anomalies';
 import { DeviceIcon, deviceTitle } from '../../ui/DeviceIcon';
 import { errorText } from '../../ui/errors';
 import { LoadError, PageHeader, Skeleton } from '../../ui/Page';
 import { applyRule } from '../../ui/ruleActions';
 import { ActivityChart } from './ActivityChart';
+import { WeekCard } from './WeekCard';
 
 /** The overview refreshes itself this often; Blocky's statistics move by the minute. */
 const pollMs = 60_000;
@@ -35,12 +38,25 @@ export function Overview() {
   const [counts] = useLoad(() => getQueryCounts(lastDay), pollMs);
   const [devices] = useLoad(getDevices, pollMs);
   const [lists] = useLoad(getLists);
+  const [anomalies, reloadAnomalies] = useLoad(getAnomalies, pollMs);
 
   return (
     <>
       <PageHeader title="Огляд" subtitle="Домашня мережа · останні 24 години">
         <PauseMenu />
       </PageHeader>
+
+      {anomalies.kind === 'ok' && anomalies.data.items.length > 0 && (
+        <section class="card panel-card" aria-labelledby="anomalies-title">
+          <div class="card-head">
+            <div>
+              <h2 id="anomalies-title">Підозріла активність</h2>
+              <p>Пристрої, що поводилися незвично за останній тиждень. Це підказка, а не вирок.</p>
+            </div>
+          </div>
+          <AnomalyList data={anomalies.data} onChanged={reloadAnomalies} showDevice />
+        </section>
+      )}
 
       {/* the counters come from the query log, which outlives a restart; Blocky's statistics start over */}
       <div class="stat-grid">
@@ -142,6 +158,8 @@ export function Overview() {
           )}
         </section>
       </div>
+
+      <WeekCard />
     </>
   );
 }

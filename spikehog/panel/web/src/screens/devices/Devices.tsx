@@ -1,19 +1,26 @@
 import { ChevronDown, ChevronRight, Lock, Pencil, Search, ShieldCheck, Wifi } from 'lucide-preact';
 import { useState } from 'preact/hooks';
 
+import { getAnomalies } from '../../api/anomalies';
+import type { Anomalies } from '../../api/anomalies';
 import { deviceKinds, getDevices, maxDeviceName, updateDevice } from '../../api/devices';
-import type { Device, DeviceChange, DeviceKind, Profile } from '../../api/devices';
+import type { Device, DeviceChange, DeviceKind, DeviceList, Profile } from '../../api/devices';
 import { ago, num, percent } from '../../lib/format';
 import { plural } from '../../lib/plural';
 import { navigate } from '../../lib/router';
 import { useLoad } from '../../lib/useLoad';
 import { Alert } from '../../ui/Alert';
+import { AnomalyList } from '../../ui/Anomalies';
 import { DeviceIcon, deviceTitle, kindTitles } from '../../ui/DeviceIcon';
 import { errorText } from '../../ui/errors';
 import { LoadError, PageHeader, Skeleton } from '../../ui/Page';
 import { Segmented } from '../../ui/Segmented';
 import { showToast } from '../../ui/toast';
+import { DeviceCategories } from './DeviceCategories';
+import { DeviceIoTRow } from './DeviceIoT';
+import { DeviceScheduleRow } from './DeviceSchedule';
 import { DevicesTransfer } from './DevicesTransfer';
+import { approve, QuarantineBar, QuarantineRow } from './Quarantine';
 
 /** Devices come and go; the screen follows them this often. */
 const pollMs = 30_000;
@@ -31,6 +38,8 @@ const sortLabels: Readonly<Record<Sort, string>> = {
 
 const kidsHint =
   'Дитячий: блокує вміст 18+ і вмикає безпечний пошук Google, YouTube, Bing і DuckDuckGo. Вимкніть на пристрої «Приватний DNS», інакше він обходить spikehog.';
+const iotHint =
+  'IoT: тиждень spikehog записує, куди ходить пристрій, і пропонує список. Після вашого перегляду пристрій отримуватиме лише ці домени.';
 const noKidsGroups =
   'У вашому config.yml немає групи для дитячих пристроїв — зараз діє лише безпечний пошук. Додайте spikehog-kids у clientGroupsBlock.';
 
@@ -53,6 +62,7 @@ async function save(d: Device, change: DeviceChange, done: string): Promise<bool
 
 export function Devices() {
   const [state, reload] = useLoad(getDevices, pollMs);
+  const [anomalies, reloadAnomalies] = useLoad(getAnomalies, pollMs);
   const [tab, setTab] = useState<Tab>('all');
   const [sort, setSort] = useState<Sort>('queries');
   const [search, setSearch] = useState('');
@@ -76,7 +86,7 @@ export function Devices() {
     );
   }
 
-  const { devices, counts, kidsGroups } = state.data;
+  const { devices, counts, kidsGroups, clock, quarantine } = state.data;
   const newcomer = devices.find((d) => d.new && !later.has(d.id));
   const q = search.trim().toLowerCase();
   const shown = devices
@@ -111,6 +121,8 @@ export function Devices() {
       )}
 
       {kidsGroups.length === 0 && devices.some((d) => d.profile === 'kids') && <Alert tone="info">{noKidsGroups}</Alert>}
+
+      <QuarantineBar mode={quarantine} onSaved={reload} />
 
       <div class="filters">
         <Segmented
@@ -169,7 +181,14 @@ export function Devices() {
       ) : (
         <ul class="device-grid">
           {shown.map((d) => (
-            <DeviceCard key={d.id} device={d} onSaved={reload} />
+            <DeviceCard
+              key={d.id}
+              device={d}
+              clock={clock}
+              onSaved={reload}
+              anomalies={anomalies.kind === 'ok' ? anomaliesOf(anomalies.data, d) : null}
+              onAnomaliesChanged={reloadAnomalies}
+            />
           ))}
         </ul>
       )}
@@ -199,10 +218,12 @@ function NewDeviceBanner({ device, onSaved, onLater }: { readonly device: Device
         <Wifi size={18} />
       </span>
       <div class="banner-text">
-        <strong>У мережі новий пристрій</strong>
+        <strong>{device.quarantined ? 'Новий пристрій у карантині' : 'У мережі новий пристрій'}</strong>
         <p class="muted">
           {device.hostname === null ? device.ip : `${device.hostname} · ${device.ip}`} · підключився {ago(device.firstSeen, Date.now())}.
-          Дайте йому назву, щоб журнал був зрозумілим.
+          {device.quarantined
+            ? ' Якщо ви знаєте цей пристрій, дозвольте його або дайте назву. Телефон, що змінює MAC-адресу, теж потрапляє сюди знову.'
+            : ' Дайте йому назву, щоб журнал був зрозумілим.'}
         </p>
       </div>
       <label class="input banner-input">
@@ -219,6 +240,24 @@ function NewDeviceBanner({ device, onSaved, onLater }: { readonly device: Device
       <button type="submit" class="button button-primary" disabled={busy || name.trim() === ''}>
         Зберегти
       </button>
+      {device.quarantined && (
+        <button
+          type="button"
+          class="button button-secondary"
+          disabled={busy}
+          onClick={() => {
+            setBusy(true);
+            void approve(device).then((ok) => {
+              setBusy(false);
+              if (ok) {
+                onSaved();
+              }
+            });
+          }}
+        >
+          Дозволити
+        </button>
+      )}
       <button type="button" class="button button-ghost" onClick={onLater}>
         Пізніше
       </button>
@@ -232,14 +271,30 @@ function shortMAC(mac: string): string {
   return parts.length === 6 ? `${parts.slice(0, 3).join(':')}:…:${parts[5] ?? ''}` : mac;
 }
 
-function DeviceCard({ device: d, onSaved }: { readonly device: Device; readonly onSaved: () => void }) {
+type CardProps = {
+  readonly device: Device;
+  readonly clock: DeviceList['clock'];
+  readonly onSaved: () => void;
+  /** The device's findings; null when it has none or they could not be read. */
+  readonly anomalies: Anomalies | null;
+  readonly onAnomaliesChanged: () => void;
+};
+
+/** A device's findings: by its id, or by its address when the pass knew no device there. */
+function anomaliesOf(all: Anomalies, d: Device): Anomalies | null {
+  const items = all.items.filter((a) => (a.device === null ? d.addresses.includes(a.ip) : a.device === d.id));
+
+  return items.length === 0 ? null : { items, muted: all.muted };
+}
+
+function DeviceCard({ device: d, clock, onSaved, anomalies, onAnomaliesChanged }: CardProps) {
   const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState(false);
   const share = d.queriesDay === 0 ? 0 : d.blockedDay / d.queriesDay;
 
   const setProfile = async (profile: Profile) => {
     setBusy(true);
-    const done = profile === 'kids' ? kidsHint : `«${deviceTitle(d)}»: профіль «Стандартний».`;
+    const done = profile === 'kids' ? kidsHint : profile === 'iot' ? iotHint : `«${deviceTitle(d)}»: профіль «Стандартний».`;
     if (await save(d, { profile }, done)) {
       onSaved();
     }
@@ -293,6 +348,11 @@ function DeviceCard({ device: d, onSaved }: { readonly device: Device; readonly 
           <strong class={share >= highBlockedShare ? 'text-blocked' : undefined}>{percent(d.blockedDay, d.queriesDay)}</strong>
         </div>
       </div>
+      {d.profile === 'kids' && <DeviceScheduleRow device={d} clock={clock} onSaved={onSaved} />}
+      {d.profile === 'kids' && <DeviceCategories device={d} onSaved={onSaved} />}
+      {d.profile === 'iot' && <DeviceIoTRow device={d} onSaved={onSaved} />}
+      {d.quarantined && <QuarantineRow device={d} onSaved={onSaved} />}
+      {anomalies !== null && <AnomalyList data={anomalies} onChanged={onAnomaliesChanged} showDevice={false} />}
       <div class="device-foot">
         <label class={d.profile === 'kids' ? 'select select-small profile-kids' : 'select select-small'}>
           {d.profile === 'kids' ? <Lock size={14} aria-hidden="true" /> : <ShieldCheck size={14} aria-hidden="true" />}
@@ -301,11 +361,13 @@ function DeviceCard({ device: d, onSaved }: { readonly device: Device; readonly 
             value={d.profile}
             disabled={busy}
             onChange={(e) => {
-              void setProfile(e.currentTarget.value === 'kids' ? 'kids' : 'standard');
+              const v = e.currentTarget.value;
+              void setProfile(v === 'kids' || v === 'iot' ? v : 'standard');
             }}
           >
             <option value="standard">Профіль: Стандартний</option>
             <option value="kids">Профіль: Дитячий</option>
+            <option value="iot">Профіль: IoT, лише дозволене</option>
           </select>
           <ChevronDown size={14} aria-hidden="true" />
         </label>

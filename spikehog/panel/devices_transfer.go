@@ -107,6 +107,11 @@ func (s *Server) handleImportDevices(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// the background sync tries again within a minute; the devices are restored either way
+	if _, err := s.syncCategories(); err != nil {
+		s.log.Error("Server.handleImportDevices: giving the DNS server the categories failed", "error", err)
+	}
+
 	s.log.Info("devices imported", "added", added, "updated", len(in.Devices)-added, "client", clientAddr(r))
 	writeJSON(w, http.StatusOK, deviceImportResult{Added: added, Updated: len(in.Devices) - added})
 }

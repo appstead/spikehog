@@ -6,7 +6,7 @@ import { maxBackupBytes, backupURL, restoreBackup, summarizeBackup } from '../..
 import type { BackupSummary } from '../../api/backup';
 import { ApiError, optionalNumber } from '../../api/client';
 import type { ErrorCode } from '../../api/client';
-import { getPreferences, setPreferences } from '../../api/preferences';
+import { changePreferences, getPreferences } from '../../api/preferences';
 import { clearQueries } from '../../api/queries';
 import { changePassword, getSession } from '../../api/session';
 import { changeSettings, getSettings, maxCustomServers } from '../../api/settings';
@@ -26,8 +26,14 @@ import { errorText } from '../../ui/errors';
 import { LoadError, PageHeader, Skeleton } from '../../ui/Page';
 import { PasswordField } from '../../ui/PasswordField';
 import { Segmented } from '../../ui/Segmented';
+import { SettingRow, Toggle } from '../../ui/SettingRow';
 import { showToast } from '../../ui/toast';
 import { AssistantsCard } from './AssistantsCard';
+import { HttpsCard } from './HttpsCard';
+import { LocalNamesCard } from './LocalNamesCard';
+import { NotificationsCard } from './NotificationsCard';
+import { PasskeysCard } from './PasskeysCard';
+import { UpdateCard } from './UpdateCard';
 
 /** While the DNS server restarts with new settings the screen asks this often. */
 const applyPollMs = 1500;
@@ -45,6 +51,8 @@ const settingsProblems: Partial<Record<ErrorCode, string>> = {
   bad_upstream:
     'Не вдалося прочитати адресу сервера. Приклади: 1.1.1.1, https://dns.example/dns-query, tcp-tls:dns.example:853.',
   bad_settings: 'DNS-сервер не зможе працювати з такими налаштуваннями.',
+  bad_local_name:
+    'Ім’я не підходить: потрібна адреса з домашньої мережі (192.168.x.x, 10.x.x.x, 172.16–31.x.x, fd…) і ім’я з латинських літер, цифр і дефісів.',
 };
 
 function settingsErrorText(err: unknown): string {
@@ -100,6 +108,7 @@ export function Settings() {
         <>
           <ProviderCard settings={state.data} busy={busy} save={save} />
           <BlockingCard settings={state.data} busy={busy} save={save} />
+          <LocalNamesCard settings={state.data} busy={busy} save={save} />
         </>
       );
       break;
@@ -107,20 +116,24 @@ export function Settings() {
 
   return (
     <>
-      <PageHeader title="Налаштування" subtitle="DNS-сервер, блокування, журнал, доступ до панелі й AI-асистенти" />
+      <PageHeader title="Налаштування" subtitle="DNS-сервер, блокування, журнал, сповіщення, доступ до панелі й AI-асистенти" />
       {apply !== null && <ApplyNotice state={apply} />}
       {/* a restore changes what every card shows: a new key loads them all again */}
       <div class="settings-grid" key={generation}>
         <div class="settings-column">{dnsCards}</div>
         <div class="settings-column">
           {state.kind === 'ok' && <JournalCard settings={state.data} busy={busy} save={save} onCleared={reload} />}
+          <NotificationsCard />
           <PasswordCard />
+          <PasskeysCard />
+          <HttpsCard />
           <SystemCard
             onRestored={() => {
               setGeneration((g) => g + 1);
               reload();
             }}
           />
+          <UpdateCard />
         </div>
       </div>
       <div class="settings-wide">
@@ -164,18 +177,6 @@ type CardProps = {
   readonly busy: boolean;
   readonly save: (change: SettingsChange) => Promise<boolean>;
 };
-
-function SettingRow({ title, text, children }: { readonly title: string; readonly text: string; readonly children: ComponentChildren }) {
-  return (
-    <div class="setting-row">
-      <div>
-        <p class="setting-title">{title}</p>
-        <p class="setting-text">{text}</p>
-      </div>
-      <div class="setting-control">{children}</div>
-    </div>
-  );
-}
 
 function ProviderCard({ settings, busy, save }: CardProps) {
   const [custom, setCustom] = useState(settings.provider === 'custom');
@@ -315,25 +316,58 @@ function BlockingCard({ settings, busy, save }: CardProps) {
           onChange={(on) => void save({ prefetching: on })}
         />
       </SettingRow>
+      <BypassRow settings={settings} busy={busy} save={save} />
+      <NRDRow settings={settings} busy={busy} save={save} />
     </section>
   );
 }
 
-function Toggle(props: { readonly label: string; readonly on: boolean; readonly disabled: boolean; readonly onChange: (on: boolean) => void }) {
+function BypassRow({ settings, busy, save }: CardProps) {
+  const text = settings.bypassAvailable
+    ? 'Не дає пристроям ходити повз spikehog через зашифрований DNS (DoH, DoT). На дитячих пристроях — завжди. Може зламати робочий VPN.'
+    : 'У вашому config.yml немає списку doh. Його додає повторний запуск інсталятора.';
+
   return (
-    <button
-      type="button"
-      role="switch"
-      class="switch"
-      aria-checked={props.on}
-      aria-label={props.label}
-      disabled={props.disabled}
-      onClick={() => {
-        props.onChange(!props.on);
-      }}
-    >
-      <span class="switch-thumb" />
-    </button>
+    <>
+      <SettingRow title="Блокувати обхід DNS для всіх" text={text}>
+        <Toggle
+          label="Блокувати обхід DNS для всіх"
+          on={settings.blockBypass}
+          disabled={busy || (!settings.bypassAvailable && !settings.blockBypass)}
+          onChange={(on) => void save({ blockBypass: on })}
+        />
+      </SettingRow>
+      <p class="setting-text">
+        Пристрій із DNS-сервером, прописаним вручну (наприклад, 8.8.8.8), DNS не зупинить. Це робить роутер: правило, що
+        блокує вихідні з’єднання на порти 53 і 853 для всіх, крім spikehog.
+      </p>
+    </>
+  );
+}
+
+function NRDRow({ settings, busy, save }: CardProps) {
+  const text =
+    settings.nrd === 'custom'
+      ? 'Список нових доменів задано у вашому config.yml.'
+      : 'Фішинг і шкідливе ПЗ часто живуть на доменах, зареєстрованих кілька днів тому. «Підозрілі» — лише схожі на згенеровані імена, легкий список. «Усі» — кожен домен за тиждень: ловить більше, але +40–70 МБ пам’яті й іноді блокує новий справжній сайт.';
+
+  return (
+    <SettingRow title="Блокувати нові домени" text={text}>
+      <Segmented
+        label="Блокувати нові домени"
+        value={settings.nrd}
+        options={[
+          { value: 'off', label: 'Ні' },
+          { value: 'generated', label: 'Підозрілі' },
+          { value: 'all', label: 'Усі' },
+        ]}
+        onChange={(v) => {
+          if (!busy && v !== 'custom' && v !== settings.nrd) {
+            void save({ nrd: v });
+          }
+        }}
+      />
+    </SettingRow>
   );
 }
 
@@ -427,7 +461,7 @@ function HideAddressesRow() {
   const change = async (hideAddresses: boolean) => {
     setBusy(true);
     try {
-      replace(await setPreferences({ hideAddresses }));
+      replace(await changePreferences({ hideAddresses }));
     } catch (err) {
       showToast({ tone: 'error', text: errorText(err) });
     } finally {

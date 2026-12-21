@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { App } from '../app';
 import { fakeApi, session } from './fakeApi';
-import { blockedEntry, checkBody, devicesBody, listsBody, ok, overviewRoutes, settingsBody, systemBody } from './fixtures';
+import { blockedEntry, checkBody, devicesBody, listsBody, notificationsBody, ok, overviewRoutes, settingsBody, systemBody, updateBody } from './fixtures';
 
 afterEach(() => {
   cleanup();
@@ -22,9 +22,15 @@ const routes = () => ({
   'GET /api/rules': ok({ rules: [{ domain: 'ads.example', action: 'block', source: 'panel', addedAt: '2026-12-14T10:00:00Z' }], applying: false }),
   'GET /api/settings': ok(settingsBody()),
   'GET /api/system': ok(systemBody),
+  'GET /api/update': ok(updateBody()),
   'GET /api/check': ok(checkBody()),
-  'GET /api/preferences': ok({ hideAddresses: false }),
+  'GET /api/preferences': ok({ hideAddresses: false, httpsOnly: false, hsts: false, updateCheckOff: false }),
+  'GET /api/notifications': ok(notificationsBody({ ntfy: { server: 'ntfy.sh' } })),
   'GET /api/tokens': ok({ tokens: [{ id: 't1', name: 'Claude Code', scope: 'read', createdAt: '2026-12-14T10:00:00Z' }] }),
+  'GET /api/passkeys': ok({
+    items: [{ id: 'k1', name: 'iPhone', host: 'nas.local', createdAt: '2026-12-14T10:00:00Z' }],
+    here: { host: 'localhost', available: true },
+  }),
 });
 
 /** axe's rules that need a layout jsdom lacks (contrast is checked on the tokens instead). */

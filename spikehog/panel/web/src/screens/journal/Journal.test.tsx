@@ -44,7 +44,7 @@ const routes = () => ({
   'GET /api/queries': ok({ items: [blockedEntry, allowedEntry], nextCursor: '41' }),
   'GET /api/queries/counts': ok({ all: 120, blocked: 30, threats: 2, allowed: 90 }),
   'GET /api/devices': ok(devicesBody()),
-  'GET /api/preferences': ok({ hideAddresses: false }),
+  'GET /api/preferences': ok({ hideAddresses: false, httpsOnly: false, hsts: false, updateCheckOff: false }),
 });
 
 const page = () =>
@@ -73,7 +73,7 @@ describe('Journal', () => {
       ...routes(),
       'GET /api/devices': ok(devicesBody({ devices: [] })),
       'GET /api/queries': ok({ items: [blockedEntry, { ...allowedEntry, clientName: allowedEntry.clientIp }], nextCursor: null }),
-      'GET /api/preferences': ok({ hideAddresses: true }),
+      'GET /api/preferences': ok({ hideAddresses: true, httpsOnly: false, hsts: false, updateCheckOff: false }),
     });
     page();
 
@@ -103,6 +103,54 @@ describe('Journal', () => {
     expect(await screen.findByText(/Розблоковано\. На пристроях запрацює протягом 1 хвилину/)).toBeTruthy();
     expect(calls.find((c) => c.key === 'POST /api/rules')?.body).toEqual({ domain: blockedEntry.domain, action: 'allow' });
     expect(screen.getByRole('button', { name: 'Скасувати' })).toBeTruthy();
+  });
+
+  it('allows a name an iot device was refused for that device alone', async () => {
+    const iotBlock = {
+      ...blockedEntry, domain: 'firmware.samsung.com', reason: 'BLOCKED (iot: firmware.samsung.com)',
+      blockedBy: [{ list: 'iot', rule: 'firmware.samsung.com' }],
+    };
+    const calls = fakeApi({
+      ...routes(),
+      'GET /api/queries': ok({ items: [iotBlock], nextCursor: null }),
+      'POST /api/iot/allow': ok({ id: 'a1b2c3d4e5f6', domain: iotBlock.domain, applied: true }),
+    });
+    page();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'firmware.samsung.com' }));
+    expect(screen.getByText(/має профіль IoT/)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Дозволити для всіх пристроїв' })).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Дозволити для цього пристрою' }));
+
+    expect(await screen.findByText(/firmware\.samsung\.com додано до списку/)).toBeTruthy();
+    expect(calls.find((c) => c.key === 'POST /api/iot/allow')?.body).toEqual({
+      client: iotBlock.clientIp, domain: iotBlock.domain,
+    });
+  });
+
+  it('names a newly registered domain and lets it be allowed for everyone', async () => {
+    const nrdBlock = {
+      ...blockedEntry, domain: 'brand-new-shop.com', reason: 'BLOCKED (nrd)',
+      blockedBy: [{ list: 'nrd', rule: 'brand-new-shop.com' }],
+    };
+    const calls = fakeApi({
+      ...routes(),
+      'GET /api/queries': ok({ items: [nrdBlock], nextCursor: null }),
+      'POST /api/rules': ok({ domain: nrdBlock.domain, action: 'allow', applied: true }),
+    });
+    page();
+
+    expect(await screen.findByText('Заблоковано · новий домен')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'brand-new-shop.com' }));
+    expect(screen.getByText(/зареєстрували менше ніж тиждень тому/)).toBeTruthy();
+    expect(screen.getByText(/список «Нові домени»/)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Дозволити для всіх пристроїв' }));
+
+    await vi.waitFor(() => {
+      expect(calls.find((c) => c.key === 'POST /api/rules')?.body).toEqual({ domain: nrdBlock.domain, action: 'allow' });
+    });
   });
 
   it('holds the list still while a row is open', async () => {

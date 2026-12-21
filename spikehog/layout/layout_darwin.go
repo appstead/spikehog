@@ -7,4 +7,6 @@ const (
 	DataDir = "/opt/spikehog/data"
 	// Platform tells the web UI which commands run spikehog's maintenance here.
 	Platform = "macos"
+	// InstallDir holds bin/ and the updater's state (update/): what spikehog-update replaces, as root.
+	InstallDir = "/opt/spikehog"
 )

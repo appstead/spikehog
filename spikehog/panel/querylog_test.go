@@ -9,12 +9,14 @@ import (
 	"reflect"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 	_ "time/tzdata" // Europe/Kyiv on machines without a zoneinfo database
 
 	"github.com/0xERR0R/blocky/config"
 	"github.com/0xERR0R/blocky/querylog"
+	"github.com/0xERR0R/blocky/spikehog/rulefile"
 )
 
 type logRow struct {
@@ -30,6 +32,20 @@ type logRow struct {
 // and time format rather than a copy of them.
 func writeBlockyLog(tb testing.TB, path string, now time.Time, rows []logRow) {
 	tb.Helper()
+	writeBlockyLogNX(tb, path, now, rows, nil)
+}
+
+// writeBlockyLogNX is writeBlockyLog with NXDOMAIN answers for the domains in nx.
+func writeBlockyLogNX(tb testing.TB, path string, now time.Time, rows []logRow, nx map[string]bool) {
+	tb.Helper()
+
+	code := func(domain string) string {
+		if nx[domain] {
+			return "NXDOMAIN"
+		}
+
+		return "NOERROR"
+	}
 
 	reader, err := NewQueryLog(path)
 	if err != nil {
@@ -61,7 +77,7 @@ func writeBlockyLog(tb testing.TB, path string, now time.Time, rows []logRow) {
 			DurationMs:     3,
 			ResponseReason: r.reason,
 			ResponseType:   r.respType,
-			ResponseCode:   "NOERROR",
+			ResponseCode:   code(r.domain),
 			QuestionType:   "A",
 			QuestionName:   r.domain + ".",
 			Answer:         "A (1.2.3.4)",
@@ -71,7 +87,7 @@ func writeBlockyLog(tb testing.TB, path string, now time.Time, rows []logRow) {
 	// the writer connects in the background; wait until every row the panel shows is readable through it
 	shown := 0
 	for _, r := range rows {
-		if r.domain != checkDomain {
+		if r.domain != checkDomain && !strings.HasSuffix(r.domain, "."+rulefile.BrowserCheckDomain) {
 			shown++
 		}
 	}
@@ -429,6 +445,7 @@ func TestQueryLogLeavesOutThePanelsOwnCheck(t *testing.T) {
 		{3 * time.Minute, time.UTC, "127.0.0.1", checkDomain, "SPECIAL", "Special-Use Domain Name"},
 		{2 * time.Minute, time.UTC, "192.168.0.10", "example.org", "RESOLVED", "RESOLVED (upstream)"},
 		{time.Minute, time.UTC, "127.0.0.1", checkDomain, "SPECIAL", "Special-Use Domain Name"},
+		{time.Minute, time.UTC, "192.168.0.30", "0123456789abcdef." + rulefile.BrowserCheckDomain, "SPECIAL", "SPIKEHOG CHECK"},
 	})
 
 	q, err := NewQueryLog(path)
@@ -462,6 +479,33 @@ func TestQueryLogLeavesOutThePanelsOwnCheck(t *testing.T) {
 	}
 	if len(activity) != 1 || activity[0].IP != "192.168.0.10" {
 		t.Fatalf("activity: got %+v, want 192.168.0.10 alone", activity)
+	}
+}
+
+func TestQueryLogFindsARecentBrowserProbe(t *testing.T) {
+	now := time.Now()
+	path := filepath.Join(t.TempDir(), "querylog.db")
+	probe := "0123456789abcdef." + rulefile.BrowserCheckDomain
+
+	writeBlockyLog(t, path, now, []logRow{
+		{10 * time.Minute, time.UTC, "192.168.0.10", "old0123456789ab." + rulefile.BrowserCheckDomain, "SPECIAL", ""},
+		{time.Minute, time.UTC, "192.168.0.10", probe, "SPECIAL", "SPIKEHOG CHECK"},
+		{time.Minute, time.UTC, "192.168.0.10", "example.org", "RESOLVED", "RESOLVED (upstream)"},
+	})
+
+	q, err := NewQueryLog(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer q.Close()
+
+	since := now.Add(-5 * time.Minute)
+	for name, want := range map[string]bool{
+		probe: true, "old0123456789ab." + rulefile.BrowserCheckDomain: false, "ffff." + rulefile.BrowserCheckDomain: false,
+	} {
+		if got, err := q.Asked(t.Context(), name, since); err != nil || got != want {
+			t.Errorf("Asked(%s) = %v, %v; want %v", name, got, err, want)
+		}
 	}
 }
 

@@ -58,7 +58,7 @@ func testRules(t *testing.T) (*Rules, RulesPaths) {
 	dir := t.TempDir()
 	paths := RulesPathsFor(Config{DataDir: filepath.Join(dir, "data"), ConfigDir: filepath.Join(dir, "config")})
 
-	r, err := LoadRules(paths, nil)
+	r, err := LoadRules(paths, rulefile.ProfilesDoc{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -123,7 +123,7 @@ func TestRulesSurviveARestart(t *testing.T) {
 		}
 	}
 
-	again, err := LoadRules(paths, nil)
+	again, err := LoadRules(paths, rulefile.ProfilesDoc{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -153,7 +153,7 @@ func TestLoadRulesRewritesMissingOrEditedFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := LoadRules(paths, nil); err != nil {
+	if _, err := LoadRules(paths, rulefile.ProfilesDoc{}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -466,7 +466,7 @@ func TestAFailedRuleChangeLeavesNoTrace(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	again, err := LoadRules(paths, nil)
+	again, err := LoadRules(paths, rulefile.ProfilesDoc{})
 	if err != nil {
 		t.Fatal(err)
 	}

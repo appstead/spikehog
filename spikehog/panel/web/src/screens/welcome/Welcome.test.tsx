@@ -4,11 +4,12 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fakeApi } from '../../test/fakeApi';
 import { checkBody, devicesBody, ok, systemBody } from '../../test/fixtures';
 import { Toasts } from '../../ui/toast';
-import { Welcome } from './Welcome';
+import { probeGiveUpMs, probePollMs, Welcome } from './Welcome';
 
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  vi.useRealTimers();
 });
 
 const page = (onDone = () => undefined) =>
@@ -56,7 +57,12 @@ describe('Welcome', () => {
 
   it('checks that spikehog works and lists the devices already using it', async () => {
     const onDone = vi.fn();
-    fakeApi({ 'GET /api/system': ok(systemBody), 'GET /api/check': ok(checkBody()), 'GET /api/devices': ok(devicesBody()) });
+    fakeApi({
+      'GET /api/system': ok(systemBody),
+      'GET /api/check': ok(checkBody()),
+      'GET /api/devices': ok(devicesBody()),
+      'GET /api/check/browser': ok({ seen: true }),
+    });
     page(onDone);
 
     fireEvent.click(await screen.findByRole('button', { name: /Готово, перевірити/ }));
@@ -66,6 +72,7 @@ describe('Welcome', () => {
     expect(screen.getByText(/^1\s068\s531 домен$/)).toBeTruthy();
     expect(screen.getByText('Цей пристрій захищено')).toBeTruthy();
     expect(await screen.findByText('2 з 2 уже підключились')).toBeTruthy();
+    expect(await screen.findByText('Браузер користується spikehog', {}, { timeout: 3000 })).toBeTruthy();
     expect(screen.getByText('Планшет')).toBeTruthy();
     expect(screen.getByText('android-5f1c')).toBeTruthy();
 
@@ -88,5 +95,27 @@ describe('Welcome', () => {
     expect(await screen.findByText('spikehog не відповідає на DNS-запити')).toBeTruthy();
     expect(screen.getByText('Завантажуємо списки блокування…')).toBeTruthy();
     expect(screen.getByText(/від 192.168.0.9 ще не було запитів/)).toBeTruthy();
+    expect(screen.queryByText(/браузер/i)).toBeNull();
+  });
+
+  it('says when this browser goes around spikehog with DNS of its own', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const calls = fakeApi({
+      'GET /api/system': ok(systemBody),
+      'GET /api/check': ok(checkBody()),
+      'GET /api/devices': ok(devicesBody()),
+      'GET /api/check/browser': ok({ seen: false }),
+    });
+    page();
+
+    fireEvent.click(await screen.findByRole('button', { name: /Готово, перевірити/ }));
+    expect(await screen.findByText('Перевіряємо цей браузер…')).toBeTruthy();
+
+    await vi.advanceTimersByTimeAsync(probeGiveUpMs + probePollMs);
+
+    expect(await screen.findByText('Цей браузер обходить spikehog')).toBeTruthy();
+    const asked = calls.filter((c) => c.key.startsWith('GET /api/check/browser?token='));
+    expect(asked.length).toBeGreaterThan(1);
+    expect(new Set(asked.map((c) => c.key)).size).toBe(1);
   });
 });

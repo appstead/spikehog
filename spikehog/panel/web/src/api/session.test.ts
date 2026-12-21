@@ -15,6 +15,11 @@ describe('parseSession', () => {
       authenticated: true,
       minPasswordLength: 10,
       platform: 'macos',
+      https: null,
+    });
+    expect(parseSession({ authenticated: true, minPasswordLength: 10, platform: 'docker', https: { port: 8443, fingerprint: 'AB:CD' } }).https).toEqual({
+      port: 8443,
+      fingerprint: 'AB:CD',
     });
     expect(() => parseSession({ authenticated: 'yes', minPasswordLength: 10, platform: 'docker' })).toThrow(ApiError);
     expect(parseSession({ authenticated: true, minPasswordLength: 10, platform: 'linux' }).platform).toBe('linux');

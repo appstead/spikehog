@@ -77,7 +77,7 @@ type removeRuleInput struct {
 type updateDeviceInput struct {
 	ID      string  `json:"id"                jsonschema:"the device's id from list_devices"`
 	Name    *string `json:"name,omitempty"    jsonschema:"up to 40 characters; empty clears it; omit to keep it"`
-	Profile string  `json:"profile,omitempty" jsonschema:"standard or kids; omit to keep it"`
+	Profile string  `json:"profile,omitempty" jsonschema:"standard, kids or iot; omit to keep it"`
 }
 
 // settingsInput is settingsChange with descriptions for the assistant; the fields must stay the same.
@@ -89,6 +89,11 @@ type settingsInput struct {
 	Rebinding        *bool    `json:"rebinding,omitempty"        jsonschema:"protection from DNS rebinding"`
 	Prefetching      *bool    `json:"prefetching,omitempty"      jsonschema:"prefetch popular names into the cache"`
 	LogRetentionDays *int     `json:"logRetentionDays,omitempty" jsonschema:"how many days the journal keeps, 1 to 365"`
+	BlockBypass      *bool    `json:"blockBypass,omitempty"      jsonschema:"block encrypted DNS servers for all devices"`
+	NRD              *string  `json:"nrd,omitempty"              jsonschema:"block new domains: off, generated, all"`
+
+	LocalNames  *[]LocalName `json:"localNames,omitempty"  jsonschema:"all local names: label + private IP"`
+	LocalSuffix *string      `json:"localSuffix,omitempty" jsonschema:"local names' suffix: lan, home.arpa or internal"`
 }
 
 func (s *Server) addMCPManageTools(srv *mcp.Server) {
@@ -177,8 +182,9 @@ func (s *Server) addRuleTools(srv *mcp.Server) {
 func (s *Server) addConfigTools(srv *mcp.Server) {
 	mcp.AddTool(srv, &mcp.Tool{
 		Name: "update_device",
-		Description: "Name a device, or give it the kids profile (adult sites blocked, safe search) or the " +
-			"standard one." + manageNote,
+		Description: "Name a device, or give it the kids profile (adult sites blocked, safe search), the " +
+			"iot profile (only the domains on its own list; it first learns them for a week, and the user " +
+			"reviews the list in the panel) or the standard one." + manageNote,
 		Annotations: change(true),
 	}, func(ctx context.Context, req *mcp.CallToolRequest, in updateDeviceInput) (
 		*mcp.CallToolResult, deviceUpdate, error,

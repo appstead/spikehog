@@ -26,6 +26,8 @@ LOGS=/Library/Logs/spikehog
 DAEMONS=/Library/LaunchDaemons
 DNS_LABEL=io.github.appstead.spikehog.dns
 PANEL_LABEL=io.github.appstead.spikehog.panel
+# the updater the panel starts (spikehog/update.sh): it runs as root, so its state and log live outside data/
+UPDATE_LABEL=io.github.appstead.spikehog.update
 SERVICE_USER=_spikehog
 FIREWALL=/usr/libexec/ApplicationFirewall/socketfilterfw
 RELEASES=https://github.com/appstead/spikehog/releases/download
@@ -244,7 +246,7 @@ ensure_user() {
 loaded() { $SUDO launchctl print "system/$1" > /dev/null 2>&1; }
 
 stop_services() {
-  for label in $PANEL_LABEL $DNS_LABEL; do
+  for label in $UPDATE_LABEL $PANEL_LABEL $DNS_LABEL; do
     if loaded "$label"; then
       info "stopping $label"
       $SUDO launchctl bootout "system/$label" || warn "could not stop $label"
@@ -273,6 +275,32 @@ upgrade_lists() {
   ok "config/config.yml: the HaGeZi lists now block subdomains too"
 }
 
+# upgrade_doh <config.yml>: a config.yml from before 0.4 has no doh list group (encrypted DNS servers a device
+# could go around spikehog with). Add it and give it to kids devices where the file still has the stock lines.
+upgrade_doh() {
+  grep -q '^    doh:' "$1" && return 0
+  if ! grep -q '^      - https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@latest/wildcard/nsfw.txt$' "$1" ||
+    ! grep -q '^    spikehog-kids:$' "$1"; then
+    warn "config/config.yml: no doh list group, so kids devices can use encrypted DNS of their own (README: Bypass protection)"
+    return 0
+  fi
+  new=$(awk '
+    kids && !/^      - / { print "      - doh"; kids = 0 }
+    { print }
+    /^    spikehog-kids:$/ { kids = 1 }
+    /^      - https:\/\/cdn\.jsdelivr\.net\/gh\/hagezi\/dns-blocklists@latest\/wildcard\/nsfw\.txt$/ && !added {
+      print "    # encrypted DNS servers (DoH, DoT) a device could use to go around spikehog; kids devices always,"
+      print "    # everyone else when the panel'"'"'s setting \"Блокувати обхід DNS\" is on"
+      print "    doh:"
+      print "      - https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@latest/wildcard/doh.txt"
+      added = 1
+    }
+    END { if (kids) print "      - doh" }
+  ' "$1") || return 1
+  printf '%s\n' "$new" | $SUDO tee "$1" > /dev/null || return 1
+  ok "config/config.yml: kids devices are now blocked from encrypted DNS servers (doh list)"
+}
+
 install_files() {
   src=$WORK/spikehog
   version=$(cat "$src/VERSION" 2> /dev/null || echo "$SPIKEHOG_VERSION")
@@ -283,6 +311,14 @@ install_files() {
   for f in spikehog spikehog-dns spikehog-panel; do
     $SUDO install -m 755 -o root -g wheel "$src/bin/$f" "$DIR/bin/$f"
   done
+  # an archive without the updater (an older release) leaves the panel showing the installer command
+  if [ -f "$src/bin/spikehog-update" ] && [ -f "$src/launchd/$UPDATE_LABEL.plist" ]; then
+    $SUDO install -m 755 -o root -g wheel "$src/bin/spikehog-update" "$DIR/bin/spikehog-update"
+    $SUDO mkdir -p "$DIR/update"
+    $SUDO chown root:wheel "$DIR/update"
+    $SUDO chmod 755 "$DIR/update"
+    $SUDO install -m 644 -o root -g wheel "$src/launchd/$UPDATE_LABEL.plist" "$DAEMONS/$UPDATE_LABEL.plist"
+  fi
 
   # never overwrite the user's own config on a reinstall
   for f in config.yml allowlist.txt denylist.txt; do
@@ -290,6 +326,7 @@ install_files() {
       ok "kept existing config/$f"
       if [ "$f" = config.yml ]; then
         upgrade_lists "$DIR/config/$f" || die "could not update the lists in config/$f"
+        upgrade_doh "$DIR/config/$f" || die "could not add the doh list to config/$f"
       fi
       continue
     fi
@@ -324,6 +361,11 @@ start_services() {
     $SUDO launchctl enable "system/$label"
     $SUDO launchctl bootstrap system "$DAEMONS/$label.plist" || die "launchd did not start $label; see $LOGS"
   done
+  if [ -f "$DAEMONS/$UPDATE_LABEL.plist" ]; then
+    $SUDO launchctl enable "system/$UPDATE_LABEL"
+    $SUDO launchctl bootstrap system "$DAEMONS/$UPDATE_LABEL.plist" \
+      || warn "updates from the panel are off: launchd did not load $UPDATE_LABEL"
+  fi
 }
 
 # The application firewall asks about, or blocks, unsigned programs that accept connections.
@@ -383,6 +425,17 @@ read_setup_code() {
   esac
 }
 
+# CA_FINGERPRINT: the SHA-256 of the panel's own CA, to check when a device is told to trust it; empty when
+# HTTPS is off or the panel has not made it yet
+CA_FINGERPRINT=''
+read_ca_fingerprint() {
+  fp=$(sudo -u "$SERVICE_USER" "$DIR/bin/spikehog-panel" ca-fingerprint 2> /dev/null | tr -d ' \r\n') || fp=''
+  case $fp in
+    '' | *[!0-9A-F:]*) CA_FINGERPRINT='' ;;
+    *) if [ ${#fp} -eq 95 ]; then CA_FINGERPRINT=$fp; else CA_FINGERPRINT=''; fi ;;
+  esac
+}
+
 next_steps() {
   ip=${LAN_IP:-"<this Mac's IP>"}
   cat <<EOF
@@ -414,6 +467,15 @@ ${B}Open the panel${N}:
 
 EOF
   fi
+  if [ -n "$CA_FINGERPRINT" ]; then
+    cat <<EOF
+${B}Safer over HTTPS${N}: https://${ip}:8443
+  spikehog signs it with a certificate of its own; Settings → HTTPS in the panel shows how to trust it on each
+  device. Install it only if its SHA-256 fingerprint is:
+    ${CA_FINGERPRINT}
+
+EOF
+  fi
   cat <<EOF
 ${B}Manage${N}:
     ${DIR}/config/allowlist.txt, denylist.txt, config.yml (sudo to edit) — then:
@@ -430,7 +492,7 @@ uninstall() {
   purge=${1:-}
   need_sudo
   stop_services
-  for label in $DNS_LABEL $PANEL_LABEL; do
+  for label in $DNS_LABEL $PANEL_LABEL $UPDATE_LABEL; do
     $SUDO rm -f "$DAEMONS/$label.plist"
   done
   if $FIREWALL --getglobalstate 2> /dev/null | grep -q 'enabled'; then
@@ -446,7 +508,7 @@ uninstall() {
     $SUDO rm -f "$DIR/.pmset-backup"
     ok "restored the Mac's sleep settings"
   fi
-  $SUDO rm -rf "$DIR/bin"
+  $SUDO rm -rf "$DIR/bin" "$DIR/update"
   if [ "$purge" = --purge ]; then
     $SUDO rm -rf "$DIR" "$LOGS"
     dscl . -read "/Users/$SERVICE_USER" > /dev/null 2>&1 && $SUDO dscl . -delete "/Users/$SERVICE_USER"
@@ -478,6 +540,7 @@ if [ "${SPIKEHOG_INSTALL_SOURCED:-0}" != 1 ]; then
       keep_awake
       wait_healthy
       read_setup_code
+      read_ca_fingerprint
       next_steps
       ;;
     uninstall) uninstall "${2:-}" ;;

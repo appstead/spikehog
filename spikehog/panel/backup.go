@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/0xERR0R/blocky/config"
@@ -130,6 +131,19 @@ func changeFromSettings(st blockyconf.Settings) *settingsChange {
 		c.RefreshPeriodSec = &sec
 	}
 
+	if st.DefaultGroups != nil {
+		c.BlockBypass = new(slices.Contains(st.DefaultGroups, dohGroup))
+	}
+
+	if level := nrdOfSettings(st); level != "" {
+		c.NRD = &level
+	}
+
+	if len(st.LocalNames) > 0 {
+		suffix, names := localNamesOf(st)
+		c.LocalSuffix, c.LocalNames = &suffix, &names
+	}
+
 	return c
 }
 
@@ -165,10 +179,20 @@ func (s *Server) handleRestore(w http.ResponseWriter, r *http.Request) {
 
 			return
 		}
+
+		s.settingsSaved()
 	}
 
 	if b.Preferences != nil {
-		if err := s.prefs.Set(*b.Preferences); err != nil {
+		// HTTPS depends on this machine's CA being trusted, not the one the backup was made with
+		restored := *b.Preferences
+		cur, err := s.prefs.Get()
+		if err != nil { // HTTPS only stays off: the side that cannot lock anyone out
+			s.log.Warn("Server.handleRestore: current preferences unreadable; HTTPS only is off", "error", err)
+		}
+		restored.HTTPSOnly, restored.HSTS = cur.HTTPSOnly, cur.HSTS
+
+		if err := s.prefs.Set(restored); err != nil {
 			s.serverError(w, "restore preferences", err)
 
 			return
@@ -179,6 +203,11 @@ func (s *Server) handleRestore(w http.ResponseWriter, r *http.Request) {
 		s.serverError(w, "write profiles", err)
 
 		return
+	}
+
+	// the background sync tries again within a minute; the devices are restored either way
+	if _, err := s.syncCategoriesLocked(); err != nil {
+		s.log.Error("Server.handleRestore: giving the DNS server the categories failed", "error", err)
 	}
 
 	s.log.Info("backup restored", "rules", len(b.Rules), "devices", len(b.Devices),
@@ -242,7 +271,10 @@ func (s *Server) restoredSettings(w http.ResponseWriter, change *settingsChange)
 		return nil, false, true
 	}
 
-	next, code, err := applyChange(nil, *change)
+	// a restore replaces the saved settings, so its change applies to config.yml alone
+	base, _ := s.loadWith(nil)
+
+	next, code, err := applyChange(baseOf(nil, base), *change)
 	if err != nil {
 		writeError(w, http.StatusUnprocessableEntity, code, "settings: "+err.Error())
 

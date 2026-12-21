@@ -40,10 +40,36 @@ export function errorText(err: unknown): string {
     case 'bad_name':
     case 'bad_kind':
     case 'bad_profile':
+    case 'bad_schedule':
+    case 'bad_override':
+    case 'bad_categories':
+    case 'bad_quarantine':
+    case 'bad_iot_allow':
+    case 'bad_telegram':
+    case 'bad_ntfy':
+    case 'bad_report_time':
+    case 'bad_version':
+    case 'no_updater':
+    case 'update_pending':
+    case 'bad_channel':
+    case 'not_configured':
+    case 'notify_failed':
     case 'device_not_found':
+    case 'anomaly_not_found':
+    case 'https_required':
+    case 'https_off':
+    case 'passkey_unavailable':
+    case 'no_passkey':
+    case 'passkey_rejected':
+    case 'passkey_expired':
+    case 'bad_passkey':
+    case 'bad_passkey_name':
+    case 'too_many_passkeys':
+    case 'passkey_not_found':
     case 'config_unreadable':
     case 'bad_settings':
     case 'bad_upstream':
+    case 'bad_local_name':
     case 'bad_backup':
     case 'bad_devices':
     case 'too_large':

@@ -1,12 +1,16 @@
-import { ChevronRight } from 'lucide-preact';
+import { ChevronRight, Fingerprint } from 'lucide-preact';
 import { useEffect, useState } from 'preact/hooks';
 
+import { ApiError, optionalNumber } from '../api/client';
+import { loginWithPasskey } from '../api/passkeys';
 import { login } from '../api/session';
 import { useCommands } from '../lib/platform';
+import { isCancelled, passkeyBlock } from '../lib/webauthn';
 import { clock, plural } from '../lib/plural';
 import { Alert } from '../ui/Alert';
 import { errorText } from '../ui/errors';
 import { LogoMark } from '../ui/Logo';
+import { passkeyErrorText } from '../ui/passkeyText';
 import { PasswordField } from '../ui/PasswordField';
 
 export type LoginProps = { readonly onLoggedIn: () => void; readonly notice?: string };
@@ -25,6 +29,25 @@ export function Login({ onLoggedIn, notice }: LoginProps) {
   const [now, setNow] = useState(() => Date.now());
 
   const lockedFor = problem.kind === 'locked' ? (problem.until - now) / 1000 : 0;
+  const canUsePasskey = passkeyBlock() === null;
+
+  const withPasskey = async () => {
+    setBusy(true);
+    setProblem({ kind: 'none' });
+    try {
+      await loginWithPasskey();
+      onLoggedIn();
+    } catch (err) {
+      if (err instanceof ApiError && err.code === 'locked') {
+        setNow(Date.now());
+        setProblem({ kind: 'locked', until: Date.now() + (optionalNumber(err.body, 'retryAfterSec') ?? 60) * 1000 });
+      } else if (!isCancelled(err)) {
+        setProblem({ kind: 'failed', text: passkeyErrorText(err) });
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
 
   useEffect(() => {
     if (problem.kind !== 'locked') {
@@ -116,6 +139,18 @@ export function Login({ onLoggedIn, notice }: LoginProps) {
           {busy ? 'Входимо…' : 'Увійти'}
           <ChevronRight size={16} aria-hidden="true" />
         </button>
+
+        {canUsePasskey && (
+          <button
+            class="button button-secondary button-block"
+            type="button"
+            disabled={busy || lockedFor > 0}
+            onClick={() => void withPasskey()}
+          >
+            <Fingerprint size={16} aria-hidden="true" />
+            Увійти з passkey
+          </button>
+        )}
 
         <Alert tone="info">
           Пароль задається під час першого входу. Забули — виконайте на сервері в теці spikehog:{' '}

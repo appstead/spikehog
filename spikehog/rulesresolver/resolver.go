@@ -46,8 +46,9 @@ type fileStamp struct {
 }
 
 // Resolver answers queries for the user's blocked names itself and sends queries for allowed names past
-// Blocky's lists. Queries from a kids device get the kids client groups and safe search. Everything else
-// goes on unchanged. While blocking is paused it does nothing.
+// Blocky's lists. Queries from a kids device get the kids client groups and safe search, and none but its
+// schedule's allow list inside a blocked window of its schedule (schedule.go). Everything else
+// goes on unchanged. While blocking is paused it answers only the canary domains (bypass.go).
 type Resolver struct {
 	resolver.NextResolver
 
@@ -55,8 +56,10 @@ type Resolver struct {
 	bypass  func() resolver.Resolver
 	block   func(dns.Question, *dns.Msg)
 	mac     func(net.IP) string
-	dir     string
-	log     *logrus.Entry
+	// now reads the host's clock; schedules are on its wall time
+	now func() time.Time
+	dir string
+	log *logrus.Entry
 
 	rules atomic.Pointer[ruleSets]
 	// owned by reload: the files' state when last loaded (allow, deny, profiles), and the read error
@@ -81,6 +84,7 @@ func New(ctx context.Context, cfg config.Blocking, blocking *resolver.BlockingRe
 }
 
 type options struct {
+	now     func() time.Time
 	dir     string
 	poll    time.Duration
 	block   func(dns.Question, *dns.Msg)
@@ -95,7 +99,13 @@ func newResolver(ctx context.Context, o options) *Resolver {
 		o.log = log.PrefixedLog(resolverType)
 	}
 
-	r := &Resolver{enabled: o.enabled, bypass: o.bypass, block: o.block, mac: o.mac, dir: o.dir, log: o.log}
+	if o.now == nil {
+		o.now = time.Now
+	}
+
+	r := &Resolver{
+		enabled: o.enabled, bypass: o.bypass, block: o.block, mac: o.mac, now: o.now, dir: o.dir, log: o.log,
+	}
 	r.rules.Store(&ruleSets{})
 	r.reload()
 
@@ -122,16 +132,61 @@ func (r *Resolver) LogConfig(logger *logrus.Entry) {
 
 // Resolve implements resolver.Resolver.
 func (r *Resolver) Resolve(ctx context.Context, request *model.Request) (*model.Response, error) {
+	if resp := answerLocal(request); resp != nil {
+		return resp, nil
+	}
+
 	if !r.enabled() {
 		return r.GetNext().Resolve(ctx, request)
 	}
 
 	rules := r.rules.Load()
 
-	kids := rules.profiles.Len() > 0 &&
-		rules.profiles.For(r.mac(request.ClientIP), neigh.Key(request.ClientIP)) == rulefile.ProfileKids
-	if kids {
-		request = withClientName(request, rulefile.KidsClient)
+	var client rulefile.Client
+	if rules.profiles.Active() {
+		client = rules.profiles.Client(r.mac(request.ClientIP), neigh.Key(request.ClientIP))
+	}
+
+	if client.Profile == rulefile.ProfileIoT {
+		if resp := iotBlock(request, client); resp != nil {
+			return resp, nil
+		}
+	}
+
+	// a quarantined device's answers expire soon, so approving it takes effect within a minute
+	if client.Profile == rulefile.ProfileQuarantine {
+		if client.NoInternet {
+			return quarantineBlock(request), nil
+		}
+
+		resp, err := r.resolve(ctx, request, rules, client)
+
+		return withShortTTL(resp), err
+	}
+
+	if !client.Scheduled() {
+		return r.resolve(ctx, request, rules, client)
+	}
+
+	if client.ModeAt(r.now()) == rulefile.ModeBlocked {
+		if resp := r.scheduleBlock(request, client); resp != nil {
+			return resp, nil
+		}
+	}
+
+	resp, err := r.resolve(ctx, request, rules, client)
+
+	return withShortTTL(resp), err
+}
+
+// resolve applies the user's rules, the client names of its profile (clientNames), and for a kids device
+// safe search.
+func (r *Resolver) resolve(ctx context.Context, request *model.Request, rules *ruleSets,
+	client rulefile.Client,
+) (*model.Response, error) {
+	kids := client.Profile == rulefile.ProfileKids
+	if names := clientNames(client); len(names) > 0 {
+		request = withClientNames(request, names...)
 	}
 
 	allowed := false
@@ -260,11 +315,11 @@ func cnameTargets(msg *dns.Msg) []string {
 	return out
 }
 
-// withClientName returns a copy of request with one more client name. The query log above this
+// withClientNames returns a copy of request with more client names. The query log above this
 // resolver keeps the original, so the journal shows the device's real name.
-func withClientName(request *model.Request, name string) *model.Request {
+func withClientNames(request *model.Request, names ...string) *model.Request {
 	c := *request
-	c.ClientNames = append(slices.Clone(request.ClientNames), name)
+	c.ClientNames = append(slices.Clone(request.ClientNames), names...)
 
 	return &c
 }

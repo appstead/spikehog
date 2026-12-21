@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"errors"
 	"log/slog"
+	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -87,7 +89,7 @@ func TestServeLogsTheSetupCodeWhileNoPasswordIsSet(t *testing.T) {
 	cfg := testConfig(t)
 	var logs bytes.Buffer
 
-	_, closeDeps, err := newServer(cfg, slog.New(slog.NewTextHandler(&logs, nil)))
+	_, closeDeps, err := newServer(cfg, nil, slog.New(slog.NewTextHandler(&logs, nil)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -108,7 +110,7 @@ func TestServeCreatesNoSetupCodeOnceAPasswordIsSet(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	_, closeDeps, err := newServer(cfg, slog.New(slog.DiscardHandler))
+	_, closeDeps, err := newServer(cfg, nil, slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -116,5 +118,78 @@ func TestServeCreatesNoSetupCodeOnceAPasswordIsSet(t *testing.T) {
 
 	if _, err := os.Stat(filepath.Join(cfg.PanelDir(), "setup-code")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("setup code file after start with a password: %v", err)
+	}
+}
+
+func TestCAFingerprintCommandPrintsWhatThePanelServes(t *testing.T) {
+	cfg := testConfig(t)
+	cfg.TLSListen = "127.0.0.1:0"
+
+	var out bytes.Buffer
+	if err := printCAFingerprint(cfg, &out); err == nil {
+		t.Fatal("a fingerprint before the panel made its CA")
+	}
+
+	certs := loadTLS(cfg, slog.New(slog.DiscardHandler))
+	if certs == nil {
+		t.Fatal("no certificate")
+	}
+
+	if err := printCAFingerprint(cfg, &out); err != nil || out.String() != certs.Fingerprint()+"\n" {
+		t.Fatalf("printed %q (%v), want %q", out.String(), err, certs.Fingerprint())
+	}
+}
+
+func TestHTTPSOffMakesNoCertificate(t *testing.T) {
+	cfg := testConfig(t)
+	cfg.TLSListen = panel.TLSOff
+
+	if certs := loadTLS(cfg, slog.New(slog.DiscardHandler)); certs != nil {
+		t.Fatal("HTTPS is off, yet a certificate was made")
+	}
+	if _, err := os.Stat(filepath.Join(cfg.PanelDir(), "tls")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("tls directory: %v", err)
+	}
+}
+
+func TestAnHTTPSPortInUseLeavesPlainHTTPAlone(t *testing.T) {
+	cfg := testConfig(t)
+	cfg.TLSListen = "127.0.0.1:0"
+	certs := loadTLS(cfg, slog.New(slog.DiscardHandler))
+
+	busy, err := new(net.ListenConfig).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer busy.Close()
+
+	cfg.TLSListen = busy.Addr().String()
+	if srv := serveTLS(t.Context(), cfg, certs, http.NotFoundHandler(), slog.New(slog.DiscardHandler)); srv != nil {
+		t.Fatal("HTTPS started on a port in use")
+	}
+	if certs.Serving() {
+		t.Fatal("plain HTTP would redirect to a port that is not the panel's")
+	}
+
+	cfg.TLSListen = "127.0.0.1:0"
+	srv := serveTLS(t.Context(), cfg, certs, http.NotFoundHandler(), slog.New(slog.DiscardHandler))
+	if srv == nil || !certs.Serving() {
+		t.Fatal("HTTPS did not start on a free port")
+	}
+
+	if err := srv.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestAllowHTTPCommandSaysHowToGetBackIn(t *testing.T) {
+	cfg := testConfig(t)
+
+	var out bytes.Buffer
+	if err := allowHTTP(cfg, &out); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "HTTPS only is off") {
+		t.Errorf("printed %q", out.String())
 	}
 }

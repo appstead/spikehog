@@ -84,6 +84,7 @@ function Screens({ state, route, load }: ScreensProps) {
     return (
       <Setup
         minPasswordLength={session.minPasswordLength}
+        https={session.https}
         onDone={() => {
           navigate('welcome');
           void load();

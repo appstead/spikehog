@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Installs the release the web panel asked for, as root, when it writes its request; the previous release
+     comes back if the new one does not start. The log is in /opt/spikehog/update, which only root writes. -->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>io.github.appstead.spikehog.update</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/opt/spikehog/bin/spikehog-update</string>
+  </array>
+  <key>WatchPaths</key>
+  <array>
+    <string>/opt/spikehog/data/panel/update-request</string>
+  </array>
+  <key>StandardOutPath</key>
+  <string>/opt/spikehog/update/update.log</string>
+  <key>StandardErrorPath</key>
+  <string>/opt/spikehog/update/update.log</string>
+</dict>
+</plist>

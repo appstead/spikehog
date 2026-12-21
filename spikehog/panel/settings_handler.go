@@ -38,13 +38,19 @@ const (
 	blockTypeCustom   = "custom"
 
 	codeBadSettings = "bad_settings"
-	codeBadUpstream = "bad_upstream"
+	// codeBadLocalName: a local name or its address cannot be used.
+	codeBadLocalName = "bad_local_name"
+	codeBadUpstream  = "bad_upstream"
 
 	maxCustomServers   = 4
 	maxServerLength    = 256
 	minRefreshPeriod   = time.Hour
 	maxRefreshPeriod   = 7 * 24 * time.Hour
 	maxLogRetentionDay = 365
+
+	// dohGroup is config.yml's list group of encrypted DNS servers, which devices could use to go around
+	// spikehog; kids devices always get it, the others when the setting blockBypass is on.
+	dohGroup = "doh"
 )
 
 // Apply states of the panel's settings.
@@ -68,6 +74,15 @@ type settingsView struct {
 	Rebinding        bool     `json:"rebinding"`
 	Prefetching      bool     `json:"prefetching"`
 	LogRetentionDays uint64   `json:"logRetentionDays"`
+	// BlockBypass: devices without a profile are blocked from encrypted DNS servers too (dohGroup).
+	BlockBypass bool `json:"blockBypass"`
+	// BypassAvailable: config.yml has dohGroup (one from before 0.4 does not).
+	BypassAvailable bool `json:"bypassAvailable"`
+	// NRD is the newly registered domains level: off, generated, all, or custom (config.yml's own group).
+	NRD string `json:"nrd"`
+	// LocalSuffix and LocalNames are the names the panel gives addresses on the home network (nas.lan).
+	LocalSuffix string      `json:"localSuffix"`
+	LocalNames  []LocalName `json:"localNames"`
 	// LogBytes is the query log's size on disk.
 	LogBytes int64  `json:"logBytes"`
 	Apply    string `json:"apply"`
@@ -82,6 +97,11 @@ type settingsChange struct {
 	Rebinding        *bool    `json:"rebinding,omitempty"`
 	Prefetching      *bool    `json:"prefetching,omitempty"`
 	LogRetentionDays *int     `json:"logRetentionDays,omitempty"`
+	BlockBypass      *bool    `json:"blockBypass,omitempty"`
+	NRD              *string  `json:"nrd,omitempty"`
+	// LocalNames replace every local name; with LocalSuffix alone, the saved names move to that suffix.
+	LocalNames  *[]LocalName `json:"localNames,omitempty"`
+	LocalSuffix *string      `json:"localSuffix,omitempty"`
 }
 
 // settingsStore serializes changes to the panel's settings.yml.
@@ -194,14 +214,16 @@ func (o *Ops) ChangeSettings(ctx context.Context, change settingsChange) (settin
 		return settingsView{}, fmt.Errorf("read settings: %w", err)
 	}
 
-	if _, err := o.loadWith(current); errors.Is(err, errBadSettings) {
+	running, err := o.loadWith(current)
+	if errors.Is(err, errBadSettings) {
 		// edited by hand into something Blocky rejects: the change starts over from config.yml
 		o.log.Warn("Ops.ChangeSettings: the saved settings are invalid and are replaced", "error", err)
 
 		current = nil
+		running, _ = o.loadWith(nil)
 	}
 
-	next, code, err := applyChange(current, change)
+	next, code, err := applyChange(baseOf(current, running), change)
 	if err != nil {
 		return settingsView{}, &SettingsError{Code: code, Message: err.Error()}
 	}
@@ -222,6 +244,7 @@ func (o *Ops) ChangeSettings(ctx context.Context, change settingsChange) (settin
 	}
 
 	o.log.Info("Ops.ChangeSettings: settings saved; the DNS server restarts with them")
+	o.settingsSaved()
 
 	view, err := o.settingsView(ctx, next)
 	if err != nil {
@@ -231,23 +254,42 @@ func (o *Ops) ChangeSettings(ctx context.Context, change settingsChange) (settin
 	return view, nil
 }
 
+// settingsBase is what a settings change applies to.
+type settingsBase struct {
+	// current is the saved settings file.
+	current []byte
+	// defaultGroups are the list groups Blocky gives devices without a profile with current settings.
+	defaultGroups []string
+	// hasDoH: config.yml defines dohGroup.
+	hasDoH bool
+}
+
+// baseOf is the base for a change to current, which Blocky loaded as cfg; cfg is nil when it could not.
+func baseOf(current []byte, cfg *config.Config) settingsBase {
+	base := settingsBase{current: current}
+	if cfg != nil {
+		base.defaultGroups = defaultGroupsOf(cfg)
+		base.hasDoH = len(cfg.Blocking.Denylists[dohGroup]) > 0
+	}
+
+	return base
+}
+
+// defaultGroupsOf is clientGroupsBlock's default entry of a loaded config.
+func defaultGroupsOf(cfg *config.Config) []string {
+	return cfg.Blocking.ClientGroupsBlock[upstreamDefaultGroup]
+}
+
 // applyChange validates change and returns the new settings file, or the error code and reason.
-func applyChange(current []byte, change settingsChange) ([]byte, string, error) {
-	st, err := blockyconf.ParseSettings(current)
+func applyChange(base settingsBase, change settingsChange) ([]byte, string, error) {
+	st, err := blockyconf.ParseSettings(base.current)
 	if err != nil {
 		// the panel wrote this file; a broken one is replaced rather than kept
 		st = blockyconf.Settings{}
 	}
 
-	if change.Provider != nil {
-		ups, code, err := upstreamsFor(*change.Provider, change.Servers)
-		if err != nil {
-			return nil, code, err
-		}
-
-		st.Upstreams = ups
-	} else if change.Servers != nil {
-		return nil, codeBadSettings, errors.New("servers need provider custom")
+	if code, err := upstreamsChange(&st, change); err != nil {
+		return nil, code, err
 	}
 
 	if change.BlockType != nil {
@@ -283,12 +325,83 @@ func applyChange(current []byte, change settingsChange) ([]byte, string, error) 
 		st.Prefetching = change.Prefetching
 	}
 
+	if err := groupsChange(&st, base, change); err != nil {
+		return nil, codeBadSettings, err
+	}
+
+	if err := localNamesChange(&st, change.LocalNames, change.LocalSuffix); err != nil {
+		return nil, codeBadLocalName, err
+	}
+
 	b, err := st.Marshal()
 	if err != nil {
 		return nil, codeBadSettings, err
 	}
 
 	return b, "", nil
+}
+
+// upstreamsChange applies a change of provider and servers; it returns the error code with an error.
+func upstreamsChange(st *blockyconf.Settings, change settingsChange) (string, error) {
+	if change.Provider == nil {
+		if change.Servers != nil {
+			return codeBadSettings, errors.New("servers need provider custom")
+		}
+
+		return "", nil
+	}
+
+	ups, code, err := upstreamsFor(*change.Provider, change.Servers)
+	if err != nil {
+		return code, err
+	}
+
+	st.Upstreams = ups
+
+	return "", nil
+}
+
+// groupsChange applies the changes to the default groups: encrypted DNS bypass, then newly registered domains.
+func groupsChange(st *blockyconf.Settings, base settingsBase, change settingsChange) error {
+	var err error
+	if st.DefaultGroups, err = bypassGroups(st.DefaultGroups, base, change.BlockBypass); err != nil {
+		return err
+	}
+
+	return nrdChange(st, base, change.NRD)
+}
+
+// bypassGroups is the settings' default groups (saved) with dohGroup switched on or off; nil changes nothing.
+func bypassGroups(saved []string, base settingsBase, on *bool) ([]string, error) {
+	if on == nil {
+		return saved, nil
+	}
+
+	// Blocky's loader accepts a group config.yml does not define, and then blocks nothing with it
+	if *on && !base.hasDoH {
+		return nil, errors.New("config.yml has no " + dohGroup + " list group")
+	}
+
+	return withGroup(saved, base.defaultGroups, dohGroup, *on), nil
+}
+
+// withGroup adds group to the default groups Blocky runs with, or takes it out. saved is the settings'
+// own list: nil while config.yml decides, and it stays as it is when the change would change nothing.
+func withGroup(saved, running []string, group string, on bool) []string {
+	if slices.Contains(running, group) == on {
+		return saved
+	}
+
+	if on {
+		return append(slices.Clone(running), group)
+	}
+
+	out := slices.DeleteFunc(slices.Clone(running), func(g string) bool { return g == group })
+	if out == nil {
+		out = []string{}
+	}
+
+	return out
 }
 
 func upstreamsFor(provider string, servers []string) ([]string, string, error) {
@@ -338,7 +451,7 @@ func (o *Ops) load(userConfig, settings []byte) (*config.Config, error) {
 		return nil, fmt.Errorf("%w: %w", errBadSettings, err)
 	}
 
-	o.settings.rememberView(settingsKey(userConfig, settings), viewOf(cfg))
+	o.settings.rememberView(settingsKey(userConfig, settings), viewOf(cfg, settings))
 
 	return cfg, nil
 }
@@ -370,30 +483,40 @@ func (o *Ops) loadedView(settings []byte) (settingsView, error) {
 		return view, nil
 	}
 
+	shown := settings
+
 	cfg, err := o.load(userConfig, settings)
 	if errors.Is(err, errBadSettings) {
 		o.log.Warn("Ops.settingsView: the saved settings are invalid; showing config.yml", "error", err)
 
+		shown = nil
 		cfg, err = o.load(userConfig, nil)
 	}
 	if err != nil {
 		return settingsView{}, err
 	}
 
-	view := viewOf(cfg)
+	view := viewOf(cfg, shown)
 	o.settings.rememberView(key, view)
 
 	return view, nil
 }
 
-// viewOf is what the settings screen shows of a config Blocky loaded.
-func viewOf(cfg *config.Config) settingsView {
+// viewOf is what the settings screen shows of a config Blocky loaded with settings. Local names come from
+// settings: config.yml's own customDNS entries are not the panel's to edit.
+func viewOf(cfg *config.Config, settings []byte) settingsView {
 	servers := make([]string, 0, len(cfg.Upstreams.Groups[upstreamDefaultGroup]))
 	for _, u := range cfg.Upstreams.Groups[upstreamDefaultGroup] {
 		servers = append(servers, u.String())
 	}
 
+	// unreadable settings were replaced by config.yml alone (loadedView), so they show no names either
+	st, _ := blockyconf.ParseSettings(settings)
+	suffix, names := localNamesOf(st)
+
 	return settingsView{
+		LocalSuffix:      suffix,
+		LocalNames:       names,
 		Provider:         providerOf(servers),
 		Servers:          servers,
 		BlockType:        blockTypeOf(cfg.Blocking.BlockType),
@@ -401,6 +524,9 @@ func viewOf(cfg *config.Config) settingsView {
 		Rebinding:        cfg.RebindingProtection.Enable,
 		Prefetching:      cfg.Caching.Prefetching,
 		LogRetentionDays: cfg.QueryLog.LogRetentionDays,
+		BlockBypass:      slices.Contains(defaultGroupsOf(cfg), dohGroup),
+		BypassAvailable:  len(cfg.Blocking.Denylists[dohGroup]) > 0,
+		NRD:              nrdLevelOf(cfg),
 	}
 }
 

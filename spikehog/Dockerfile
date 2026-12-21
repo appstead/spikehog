@@ -95,7 +95,7 @@ COPY --from=build --chown=100:100 /seed/data /app/data
 
 ENV BLOCKY_CONFIG_FILE=/app/config/config.yml
 
-EXPOSE 53/udp 53/tcp 8080/tcp
+EXPOSE 53/udp 53/tcp 8080/tcp 8443/tcp
 
 ENTRYPOINT ["/app/spikehog-dns"]
 

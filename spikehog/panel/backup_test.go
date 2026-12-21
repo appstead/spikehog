@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/0xERR0R/blocky/spikehog/rulefile"
 )
 
 // backupSource is an install with one of everything a backup keeps.
@@ -201,7 +203,7 @@ func TestRestoreRefusesABadBackupAndChangesNothing(t *testing.T) {
 }
 
 func TestRulesReplace(t *testing.T) {
-	r, err := LoadRules(RulesPaths{Dir: t.TempDir(), State: filepath.Join(t.TempDir(), "rules.json")}, nil)
+	r, err := LoadRules(RulesPaths{Dir: t.TempDir(), State: filepath.Join(t.TempDir(), "rules.json")}, rulefile.ProfilesDoc{})
 	if err != nil {
 		t.Fatal(err)
 	}

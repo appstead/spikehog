@@ -1,5 +1,6 @@
 import {
-  asRecord, asString, field, isBool, isNumber, isRecord, isString, listField, oneOf, optionalString, request, timeField,
+  asRecord, asString, field, isBool, isNumber, isRecord, isString, listField, oneOf, optionalString, optionalTime, request,
+  timeField,
 } from './client';
 
 export const deviceKinds = [
@@ -7,11 +8,52 @@ export const deviceKinds = [
 ] as const;
 export type DeviceKind = (typeof deviceKinds)[number];
 
-export const profiles = ['standard', 'kids'] as const;
+export const profiles = ['standard', 'kids', 'iot'] as const;
 export type Profile = (typeof profiles)[number];
+
+/** List groups a kids device can have besides its profile's. */
+export const categories = ['social', 'gaming', 'gambling', 'video'] as const;
+export type Category = (typeof categories)[number];
+
+/** What a device the user has not approved gets: '' the network's defaults (quarantine off), filter the kids lists, block no internet. */
+export const quarantineModes = ['', 'filter', 'block'] as const;
+export type QuarantineMode = (typeof quarantineModes)[number];
 
 /** The panel's limit on a device name, in characters. */
 export const maxDeviceName = 40;
+
+export const weekDays = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'] as const;
+export type WeekDay = (typeof weekDays)[number];
+
+/** A weekly window without internet, on the spikehog host's clock; "22:00"–"07:00" ends the next morning. */
+export interface ScheduleWindow {
+  readonly days: readonly WeekDay[];
+  readonly from: string;
+  readonly to: string;
+}
+
+/** A kids device's timetable: windows without internet, and the domains reachable in them. */
+export interface DeviceSchedule {
+  readonly blocked: readonly ScheduleWindow[];
+  readonly allow: readonly string[];
+}
+
+/** blocked: no internet; kids: the kids profile, whatever the schedule says. */
+export const modes = ['kids', 'blocked'] as const;
+export type Mode = (typeof modes)[number];
+
+export interface Override {
+  readonly mode: Mode;
+  readonly until: number;
+}
+
+/** The panel's limit on an iot device's list. */
+export const maxIoTAllow = 300;
+
+/** The panel's limits on a schedule and on an override. */
+export const maxWindows = 14;
+export const maxAllow = 50;
+export const maxOverrideMinutes = 720;
 
 export interface Device {
   readonly id: string;
@@ -30,6 +72,19 @@ export interface Device {
   readonly lastSeen: number;
   readonly online: boolean;
   readonly new: boolean;
+  readonly schedule: DeviceSchedule | null;
+  /** Only while it lasts. */
+  readonly override: Override | null;
+  /** What a kids device with a timetable gets now, until modeUntil; null without a timetable. */
+  readonly mode: Mode | null;
+  readonly modeUntil: number | null;
+  readonly categories: readonly Category[];
+  /** Waits for the user's approval while quarantine is on. */
+  readonly quarantined: boolean;
+  /** An iot device's list: the domains it may reach. */
+  readonly iotAllow: readonly string[];
+  /** While an iot device's list is learned: since when; it resolves like a standard device meanwhile. */
+  readonly learnSince: number | null;
 }
 
 export interface DeviceList {
@@ -37,6 +92,9 @@ export interface DeviceList {
   readonly counts: { readonly all: number; readonly online: number; readonly new: number };
   /** List groups the kids profile adds; empty means safe search only. */
   readonly kidsGroups: readonly string[];
+  /** The spikehog host's clock, which schedules run on: "21:40", "EET". */
+  readonly clock: { readonly time: string; readonly zone: string };
+  readonly quarantine: QuarantineMode;
 }
 
 /** What to change on a device; an absent field keeps what the panel has, which another tab may have changed. */
@@ -46,15 +104,72 @@ export interface DeviceChange {
   /** null removes the kind. */
   readonly kind?: DeviceKind | null;
   readonly profile?: Profile;
+  /** Replaces the schedule; one with no windows and no domains removes it. */
+  readonly schedule?: DeviceSchedule;
+  /** Starts an override for minutes from now; mode null ends the current one. */
+  readonly override?: { readonly mode: Mode; readonly minutes: number } | { readonly mode: null };
+  readonly categories?: readonly Category[];
+  /** Lets a quarantined device out; a name or a kids profile does too. */
+  readonly approve?: true;
+  /** Replaces an iot device's list and ends its learning. */
+  readonly iotAllow?: readonly string[];
+  /** Starts (true) or ends learning an iot device's list. */
+  readonly learn?: boolean;
 }
 
 export interface DeviceUpdate {
   readonly id: string;
   /** Blocky uses the profile change already. */
   readonly applied: boolean;
+  /** The change loads or unloads a category's list: the DNS server restarts for a few seconds. */
+  readonly restarting: boolean;
 }
 
 const isKind = oneOf(deviceKinds);
+const isMode = oneOf(modes);
+const isCategory = oneOf(categories);
+
+function parseCategory(v: unknown): Category {
+  if (!isCategory(v)) {
+    throw new TypeError(`unknown category ${String(v)}`);
+  }
+
+  return v;
+}
+
+function parseWindow(v: unknown): ScheduleWindow {
+  const o = asRecord(v);
+
+  return {
+    days: listField(o, 'days', (d) => {
+      if (!oneOf(weekDays)(d)) {
+        throw new TypeError(`unknown day ${String(d)}`);
+      }
+
+      return d;
+    }),
+    from: field(o, 'from', isString),
+    to: field(o, 'to', isString),
+  };
+}
+
+function parseSchedule(v: unknown): DeviceSchedule | null {
+  if (v === undefined || v === null) {
+    return null;
+  }
+  const o = asRecord(v);
+
+  return { blocked: listField(o, 'blocked', parseWindow), allow: listField(o, 'allow', asString) };
+}
+
+function parseOverride(v: unknown): Override | null {
+  if (v === undefined || v === null) {
+    return null;
+  }
+  const o = asRecord(v);
+
+  return { mode: field(o, 'mode', isMode), until: timeField(o, 'until') };
+}
 
 export function parseDevice(v: unknown): Device {
   const o = asRecord(v);
@@ -75,6 +190,14 @@ export function parseDevice(v: unknown): Device {
     lastSeen: timeField(o, 'lastSeen'),
     online: field(o, 'online', isBool),
     new: field(o, 'new', isBool),
+    schedule: parseSchedule(o.schedule),
+    override: parseOverride(o.override),
+    mode: o.mode === undefined ? null : field(o, 'mode', isMode),
+    modeUntil: optionalTime(o, 'modeUntil'),
+    categories: listField(o, 'categories', parseCategory),
+    quarantined: o.quarantined === true,
+    iotAllow: o.iotAllow === undefined ? [] : listField(o, 'iotAllow', asString),
+    learnSince: optionalTime(o, 'learnSince'),
   };
 }
 
@@ -90,7 +213,18 @@ export async function getDevices(): Promise<DeviceList> {
       new: field(counts, 'new', isNumber),
     },
     kidsGroups: listField(o, 'kidsGroups', asString),
+    clock: (() => {
+      const c = asRecord(o.clock);
+
+      return { time: field(c, 'time', isString), zone: field(c, 'zone', isString) };
+    })(),
+    quarantine: field(o, 'quarantine', oneOf(quarantineModes)),
   };
+}
+
+/** Sets what new devices get; resolves to whether Blocky uses it already. */
+export async function setQuarantine(mode: QuarantineMode): Promise<boolean> {
+  return field(asRecord(await request('PUT', '/api/devices/quarantine', { mode })), 'applied', isBool);
 }
 
 export async function updateDevice(id: string, change: DeviceChange): Promise<DeviceUpdate> {
@@ -100,10 +234,48 @@ export async function updateDevice(id: string, change: DeviceChange): Promise<De
       ...(change.name === undefined ? {} : { name: change.name }),
       ...(change.kind === undefined ? {} : { kind: change.kind ?? '' }),
       ...(change.profile === undefined ? {} : { profile: change.profile }),
+      ...(change.schedule === undefined ? {} : { schedule: change.schedule }),
+      ...(change.categories === undefined ? {} : { categories: change.categories }),
+      ...(change.approve === undefined ? {} : { approve: true }),
+      ...(change.iotAllow === undefined ? {} : { iotAllow: change.iotAllow }),
+      ...(change.learn === undefined ? {} : { learn: change.learn }),
+      ...(change.override === undefined
+        ? {}
+        : { override: change.override.mode === null ? { mode: '', minutes: 0 } : change.override }),
     }),
   );
 
-  return { id: field(o, 'id', isString), applied: field(o, 'applied', isBool) };
+  return { id: field(o, 'id', isString), applied: field(o, 'applied', isBool), restarting: o.restarting === true };
+}
+
+/** What an iot device asked for while learning, and the list that suggests. */
+export interface Learned {
+  readonly since: number;
+  /** When a week of learning ends: the list is complete enough then. */
+  readonly until: number;
+  readonly domains: readonly { readonly domain: string; readonly queries: number }[];
+  /** The current list and the names learned, a site with many names as "*.site". */
+  readonly proposal: readonly string[];
+}
+
+export async function getLearned(id: string): Promise<Learned> {
+  const o = asRecord(await request('GET', `/api/iot/learned?id=${encodeURIComponent(id)}`));
+
+  return {
+    since: timeField(o, 'since'),
+    until: timeField(o, 'until'),
+    domains: listField(o, 'domains', (v) => {
+      const d = asRecord(v);
+
+      return { domain: field(d, 'domain', isString), queries: field(d, 'queries', isNumber) };
+    }),
+    proposal: listField(o, 'proposal', asString),
+  };
+}
+
+/** Adds a domain to the list of the iot device at client; resolves to whether Blocky uses it already. */
+export async function allowForIoT(client: string, domain: string): Promise<boolean> {
+  return field(asRecord(await request('POST', '/api/iot/allow', { client, domain })), 'applied', isBool);
 }
 
 /** GET downloads the devices file (the panel names it); the browser sends the session cookie. */

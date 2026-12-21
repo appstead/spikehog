@@ -3,7 +3,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { fakeApi, session } from '../../test/fakeApi';
 import type { FakeReply } from '../../test/fakeApi';
-import { fail, ok, settingsBody, systemBody } from '../../test/fixtures';
+import { fail, notificationsBody, ok, settingsBody, systemBody, updateBody } from '../../test/fixtures';
 import { Toasts } from '../../ui/toast';
 import { Settings } from './Settings';
 
@@ -34,9 +34,12 @@ const page = () =>
 const routes = () => ({
   'GET /api/settings': ok(settingsBody()),
   'GET /api/system': ok(systemBody),
+  'GET /api/update': ok(updateBody()),
   'GET /api/session': session({ authenticated: true }),
-  'GET /api/preferences': ok({ hideAddresses: false }),
+  'GET /api/preferences': ok({ hideAddresses: false, httpsOnly: false, hsts: false, updateCheckOff: false }),
   'GET /api/tokens': ok({ tokens: [] }),
+  'GET /api/notifications': ok(notificationsBody()),
+  'GET /api/passkeys': ok({ items: [], here: { host: 'localhost', available: true } }),
 });
 
 const backup = {
@@ -144,7 +147,7 @@ describe('Settings', () => {
   });
 
   it('hides device addresses in the journal without touching the DNS server', async () => {
-    const calls = fakeApi({ ...routes(), 'PUT /api/preferences': ok({ hideAddresses: true }) });
+    const calls = fakeApi({ ...routes(), 'PUT /api/preferences': ok({ hideAddresses: true, httpsOnly: false, hsts: false, updateCheckOff: false }) });
     page();
 
     const toggle = await screen.findByRole('switch', { name: 'Приховувати адреси пристроїв' });
@@ -158,7 +161,7 @@ describe('Settings', () => {
     await vi.waitFor(() => {
       expect(toggle.getAttribute('aria-checked')).toBe('true');
     });
-    expect(calls.find((c) => c.key === 'PUT /api/preferences')?.body).toEqual({ hideAddresses: true });
+    expect(calls.find((c) => c.key === 'PUT /api/preferences')?.body).toEqual({ hideAddresses: true, httpsOnly: false, hsts: false, updateCheckOff: false });
     expect(calls.some((c) => c.key === 'PUT /api/settings')).toBe(false);
   });
 
@@ -175,6 +178,65 @@ describe('Settings', () => {
     expect(screen.getByText('Зараз 41 МБ на диску')).toBeTruthy();
     expect(await screen.findByText('192.168.0.42')).toBeTruthy();
     expect(screen.getByText('Версія 0.1.0')).toBeTruthy();
+  });
+
+  it('blocks DNS bypass for every device when switched on', async () => {
+    const calls = fakeApi({
+      ...routes(),
+      'PUT /api/settings': ok(settingsBody({ blockBypass: true })),
+      'GET /api/settings': () => ok(settingsBody({ blockBypass: calls.some((c) => c.key === 'PUT /api/settings') })),
+    });
+    page();
+
+    const toggle = await screen.findByRole('switch', { name: 'Блокувати обхід DNS для всіх' });
+    expect(toggle.getAttribute('aria-checked')).toBe('false');
+
+    fireEvent.click(toggle);
+
+    await vi.waitFor(() => {
+      expect(toggle.getAttribute('aria-checked')).toBe('true');
+    });
+    expect(calls.find((c) => c.key === 'PUT /api/settings')?.body).toEqual({ blockBypass: true });
+  });
+
+  it('blocks newly registered domains at the chosen level', async () => {
+    const calls = fakeApi({
+      ...routes(),
+      'PUT /api/settings': ok(settingsBody({ nrd: 'generated' })),
+      'GET /api/settings': () =>
+        ok(settingsBody({ nrd: calls.some((c) => c.key === 'PUT /api/settings') ? 'generated' : 'off' })),
+    });
+    page();
+
+    const off = await screen.findByRole('button', { name: 'Ні' });
+    expect(off.getAttribute('aria-pressed')).toBe('true');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Підозрілі' }));
+
+    await vi.waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Підозрілі' }).getAttribute('aria-pressed')).toBe('true');
+    });
+    expect(calls.find((c) => c.key === 'PUT /api/settings')?.body).toEqual({ nrd: 'generated' });
+  });
+
+  it('says when config.yml sets the newly registered domains list itself', async () => {
+    fakeApi({ ...routes(), 'GET /api/settings': ok(settingsBody({ nrd: 'custom' })) });
+    page();
+
+    expect(await screen.findByText(/задано у вашому config.yml/)).toBeTruthy();
+    for (const name of ['Ні', 'Підозрілі', 'Усі']) {
+      expect(screen.getByRole('button', { name }).getAttribute('aria-pressed')).toBe('false');
+    }
+  });
+
+  it('cannot switch DNS bypass blocking on with a config.yml that has no doh list', async () => {
+    fakeApi({ ...routes(), 'GET /api/settings': ok(settingsBody({ bypassAvailable: false })) });
+    page();
+
+    const toggle = await screen.findByRole('switch', { name: 'Блокувати обхід DNS для всіх' });
+
+    expect((toggle as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByText(/немає списку doh/)).toBeTruthy();
   });
 
   it('saves a change and follows the restart until it applies', async () => {

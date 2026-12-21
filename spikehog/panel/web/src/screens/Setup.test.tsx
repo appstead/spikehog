@@ -19,21 +19,30 @@ function fill(password: string, repeat: string, code = 'ABCDE-FGHJK') {
 
 describe('Setup', () => {
   it('tells where to find a lost setup code on the platform it runs on', () => {
-    const { unmount } = render(<Setup minPasswordLength={10} onDone={vi.fn()} onAlreadySetUp={vi.fn()} />);
+    const { unmount } = render(<Setup minPasswordLength={10} https={null} onDone={vi.fn()} onAlreadySetUp={vi.fn()} />);
     expect(screen.getByText(/setup-code$/).textContent).toBe('docker exec spikehog-panel /app/spikehog-panel setup-code');
     unmount();
 
     render(
       <PlatformContext.Provider value="macos">
-        <Setup minPasswordLength={10} onDone={vi.fn()} onAlreadySetUp={vi.fn()} />
+        <Setup minPasswordLength={10} https={null} onDone={vi.fn()} onAlreadySetUp={vi.fn()} />
       </PlatformContext.Provider>,
     );
     expect(screen.getByText(/setup-code$/).textContent).toBe('sudo -u _spikehog /opt/spikehog/bin/spikehog-panel setup-code');
   });
 
+  it('offers HTTPS before the password goes over the network, with the fingerprint to check', () => {
+    const fingerprint = 'AB:CD:EF:01';
+    render(<Setup minPasswordLength={10} https={{ port: 8443, fingerprint }} onDone={vi.fn()} onAlreadySetUp={vi.fn()} />);
+
+    expect(screen.getByText(/піде мережею відкрито/)).toBeTruthy();
+    expect(screen.getByText(fingerprint)).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'https://localhost:8443/' }).getAttribute('href')).toBe(`https://localhost:8443${location.pathname}`);
+  });
+
   it('checks the passwords before sending them', () => {
     const calls = fakeApi({});
-    render(<Setup minPasswordLength={10} onDone={vi.fn()} onAlreadySetUp={vi.fn()} />);
+    render(<Setup minPasswordLength={10} https={null} onDone={vi.fn()} onAlreadySetUp={vi.fn()} />);
 
     fill('short', 'short');
     expect(screen.getByRole('alert').textContent).toContain('Щонайменше 10 символів');
@@ -44,7 +53,7 @@ describe('Setup', () => {
   });
 
   it('shows the strength while typing', () => {
-    render(<Setup minPasswordLength={10} onDone={vi.fn()} onAlreadySetUp={vi.fn()} />);
+    render(<Setup minPasswordLength={10} https={null} onDone={vi.fn()} onAlreadySetUp={vi.fn()} />);
 
     fireEvent.input(screen.getByLabelText('Пароль'), { target: { value: 'Correct-Horse-Battery-1' } });
 
@@ -54,7 +63,7 @@ describe('Setup', () => {
   it('sets the password and moves on', async () => {
     const calls = fakeApi({ 'POST /api/setup': { status: 201, body: { authenticated: true, minPasswordLength: 10, platform: 'docker' } } });
     const onDone = vi.fn();
-    render(<Setup minPasswordLength={10} onDone={onDone} onAlreadySetUp={vi.fn()} />);
+    render(<Setup minPasswordLength={10} https={null} onDone={onDone} onAlreadySetUp={vi.fn()} />);
 
     fill('correct horse battery', 'correct horse battery');
 
@@ -67,7 +76,7 @@ describe('Setup', () => {
   it('sends the setup code as printed, whatever case it was typed in', async () => {
     const calls = fakeApi({ 'POST /api/setup': { status: 201, body: { authenticated: true, minPasswordLength: 10, platform: 'docker' } } });
     const onDone = vi.fn();
-    render(<Setup minPasswordLength={10} onDone={onDone} onAlreadySetUp={vi.fn()} />);
+    render(<Setup minPasswordLength={10} https={null} onDone={onDone} onAlreadySetUp={vi.fn()} />);
 
     fill('correct horse battery', 'correct horse battery', ' abcde-fghjk ');
 
@@ -79,7 +88,7 @@ describe('Setup', () => {
 
   it('asks for the setup code before sending anything', () => {
     const calls = fakeApi({});
-    render(<Setup minPasswordLength={10} onDone={vi.fn()} onAlreadySetUp={vi.fn()} />);
+    render(<Setup minPasswordLength={10} https={null} onDone={vi.fn()} onAlreadySetUp={vi.fn()} />);
 
     fill('correct horse battery', 'correct horse battery', '');
 
@@ -91,7 +100,7 @@ describe('Setup', () => {
   it('explains a wrong setup code and marks the code field', async () => {
     fakeApi({ 'POST /api/setup': { status: 403, body: { error: 'bad_setup_code', message: 'x' } } });
     const onDone = vi.fn();
-    render(<Setup minPasswordLength={10} onDone={onDone} onAlreadySetUp={vi.fn()} />);
+    render(<Setup minPasswordLength={10} https={null} onDone={onDone} onAlreadySetUp={vi.fn()} />);
 
     fill('correct horse battery', 'correct horse battery', 'WRONG-CODE1');
 
@@ -103,7 +112,7 @@ describe('Setup', () => {
 
   it('says how long to wait after too many wrong codes', async () => {
     fakeApi({ 'POST /api/setup': { status: 429, body: { error: 'locked', message: 'x', retryAfterSec: 90 } } });
-    render(<Setup minPasswordLength={10} onDone={vi.fn()} onAlreadySetUp={vi.fn()} />);
+    render(<Setup minPasswordLength={10} https={null} onDone={vi.fn()} onAlreadySetUp={vi.fn()} />);
 
     fill('correct horse battery', 'correct horse battery');
 
@@ -112,7 +121,7 @@ describe('Setup', () => {
 
   it('tells to open the panel by the server address when the host name is refused', async () => {
     fakeApi({ 'POST /api/setup': { status: 403, body: { error: 'bad_host', message: 'x' } } });
-    render(<Setup minPasswordLength={10} onDone={vi.fn()} onAlreadySetUp={vi.fn()} />);
+    render(<Setup minPasswordLength={10} https={null} onDone={vi.fn()} onAlreadySetUp={vi.fn()} />);
 
     fill('correct horse battery', 'correct horse battery');
 
@@ -122,7 +131,7 @@ describe('Setup', () => {
   it('hands over to login when someone set the password first', async () => {
     fakeApi({ 'POST /api/setup': { status: 409, body: { error: 'already_set_up', message: 'x' } } });
     const onAlreadySetUp = vi.fn();
-    render(<Setup minPasswordLength={10} onDone={vi.fn()} onAlreadySetUp={onAlreadySetUp} />);
+    render(<Setup minPasswordLength={10} https={null} onDone={vi.fn()} onAlreadySetUp={onAlreadySetUp} />);
 
     fill('correct horse battery', 'correct horse battery');
 

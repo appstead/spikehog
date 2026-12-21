@@ -3,6 +3,7 @@ package panel
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -12,6 +13,8 @@ import (
 	"time"
 
 	_ "github.com/glebarez/go-sqlite" // registers the "sqlite" driver, the one Blocky writes the log with
+
+	"github.com/0xERR0R/blocky/spikehog/rulefile"
 )
 
 const (
@@ -241,10 +244,18 @@ func (q *QueryLog) List(ctx context.Context, f QueryFilter) (QueryPage, error) {
 	return page, nil
 }
 
+// probesCondition leaves out spikehog's own probes, which are no device's queries: the panel's DNS check
+// (checkDomain) and the setup check's browser probes (rulefile.BrowserCheckDomain); probesArgs binds it.
+const probesCondition = `question_name <> ? AND question_name NOT LIKE ? ESCAPE '\'`
+
+func probesArgs() []any {
+	return []any{checkDomain, "%." + escapeLike(rulefile.BrowserCheckDomain)}
+}
+
 // conditions turns f into a WHERE clause of fixed strings and its bound arguments.
 func (q *QueryLog) conditions(ctx context.Context, f QueryFilter) (string, []any, error) {
-	where := []string{"question_name <> ?"}
-	args := []any{checkDomain}
+	where := []string{probesCondition}
+	args := probesArgs()
 
 	if !f.Since.IsZero() {
 		low, err := q.sinceRowid(ctx, f.Since)
@@ -400,6 +411,28 @@ func escapeLike(s string) string {
 	return strings.NewReplacer(`\`, `\\`, "%", `\%`, "_", `\_`).Replace(s)
 }
 
+// Asked reports whether a query for name (lower case, no trailing dot) was logged at or after since.
+func (q *QueryLog) Asked(ctx context.Context, name string, since time.Time) (bool, error) {
+	if _, err := os.Stat(q.path); errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+
+	low, err := q.sinceRowid(ctx, since)
+	if err != nil {
+		return false, err
+	}
+
+	var n int
+	err = q.db.QueryRowContext(ctx,
+		"SELECT count(*) FROM (SELECT 1 FROM log_entries WHERE rowid >= ? AND question_name = ? LIMIT 1)",
+		low, name).Scan(&n)
+	if err != nil {
+		return false, fmt.Errorf("query log lookup: %w", err)
+	}
+
+	return n > 0, nil
+}
+
 // DeviceActivity is one device's queries in a time window, from the query log.
 type DeviceActivity struct {
 	IP string
@@ -428,13 +461,14 @@ func (q *QueryLog) Activity(ctx context.Context, since time.Time) ([]DeviceActiv
 			SELECT client_ip, max(client_name) AS name, count(*) AS queries,
 			       sum(response_type = ?) AS blocked, min(rowid) AS first_id, max(rowid) AS last_id
 			FROM log_entries
-			WHERE rowid >= ? AND question_name <> ?
+			WHERE rowid >= ? AND `+probesCondition+`
 			GROUP BY client_ip
 			ORDER BY last_id DESC
 			LIMIT ?
 		) g
 		JOIN log_entries f ON f.rowid = g.first_id
-		JOIN log_entries l ON l.rowid = g.last_id`, blockyBlocked, low, checkDomain, q.maxClients)
+		JOIN log_entries l ON l.rowid = g.last_id`, append(append([]any{blockyBlocked, low}, probesArgs()...),
+		q.maxClients)...)
 	if err != nil {
 		return nil, fmt.Errorf("query log activity: %w", err)
 	}
@@ -512,4 +546,157 @@ func (q *QueryLog) Counts(ctx context.Context, f QueryFilter) (QueryCounts, erro
 	c.Allowed = c.All - c.Blocked
 
 	return c, nil
+}
+
+// DomainCount is a name some clients asked for, and how often.
+type DomainCount struct {
+	Domain  string `json:"domain"`
+	Queries int    `json:"queries"`
+}
+
+// Domains lists the names clients asked for since the given time and got an answer for (not blocked),
+// the limit asked most often first.
+func (q *QueryLog) Domains(ctx context.Context, clients []string, since time.Time, limit int) ([]DomainCount, error) {
+	if len(clients) == 0 {
+		return nil, nil
+	}
+
+	if _, err := os.Stat(q.path); errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+
+	low, err := q.sinceRowid(ctx, since)
+	if err != nil {
+		return nil, err
+	}
+
+	list, err := json.Marshal(clients)
+	if err != nil {
+		return nil, fmt.Errorf("query log domains: %w", err)
+	}
+
+	args := append(append([]any{low, blockyBlocked}, probesArgs()...), string(list), limit)
+
+	rows, err := q.db.QueryContext(ctx, `
+		SELECT lower(rtrim(question_name, '.')) AS name, count(*) AS n FROM log_entries
+		WHERE rowid >= ? AND response_type <> ? AND `+probesCondition+`
+		  AND client_ip IN (SELECT value FROM json_each(?))
+		GROUP BY name ORDER BY n DESC, name LIMIT ?`, args...)
+	if err != nil {
+		return nil, fmt.Errorf("query log domains: %w", err)
+	}
+	defer rows.Close()
+
+	var out []DomainCount
+
+	for rows.Next() {
+		var d DomainCount
+		if err := rows.Scan(&d.Domain, &d.Queries); err != nil {
+			return nil, fmt.Errorf("query log domains: %w", err)
+		}
+
+		out = append(out, d)
+	}
+
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("query log domains: %w", err)
+	}
+
+	return out, nil
+}
+
+// maxWindowNames bounds the names one anomaly pass reads: a tunnel at full speed fills it in minutes.
+const maxWindowNames = 20000
+
+// windowNameLength: shorter names are read only when they got NXDOMAIN; a tunnel's names are long.
+const windowNameLength = 35
+
+// QueryWindow is what anomaly detection reads of the query log since a moment: the queries of every
+// client address, and the distinct names a client got NXDOMAIN for or that are long. Blocked queries and
+// the panel's probes are left out.
+type QueryWindow struct {
+	Queries map[string]int
+	Names   []WindowName
+}
+
+// WindowName is one client's name in a QueryWindow; NX: it got NXDOMAIN.
+type WindowName struct {
+	Client string
+	Name   string
+	NX     bool
+}
+
+// Window reads the QueryWindow since since.
+func (q *QueryLog) Window(ctx context.Context, since time.Time) (QueryWindow, error) {
+	w := QueryWindow{Queries: map[string]int{}}
+
+	if _, err := os.Stat(q.path); errors.Is(err, os.ErrNotExist) {
+		return w, nil
+	}
+
+	low, err := q.sinceRowid(ctx, since)
+	if err != nil {
+		return w, err
+	}
+
+	if err := q.windowQueries(ctx, low, w.Queries); err != nil {
+		return w, err
+	}
+
+	rows, err := q.db.QueryContext(ctx, `
+		SELECT client_ip, lower(rtrim(question_name, '.')) AS name, max(response_code = 'NXDOMAIN')
+		FROM log_entries
+		WHERE rowid >= ? AND response_type <> ? AND `+probesCondition+`
+		  AND (response_code = 'NXDOMAIN' OR length(question_name) >= ?)
+		GROUP BY client_ip, name
+		LIMIT ?`, append(append([]any{low, blockyBlocked}, probesArgs()...), windowNameLength, maxWindowNames)...)
+	if err != nil {
+		return w, fmt.Errorf("query log window: %w", err)
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var n WindowName
+		if err := rows.Scan(&n.Client, &n.Name, &n.NX); err != nil {
+			return w, fmt.Errorf("query log window: %w", err)
+		}
+
+		w.Names = append(w.Names, n)
+	}
+
+	if err := rows.Err(); err != nil {
+		return w, fmt.Errorf("query log window: %w", err)
+	}
+
+	return w, nil
+}
+
+func (q *QueryLog) windowQueries(ctx context.Context, low int64, into map[string]int) error {
+	rows, err := q.db.QueryContext(ctx, `
+		SELECT client_ip, count(*) FROM log_entries
+		WHERE rowid >= ? AND `+probesCondition+`
+		GROUP BY client_ip
+		LIMIT ?`, append(append([]any{low}, probesArgs()...), q.maxClients)...)
+	if err != nil {
+		return fmt.Errorf("query log window counts: %w", err)
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var (
+			client string
+			n      int
+		)
+		if err := rows.Scan(&client, &n); err != nil {
+			return fmt.Errorf("query log window counts: %w", err)
+		}
+
+		into[client] = n
+	}
+
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("query log window counts: %w", err)
+	}
+
+	return nil
 }

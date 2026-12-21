@@ -1,0 +1,36 @@
+# spikehog category "video": video and streaming services, for kids devices that have it.
+# Kept by spikehog with each release. A service missing here: block it for every device in the panel's Lists,
+# or tell us. "*.example.com" blocks example.com and every subdomain.
+*.youtube.com
+*.youtu.be
+*.youtube-nocookie.com
+*.youtubekids.com
+*.youtubei.googleapis.com
+*.googlevideo.com
+*.ytimg.com
+*.twitch.tv
+*.ttvnw.net
+*.jtvnw.net
+*.kick.com
+*.netflix.com
+*.netflix.net
+*.nflxvideo.net
+*.nflximg.net
+*.nflxext.com
+*.nflxso.net
+*.disneyplus.com
+*.disney-plus.net
+*.dssott.com
+*.bamgrid.com
+*.primevideo.com
+*.aiv-cdn.net
+*.aiv-delivery.net
+*.max.com
+*.hbomax.com
+*.vimeo.com
+*.vimeocdn.com
+*.dailymotion.com
+*.dmcdn.net
+*.rumble.com
+*.megogo.net
+*.sweet.tv

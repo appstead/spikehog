@@ -16,6 +16,7 @@ import (
 
 	"github.com/0xERR0R/blocky/spikehog/blockyconf"
 	"github.com/0xERR0R/blocky/spikehog/layout"
+	"github.com/0xERR0R/blocky/spikehog/rulefile"
 	"github.com/go-chi/chi/v5"
 )
 
@@ -24,8 +25,10 @@ const (
 	maxBodyBytes = 4 << 10
 	maxPause     = 24 * time.Hour
 
-	contentSecurityPolicy = "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; " +
-		"frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+	// img-src lets the setup check load an image from a probe name (rulefile.BrowserCheckDomain), which
+	// never resolves: only the DNS lookup it makes matters, and spikehog answers it locally
+	contentSecurityPolicy = "default-src 'self'; img-src 'self' data: http://*." + rulefile.BrowserCheckDomain +
+		"; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
 )
 
 // Server is the panel's HTTP API plus the static web UI: sessions, the password and HTTP on top of Ops.
@@ -34,27 +37,37 @@ type Server struct {
 
 	auth     *Auth
 	tokens   *Tokens
-	sessions *Sessions
-	limiter  *LoginLimiter
+	passkeys *Passkeys
+	// passkeyLogins and passkeyRegs are the open WebAuthn challenges; logins from anyone cannot crowd out
+	// a registration.
+	passkeyLogins *ceremonies
+	passkeyRegs   *ceremonies
+	sessions      *Sessions
+	limiter       *LoginLimiter
 	// mcpLimiter throttles wrong access tokens, apart from wrong passwords.
 	mcpLimiter *LoginLimiter
 	prefs      *preferencesStore
-	ui         fs.FS
+	// tls is the panel's certificate; nil when HTTPS is off.
+	tls *PanelTLS
+	ui  fs.FS
 }
 
 // Deps are the parts the server is built from.
 type Deps struct {
-	Auth    *Auth
-	Tokens  *Tokens
-	Blocky  *Blocky
-	Queries *QueryLog
-	Rules   *Rules
-	Devices *Devices
+	Auth     *Auth
+	Tokens   *Tokens
+	Passkeys *Passkeys
+	Blocky   *Blocky
+	Queries  *QueryLog
+	Rules    *Rules
+	Devices  *Devices
 	// Neighbours overrides the host's neighbour table (tests).
 	Neighbours func() (map[string]string, error)
 	// UI is the built web UI, index.html at its root.
 	UI  fs.FS
 	Log *slog.Logger
+	// TLS is the panel's certificate; nil when HTTPS is off.
+	TLS *PanelTLS
 }
 
 // NewServer wires the panel together.
@@ -64,34 +77,60 @@ func NewServer(cfg Config, deps Deps) *Server {
 		neighbours = systemNeighbours
 	}
 
-	return &Server{
+	prefs := newPreferencesStore(cfg.PanelDir())
+	s := &Server{
 		Ops: &Ops{
-			cfg:        cfg,
-			blocky:     deps.Blocky,
-			queries:    deps.Queries,
-			rules:      deps.Rules,
-			devices:    deps.Devices,
-			activity:   &activityCache{ttl: activityTTL},
-			refresher:  &listRefresher{},
-			settings:   &settingsStore{paths: blockyconf.Paths{ConfigDir: cfg.ConfigDir, DataDir: cfg.DataDir}},
-			neighbours: neighbours,
-			applyWait:  applyWait,
-			log:        deps.Log,
+			cfg:         cfg,
+			blocky:      deps.Blocky,
+			queries:     deps.Queries,
+			rules:       deps.Rules,
+			devices:     deps.Devices,
+			activity:    &activityCache{ttl: activityTTL},
+			refresher:   &listRefresher{},
+			settings:    &settingsStore{paths: blockyconf.Paths{ConfigDir: cfg.ConfigDir, DataDir: cfg.DataDir}},
+			neighbours:  neighbours,
+			applyWait:   applyWait,
+			notify:      newNotifier(cfg.PanelDir(), deps.Log),
+			anomalies:   newAnomalyStore(cfg.PanelDir()),
+			reportState: newReportState(cfg.PanelDir()),
+			prefs:       prefs,
+			updates:     newUpdateChecker(releasesURL),
+			release:     version,
+			log:         deps.Log,
 		},
-		auth:       deps.Auth,
-		tokens:     deps.Tokens,
-		sessions:   NewSessions(cfg.SessionTTL),
-		limiter:    NewLoginLimiter(),
-		mcpLimiter: NewLoginLimiter(),
-		prefs:      newPreferencesStore(cfg.PanelDir()),
-		ui:         deps.UI,
+		auth:          deps.Auth,
+		tokens:        deps.Tokens,
+		passkeys:      deps.Passkeys,
+		passkeyLogins: newCeremonies(),
+		passkeyRegs:   newCeremonies(),
+		sessions:      NewSessions(cfg.SessionTTL),
+		limiter:       NewLoginLimiter(),
+		mcpLimiter:    NewLoginLimiter(),
+		prefs:         prefs,
+		ui:            deps.UI,
+		tls:           deps.TLS,
+	}
+	s.settingsSaved = s.refreshCertificate
+
+	return s
+}
+
+// refreshCertificate reissues the HTTPS certificate when its names changed: a local name for this machine
+// is trusted at once, not at the next hourly refresh.
+func (s *Server) refreshCertificate() {
+	if s.tls == nil {
+		return
+	}
+
+	if err := s.tls.Refresh(); err != nil {
+		s.log.Error("Server.refreshCertificate: the certificate keeps its names", "error", err)
 	}
 }
 
 // Handler returns the root HTTP handler.
 func (s *Server) Handler() http.Handler {
 	r := chi.NewRouter()
-	r.Use(securityHeaders, s.checkHost)
+	r.Use(securityHeaders, s.checkHost, s.httpsOnly)
 
 	r.Get("/healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("ok")) })
 
@@ -101,40 +140,11 @@ func (s *Server) Handler() http.Handler {
 		r.Get("/session", s.handleSession)
 		r.Post("/setup", s.handleSetup)
 		r.Post("/login", s.handleLogin)
+		r.Post("/login/passkey/begin", s.handlePasskeyLoginBegin)
+		r.Post("/login/passkey", s.handlePasskeyLogin)
 		r.Post("/logout", s.handleLogout)
 
-		r.Group(func(r chi.Router) {
-			r.Use(s.requireSession)
-
-			r.Get("/status", s.handleStatus)
-			r.Post("/pause", s.handlePause)
-			r.Post("/resume", s.handleResume)
-			r.Get("/stats", s.handleStats)
-			r.Post("/password", s.handlePassword)
-			r.Get("/queries", s.handleQueries)
-			r.Get("/queries/counts", s.handleQueryCounts)
-			r.Delete("/queries", s.handleClearQueries)
-			r.Get("/rules", s.handleListRules)
-			r.Post("/rules", s.handleSetRule)
-			r.Delete("/rules", s.handleRemoveRule)
-			r.Get("/lists", s.handleLists)
-			r.Post("/lists/refresh", s.handleRefreshLists)
-			r.Get("/devices", s.handleDevices)
-			r.Put("/devices", s.handleUpdateDevice)
-			r.Get("/devices/export", s.handleExportDevices)
-			r.Post("/devices/import", s.handleImportDevices)
-			r.Get("/settings", s.handleSettings)
-			r.Put("/settings", s.handleChangeSettings)
-			r.Get("/preferences", s.handlePreferences)
-			r.Put("/preferences", s.handleSetPreferences)
-			r.Get("/backup", s.handleBackup)
-			r.Post("/backup", s.handleRestore)
-			r.Get("/system", s.handleSystem)
-			r.Get("/check", s.handleCheck)
-			r.Get("/tokens", s.handleTokens)
-			r.Post("/tokens", s.handleCreateToken)
-			r.Delete("/tokens", s.handleRevokeToken)
-		})
+		r.Group(s.sessionRoutes)
 
 		r.NotFound(func(w http.ResponseWriter, _ *http.Request) {
 			writeError(w, http.StatusNotFound, "not_found", "no such endpoint")
@@ -148,6 +158,50 @@ func (s *Server) Handler() http.Handler {
 	return r
 }
 
+// sessionRoutes are the endpoints that need a session.
+func (s *Server) sessionRoutes(r chi.Router) {
+	r.Use(s.requireSession)
+
+	r.Get("/status", s.handleStatus)
+	r.Post("/pause", s.handlePause)
+	r.Post("/resume", s.handleResume)
+	r.Get("/stats", s.handleStats)
+	r.Post("/password", s.handlePassword)
+	r.Get("/queries", s.handleQueries)
+	r.Get("/queries/counts", s.handleQueryCounts)
+	r.Delete("/queries", s.handleClearQueries)
+	r.Get("/rules", s.handleListRules)
+	r.Post("/rules", s.handleSetRule)
+	r.Delete("/rules", s.handleRemoveRule)
+	r.Get("/lists", s.handleLists)
+	r.Post("/lists/refresh", s.handleRefreshLists)
+	r.Get("/devices", s.handleDevices)
+	r.Put("/devices", s.handleUpdateDevice)
+	r.Put("/devices/quarantine", s.handleSetQuarantine)
+	r.Get("/devices/export", s.handleExportDevices)
+	r.Post("/devices/import", s.handleImportDevices)
+	r.Get("/settings", s.handleSettings)
+	r.Put("/settings", s.handleChangeSettings)
+	r.Get("/preferences", s.handlePreferences)
+	r.Put("/preferences", s.handleSetPreferences)
+	r.Get("/backup", s.handleBackup)
+	r.Post("/backup", s.handleRestore)
+	r.Get("/system", s.handleSystem)
+	r.Get("/check", s.handleCheck)
+	r.Get("/check/browser", s.handleBrowserCheck)
+	r.Get("/tokens", s.handleTokens)
+	r.Post("/tokens", s.handleCreateToken)
+	r.Delete("/tokens", s.handleRevokeToken)
+	r.Route("/notifications", s.notifyRoutes)
+	r.Route("/iot", s.iotRoutes)
+	r.Route("/anomalies", s.anomalyRoutes)
+	r.Get("/report", s.handleReport)
+	r.Get("/update", s.handleUpdate)
+	r.Post("/update", s.handleStartUpdate)
+	r.Route("/passkeys", s.passkeyRoutes)
+	r.Get("/tls/ca.crt", s.handleCACert)
+}
+
 // ---- session & auth
 
 type sessionInfo struct {
@@ -156,6 +210,9 @@ type sessionInfo struct {
 	MinPasswordLength int  `json:"minPasswordLength"`
 	// Platform is layout.Platform: the UI shows that platform's commands (setup code, password reset).
 	Platform string `json:"platform"`
+	// HTTPS is the panel's HTTPS port and CA fingerprint; null when it is off. The fingerprint is public: a
+	// user compares it with the installer's before trusting the CA.
+	HTTPS *httpsInfo `json:"https"`
 }
 
 func (s *Server) handleSession(w http.ResponseWriter, r *http.Request) {
@@ -164,6 +221,7 @@ func (s *Server) handleSession(w http.ResponseWriter, r *http.Request) {
 		Authenticated:     s.sessions.Valid(sessionToken(r), s.auth.Version()),
 		MinPasswordLength: MinPasswordLength,
 		Platform:          layout.Platform,
+		HTTPS:             s.httpsInfo(),
 	})
 }
 
@@ -238,22 +296,40 @@ func (s *Server) checkSetupCode(w http.ResponseWriter, addr, code string) bool {
 		return true
 	}
 
+	s.refuse(w, addr, refusal{
+		status: http.StatusForbidden, code: "bad_setup_code",
+		message: "wrong setup code; `spikehog-panel setup-code` on the server shows it",
+		log:     "Server.handleSetup: wrong setup code",
+	})
+
+	return false
+}
+
+// refusal is how a wrong password or setup code is answered and logged.
+type refusal struct {
+	status  int
+	code    string
+	message string
+	log     string
+}
+
+func wrongPassword(message, log string) refusal {
+	return refusal{status: http.StatusUnauthorized, code: "wrong_password", message: message, log: log}
+}
+
+// refuse counts a wrong secret against the client's limit and answers it; the failure that uses up the
+// client's attempts locks it out instead.
+func (s *Server) refuse(w http.ResponseWriter, addr string, why refusal) {
 	left, lockedFor := s.limiter.Fail(addr)
-	s.log.Warn("Server.handleSetup: wrong setup code", "client", addr, "attemptsLeft", left)
+	s.log.Warn(why.log, "client", addr, "attemptsLeft", left)
 
 	if left == 0 {
 		writeLocked(w, lockedFor)
 
-		return false
+		return
 	}
 
-	writeJSON(w, http.StatusForbidden, loginError{
-		Error:        "bad_setup_code",
-		Message:      "wrong setup code; `spikehog-panel setup-code` on the server shows it",
-		AttemptsLeft: &left,
-	})
-
-	return false
+	writeJSON(w, why.status, loginError{Error: why.code, Message: why.message, AttemptsLeft: &left})
 }
 
 type loginError struct {
@@ -284,18 +360,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if !s.auth.Verify(body.Password) {
-		left, lockedFor := s.limiter.Fail(addr)
-		s.log.Warn("panel login failed", "client", addr, "attemptsLeft", left)
-
-		if left == 0 {
-			writeLocked(w, lockedFor)
-
-			return
-		}
-
-		writeJSON(w, http.StatusUnauthorized, loginError{
-			Error: "wrong_password", Message: "wrong password", AttemptsLeft: &left,
-		})
+		s.refuse(w, addr, wrongPassword("wrong password", "panel login failed"))
 
 		return
 	}
@@ -341,18 +406,7 @@ func (s *Server) handlePassword(w http.ResponseWriter, r *http.Request) {
 
 	switch err := s.auth.Change(body.Current, body.Next); {
 	case errors.Is(err, errWrongPassword):
-		left, lockedFor := s.limiter.Fail(addr)
-		s.log.Warn("panel password change: wrong current password", "client", addr, "attemptsLeft", left)
-
-		if left == 0 {
-			writeLocked(w, lockedFor)
-
-			return
-		}
-
-		writeJSON(w, http.StatusUnauthorized, loginError{
-			Error: "wrong_password", Message: "current password is wrong", AttemptsLeft: &left,
-		})
+		s.refuse(w, addr, wrongPassword("current password is wrong", "panel password change: wrong current password"))
 
 		return
 	case errors.Is(err, ErrWeakPassword):

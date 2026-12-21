@@ -39,6 +39,8 @@ NATIVE_DIR=/opt/spikehog
 SERVICE_USER=spikehog
 UNITS=/etc/systemd/system
 UNIT_NAMES='spikehog-dns.service spikehog-panel.service'
+# the updater the panel starts (spikehog/update.sh): it runs as root, so its state lives outside data/
+UPDATE_UNITS='spikehog-update.path spikehog-update.service'
 
 # ---------- output helpers
 
@@ -365,6 +367,32 @@ upgrade_lists() {
   ok "config/config.yml: the HaGeZi lists now block subdomains too"
 }
 
+# upgrade_doh <config.yml>: a config.yml from before 0.4 has no doh list group (encrypted DNS servers a device
+# could go around spikehog with). Add it and give it to kids devices where the file still has the stock lines.
+upgrade_doh() {
+  grep -q '^    doh:' "$1" && return 0
+  if ! grep -q '^      - https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@latest/wildcard/nsfw.txt$' "$1" ||
+    ! grep -q '^    spikehog-kids:$' "$1"; then
+    warn "config/config.yml: no doh list group, so kids devices can use encrypted DNS of their own (README: Bypass protection)"
+    return 0
+  fi
+  new=$(awk '
+    kids && !/^      - / { print "      - doh"; kids = 0 }
+    { print }
+    /^    spikehog-kids:$/ { kids = 1 }
+    /^      - https:\/\/cdn\.jsdelivr\.net\/gh\/hagezi\/dns-blocklists@latest\/wildcard\/nsfw\.txt$/ && !added {
+      print "    # encrypted DNS servers (DoH, DoT) a device could use to go around spikehog; kids devices always,"
+      print "    # everyone else when the panel'"'"'s setting \"Блокувати обхід DNS\" is on"
+      print "    doh:"
+      print "      - https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@latest/wildcard/doh.txt"
+      added = 1
+    }
+    END { if (kids) print "      - doh" }
+  ' "$1") || return 1
+  printf '%s\n' "$new" | $SUDO tee "$1" > /dev/null || return 1
+  ok "config/config.yml: kids devices are now blocked from encrypted DNS servers (doh list)"
+}
+
 # install_config: config.yml and the lists, never over the user's own on a reinstall.
 install_config() {
   for f in config.yml allowlist.txt denylist.txt; do
@@ -372,6 +400,7 @@ install_config() {
       ok "kept existing config/$f"
       if [ "$f" = config.yml ]; then
         upgrade_lists "$SPIKEHOG_DIR/config/$f" || die "could not update the lists in config/$f"
+        upgrade_doh "$SPIKEHOG_DIR/config/$f" || die "could not add the doh list to config/$f"
       fi
       continue
     fi
@@ -459,6 +488,21 @@ read_setup_code() {
   esac
 }
 
+# CA_FINGERPRINT: the SHA-256 of the panel's own CA, to check when a device is told to trust it; empty when
+# HTTPS is off or the panel has not made it yet
+CA_FINGERPRINT=''
+read_ca_fingerprint() {
+  if [ "$MODE" = native ]; then
+    fp=$(as_service "$NATIVE_DIR/bin/spikehog-panel" ca-fingerprint 2> /dev/null | tr -d ' \r\n') || fp=''
+  else
+    fp=$($SUDO docker exec spikehog-panel /app/spikehog-panel ca-fingerprint 2> /dev/null | tr -d ' \r\n') || fp=''
+  fi
+  case $fp in
+    '' | *[!0-9A-F:]*) CA_FINGERPRINT='' ;;
+    *) if [ ${#fp} -eq 95 ]; then CA_FINGERPRINT=$fp; else CA_FINGERPRINT=''; fi ;;
+  esac
+}
+
 next_steps() {
   ip=${LAN_IP:-"<this machine's IP>"}
   port=8080
@@ -492,6 +536,15 @@ EOF
     cat <<EOF
 ${B}Open the panel${N}:
     http://${url_host}:${port}
+
+EOF
+  fi
+  if [ -n "$CA_FINGERPRINT" ]; then
+    cat <<EOF
+${B}Safer over HTTPS${N}: https://${url_host}:8443
+  spikehog signs it with a certificate of its own; Settings → HTTPS in the panel shows how to trust it on each
+  device. Install it only if its SHA-256 fingerprint is:
+    ${CA_FINGERPRINT}
 
 EOF
   fi
@@ -659,6 +712,7 @@ install_native() {
   for b in spikehog spikehog-dns spikehog-panel; do
     $ROOT install -m 755 "$WORK/spikehog/bin/$b" "$NATIVE_DIR/bin/$b" || die "could not install $NATIVE_DIR/bin/$b"
   done
+  install_updater
   install_config
   save_installer
   $ROOT cp "$WORK/spikehog/VERSION" "$NATIVE_DIR/VERSION"
@@ -678,6 +732,22 @@ start_native() {
   $ROOT systemctl enable --quiet $UNIT_NAMES || die "could not enable the spikehog services"
   # shellcheck disable=SC2086
   $ROOT systemctl restart $UNIT_NAMES || die "could not start spikehog; see: journalctl -u spikehog-dns -u spikehog-panel"
+  if [ -f "$UNITS/spikehog-update.path" ]; then
+    $ROOT systemctl enable --quiet --now spikehog-update.path || warn "updates from the panel are off: spikehog-update.path did not start"
+  fi
+}
+
+# install_updater: spikehog-update and its units, so the panel can update spikehog without root of its own.
+# An archive without them (an older release) leaves the panel showing the installer command instead.
+install_updater() {
+  [ -f "$WORK/spikehog/bin/spikehog-update" ] && [ -f "$WORK/spikehog/systemd/spikehog-update.path" ] || return 0
+  $ROOT install -m 755 "$WORK/spikehog/bin/spikehog-update" "$NATIVE_DIR/bin/spikehog-update" \
+    || die "could not install $NATIVE_DIR/bin/spikehog-update"
+  $ROOT mkdir -p "$NATIVE_DIR/update"
+  $ROOT chmod 755 "$NATIVE_DIR/update"
+  for u in $UPDATE_UNITS; do
+    $ROOT install -m 644 "$WORK/spikehog/systemd/$u" "$UNITS/$u" || die "could not install $UNITS/$u"
+  done
 }
 
 # panel_port: the panel's port: 8080, or SPIKEHOG_PANEL_LISTEN's from `systemctl edit spikehog-panel`.
@@ -715,12 +785,14 @@ uninstall_native() {
   SPIKEHOG_DIR=$NATIVE_DIR
   info "stopping spikehog"
   # shellcheck disable=SC2086
-  $ROOT systemctl disable --now $UNIT_NAMES 2> /dev/null || true
-  $ROOT rm -f /etc/systemd/system/spikehog-dns.service /etc/systemd/system/spikehog-panel.service
+  $ROOT systemctl disable --now spikehog-update.path $UNIT_NAMES 2> /dev/null || true
+  $ROOT rm -f /etc/systemd/system/spikehog-dns.service /etc/systemd/system/spikehog-panel.service \
+    /etc/systemd/system/spikehog-update.path /etc/systemd/system/spikehog-update.service
   $ROOT systemctl daemon-reload
-  $ROOT rm -rf /opt/spikehog/bin
+  $ROOT rm -rf /opt/spikehog/bin /opt/spikehog/update
   [ "$1" = --purge ] || return 0
-  $ROOT rm -rf /etc/systemd/system/spikehog-dns.service.d /etc/systemd/system/spikehog-panel.service.d
+  $ROOT rm -rf /etc/systemd/system/spikehog-dns.service.d /etc/systemd/system/spikehog-panel.service.d \
+    /etc/systemd/system/spikehog-update.service.d
   if id "$SERVICE_USER" > /dev/null 2>&1; then
     $ROOT userdel "$SERVICE_USER" || warn "could not remove the service account $SERVICE_USER"
   fi
@@ -819,6 +891,7 @@ if [ "${SPIKEHOG_INSTALL_SOURCED:-0}" != 1 ]; then
         start
       fi
       read_setup_code
+      read_ca_fingerprint
       next_steps
       ;;
     uninstall) uninstall "${2:-}" ;;

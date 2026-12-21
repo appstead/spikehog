@@ -45,7 +45,7 @@ Run from the repository root.
 | compile | `go build ./... && go vet ./spikehog/...` |
 | test | `go test -race ./spikehog/...` · one test: `go test ./spikehog/panel -run TestLoginLockout` · Blocky code: `make test` |
 | web | `cd spikehog/panel/web && npm run check` (tsc, eslint, vitest) and `npm run build` |
-| shell | `sh -n spikehog/install.sh && shellcheck -s sh spikehog/install.sh` (and `spikehog/build-archive.sh`, `spikehog/macos/*.sh`, `spikehog/integrations/**/*.sh`) · `sh spikehog/install_test.sh && sh spikehog/macos/install_test.sh && sh spikehog/integrations/claude-code/skills/spikehog-install/preflight_test.sh` |
+| shell | `sh -n spikehog/install.sh && shellcheck -s sh spikehog/install.sh` (and `spikehog/build-archive.sh`, `spikehog/update.sh`, `spikehog/macos/*.sh`, `spikehog/integrations/**/*.sh`) · `sh spikehog/install_test.sh && sh spikehog/update_test.sh && sh spikehog/macos/install_test.sh && sh spikehog/integrations/claude-code/skills/spikehog-install/preflight_test.sh` |
 | build | `docker build -f spikehog/Dockerfile -t spikehog:dev .` |
 
 Upstream CI (`makefile.yml`) runs build, test, race, docker-build, e2e-test, goreleaser, lint and
@@ -55,7 +55,8 @@ version pinned in `spikehog/Dockerfile` and builds the multi-arch image.
 Environment: no `.env`. The panel reads `SPIKEHOG_PANEL_LISTEN` (`:8080`), `SPIKEHOG_BLOCKY_URL`
 (`http://127.0.0.1:4000`), `SPIKEHOG_DATA_DIR` (`/app/data`), `SPIKEHOG_CONFIG_DIR` (`/app/config`,
 read-only; both default to `/opt/spikehog/…` in macOS builds and Linux builds with `-tags native`, `spikehog/layout`), `SPIKEHOG_DNS_ADDR` (`127.0.0.1:53`, the setup check's DNS probe) and `SPIKEHOG_PANEL_HOSTS`
-(extra host names the panel answers to, comma-separated; see `panel/hosts.go`). `spikehog-dns` reads
+(extra host names the panel answers to, comma-separated; see `panel/hosts.go`) and `SPIKEHOG_PANEL_TLS_LISTEN`
+(`:8443`, or `off`; the panel's HTTPS with its own CA, `panel/tlscert.go`). `spikehog-dns` reads
 `SPIKEHOG_CONFIG_DIR` and `SPIKEHOG_DATA_DIR` too; both sides find the rule files in
 `$SPIKEHOG_DATA_DIR/rules` (`rulefile.DirIn`). The installer reads `SPIKEHOG_VERSION` (files and image
 from one release), `SPIKEHOG_REF`, `SPIKEHOG_IMAGE`, `SPIKEHOG_SRC`, `SPIKEHOG_ALLOW_PUBLIC`, `SPIKEHOG_NATIVE`
@@ -71,12 +72,13 @@ spikehog/
   Dockerfile           multi-arch scratch image
   docker-compose.yml   the service(s), host networking, data volume
   install.sh           one-command installer (POSIX sh): Docker, or native with systemd; on macOS it hands over to macos/install.sh
+  update.sh            spikehog-update: installs the release the panel asks for on a native install, as root; rolls back
   build-archive.sh     the native release archives (macOS, Linux)
   macos/               native macOS install: install.sh, launchd plists
-  linux/               native Linux install: the systemd units (install.sh installs them)
+  linux/               native Linux install: the systemd units, incl. spikehog-update.path (install.sh installs them)
   panel/               web panel: auth, sessions, Blocky client, HTTP API, embedded UI (ui/dist, else ui/fallback)
   panel/web/           the UI's source: Preact + TypeScript, Vite; tokens.css from the Penpot tokens
-  cmd/spikehog-panel/  panel binary: serve · healthcheck · reset-password · setup-code
+  cmd/spikehog-panel/  panel binary: serve · healthcheck · reset-password · setup-code · ca-fingerprint · allow-http
   cmd/spikehog-dns/    the entrypoint: runs Blocky (the spikehog binary next to it), restarts it on new settings
   blockyconf/          the panel's settings.yml on top of config.yml: format, paths, marker, supervisor
   rulefile/            rule files shared by the panel (writes) and rulesresolver (reads)
@@ -93,8 +95,8 @@ spikehog/
 - **Blocky's files stay unedited unless a feature cannot work otherwise.** `git merge upstream/main` must
   stay conflict-free. Details: `.claude/rules/fork.md`.
 - **Blocky's HTTP API is reached only through the panel.** It has no auth (anyone could switch blocking
-  off), so it listens on localhost; every panel endpoint except `/healthz`, `/api/session`, `/api/setup`
-  and `/api/login` requires a session; `/mcp` (for AI assistants) requires an access token instead, and
+  off), so it listens on localhost; every panel endpoint except `/healthz`, `/api/session`, `/api/setup`,
+  `/api/login` and `/api/login/passkey[/begin]` (WebAuthn, `panel/passkeys_handler.go`) requires a session; `/mcp` (for AI assistants) requires an access token instead, and
   does not exist while no token does. The first password needs the one-time setup code
   (`panel/setup-code`), and every route but `/healthz` refuses unknown `Host` names (DNS rebinding).
   Reference: `spikehog/panel/server.go`, `spikehog/panel/mcp.go`, `spikehog/panel/hosts.go`.

@@ -38,6 +38,8 @@ go build -tags 'static native' -trimpath \
 go build -tags native -trimpath -ldflags="-s -w -X $blocky/spikehog/panel.version=$version" \
   -o "$root/bin/spikehog-panel" ./spikehog/cmd/spikehog-panel
 go build -tags native -trimpath -ldflags="-s -w" -o "$root/bin/spikehog-dns" ./spikehog/cmd/spikehog-dns
+# the updater the panel's "Оновити" starts, as root (spikehog-update.path, or the launchd update job)
+install -m 755 spikehog/update.sh "$root/bin/spikehog-update"
 
 # config.yml names the image's paths; a native install has the same layout under /opt/spikehog
 for f in config.yml allowlist.txt denylist.txt; do
@@ -46,12 +48,14 @@ done
 case $os in
   darwin)
     mkdir -p "$root/launchd"
-    cp spikehog/macos/io.github.appstead.spikehog.dns.plist spikehog/macos/io.github.appstead.spikehog.panel.plist "$root/launchd/"
+    cp spikehog/macos/io.github.appstead.spikehog.dns.plist spikehog/macos/io.github.appstead.spikehog.panel.plist \
+      spikehog/macos/io.github.appstead.spikehog.update.plist "$root/launchd/"
     cp spikehog/macos/install.sh "$root/install.sh"
     ;;
   linux)
     mkdir -p "$root/systemd"
-    cp spikehog/linux/spikehog-dns.service spikehog/linux/spikehog-panel.service "$root/systemd/"
+    cp spikehog/linux/spikehog-dns.service spikehog/linux/spikehog-panel.service spikehog/linux/spikehog-update.path \
+      spikehog/linux/spikehog-update.service "$root/systemd/"
     ;;
 esac
 printf '%s\n' "$version" > "$root/VERSION"

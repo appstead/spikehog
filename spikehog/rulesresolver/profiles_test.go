@@ -102,6 +102,8 @@ type chainSetup struct {
 	allow, deny, profiles string
 	lists                 []string
 	cname                 map[string]string
+	// now is the host's clock; nil is time.Now
+	now func() time.Time
 }
 
 func newChainFixture(t *testing.T, s chainSetup) *chainFixture {
@@ -135,6 +137,7 @@ func newChainFixture(t *testing.T, s chainSetup) *chainFixture {
 		enabled: func() bool { return true },
 		bypass:  func() resolver.Resolver { return f.below },
 		mac:     func(ip net.IP) string { return macs[ip.String()] },
+		now:     s.now,
 	})
 	f.r.Next(f.blocking)
 
@@ -172,6 +175,22 @@ func TestKidsDeviceQueriesCarryTheKidsClientName(t *testing.T) {
 		"a.example": {"phone", rulefile.KidsClient},
 		"b.example": {"phone", rulefile.KidsClient},
 		"c.example": {"phone"},
+	} {
+		if got := f.blocking.clientsFor(name); len(got) != 1 || !slices.Equal(got[0], want) {
+			t.Errorf("%s: client names %v, want %v", name, got, want)
+		}
+	}
+}
+
+func TestAKidsDeviceCarriesTheClientNamesOfItsCategories(t *testing.T) {
+	f := newChainFixture(t, chainSetup{profiles: "kids " + kidMAC + " d1\ncategories d1 gaming,social\nkids 192.168.0.30 d2\n"})
+
+	f.query(t, kidIP, "a.example")
+	f.query(t, "192.168.0.30", "b.example")
+
+	for name, want := range map[string][]string{
+		"a.example": {"phone", rulefile.KidsClient, "spikehog-kids-gaming", "spikehog-kids-social"},
+		"b.example": {"phone", rulefile.KidsClient},
 	} {
 		if got := f.blocking.clientsFor(name); len(got) != 1 || !slices.Equal(got[0], want) {
 			t.Errorf("%s: client names %v, want %v", name, got, want)

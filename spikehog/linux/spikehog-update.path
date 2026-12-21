@@ -1,0 +1,12 @@
+# Starts spikehog-update.service when the web panel asks for an update (Settings → Оновлення).
+# Installed by spikehog/install.sh (native mode).
+[Unit]
+Description=spikehog update requests from the web panel
+Documentation=https://github.com/appstead/spikehog
+
+[Path]
+PathExists=/opt/spikehog/data/panel/update-request
+Unit=spikehog-update.service
+
+[Install]
+WantedBy=multi-user.target

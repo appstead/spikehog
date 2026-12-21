@@ -165,10 +165,17 @@ unset -f curl
 
 # ---- the setup code: shown on a fresh install, absent once a password is set
 # PANEL_CODE: what `spikehog-panel setup-code` prints; "set" fails as it does once a password is set
+# PANEL_FP: what `spikehog-panel ca-fingerprint` prints; empty fails as it does with HTTPS off
 docker() {
+  if [ "$4" = ca-fingerprint ]; then
+    [ -n "$PANEL_FP" ] || return 1
+    printf '%s\n' "$PANEL_FP"
+    return 0
+  fi
   [ "$PANEL_CODE" != set ] || { echo "a password is already set" >&2; return 1; }
   printf '%s\n' "$PANEL_CODE"
 }
+PANEL_FP=''
 PANEL_CODE=ABCDE-FGHJK
 read_setup_code
 eq "setup code read" "ABCDE-FGHJK" "$SETUP_CODE"
@@ -186,6 +193,24 @@ lacks "reinstall says nothing about a code" "$(next_steps)" "setup code"
 PANEL_CODE=$(printf 'AB\033[31mCD')
 read_setup_code
 eq "control characters are not printed" "" "$SETUP_CODE"
+
+# ---- the CA fingerprint: printed with the HTTPS address, to check when a device is told to trust the CA
+read_ca_fingerprint
+eq "HTTPS off: no fingerprint" "" "$CA_FINGERPRINT"
+lacks "HTTPS off: no HTTPS address" "$(next_steps)" "https://"
+PANEL_FP=AB:CD:EF:01:23:45:67:89:AB:CD:EF:01:23:45:67:89:AB:CD:EF:01:23:45:67:89:AB:CD:EF:01:23:45:67:89
+read_ca_fingerprint
+eq "fingerprint read" "$PANEL_FP" "$CA_FINGERPRINT"
+out=$(next_steps)
+contains "HTTPS address on the LAN IP" "$out" "https://192.168.1.20:8443"
+contains "fingerprint shown" "$out" "$PANEL_FP"
+PANEL_FP=$(printf 'AB:CD\033[31m')
+read_ca_fingerprint
+eq "control characters in the fingerprint are not printed" "" "$CA_FINGERPRINT"
+PANEL_FP=AB:CD
+read_ca_fingerprint
+eq "a cut-short fingerprint is not printed" "" "$CA_FINGERPRINT"
+PANEL_FP=''
 unset -f docker
 
 # ---- choose_mode: native or Docker; never both
@@ -289,6 +314,14 @@ ui=$(cat "$here/panel/web/src/lib/platform.ts")
 contains "UI: panel as the service account" "$ui" "sudo -u $SERVICE_USER $NATIVE_DIR/bin/spikehog-panel"
 contains "UI: restart" "$ui" "sudo systemctl restart spikehog-dns"
 contains "archive: units" "$(cat "$here/build-archive.sh")" "spikehog/linux/spikehog-dns.service spikehog/linux/spikehog-panel.service"
+# the updater: the path unit watches the file the panel writes and update.sh reads, and runs update.sh
+contains "update path: the panel's request" "$(cat "$units/spikehog-update.path")" "PathExists=$NATIVE_DIR/data/panel/update-request"
+contains "update.sh reads that request" "$(cat "$here/update.sh")" 'REQUEST=$DIR/data/panel/update-request'
+contains "update unit: the updater" "$(cat "$units/spikehog-update.service")" "ExecStart=$NATIVE_DIR/bin/spikehog-update"
+lacks "update unit: runs as root" "$(cat "$units/spikehog-update.service")" "User="
+contains "archive: the updater" "$(cat "$here/build-archive.sh")" 'spikehog/update.sh "$root/bin/spikehog-update"'
+contains "archive: update units" "$(cat "$here/build-archive.sh")" "spikehog/linux/spikehog-update.path"
+contains "Go: the panel writes that request" "$(cat "$here/panel/update.go")" '"update-request"'
 
 # ---- upgrade_lists: an older config.yml gets HaGeZi's "*.domain" lists; everything else in it is kept
 cfg=$work/upgrade-config.yml
@@ -321,6 +354,22 @@ before=$(cat "$cfg")
 eq "upgrade_lists a second time" "" "$(upgrade_lists "$cfg" 2>&1)"
 eq "upgrade_lists a second time changes nothing" "$before" "$(cat "$cfg")"
 eq "shipped config.yml needs no upgrade" "" "$(cp "$here/config/config.yml" "$work/shipped.yml" && upgrade_lists "$work/shipped.yml" 2>&1)"
+
+# ---- upgrade_doh: a config.yml from before 0.4 gets the doh group, for kids devices; a reinstall changes nothing
+grep -v -e 'doh' -e 'encrypted DNS servers' -e "the panel's setting" "$here/config/config.yml" > "$work/old.yml"
+printf 'clientLookup:\n  upstream: 192.168.0.1\n' >> "$work/old.yml"
+out=$(upgrade_doh "$work/old.yml" 2>&1); got=$(cat "$work/old.yml")
+contains "upgrade_doh says so" "$out" "encrypted DNS"
+eq "upgrade_doh gives the old file the shipped lists" \
+  "$(sed -n '/^blocking:/,/^  blockType:/p' "$here/config/config.yml")" "$(sed -n '/^blocking:/,/^  blockType:/p' "$work/old.yml")"
+contains "upgrade_doh keeps the rest" "$got" "  upstream: 192.168.0.1"
+before=$(cat "$work/old.yml")
+eq "upgrade_doh a second time" "" "$(upgrade_doh "$work/old.yml" 2>&1)"
+eq "upgrade_doh a second time changes nothing" "$before" "$(cat "$work/old.yml")"
+eq "shipped config.yml needs no doh upgrade" "" "$(cp "$here/config/config.yml" "$work/shipped-doh.yml" && upgrade_doh "$work/shipped-doh.yml" 2>&1)"
+printf 'blocking:\n  clientGroupsBlock:\n    default: [ads]\n' > "$work/own.yml"
+contains "upgrade_doh leaves a file of the user's own" "$(upgrade_doh "$work/own.yml" 2>&1)" "no doh list group"
+eq "upgrade_doh does not edit it" "$(printf 'blocking:\n  clientGroupsBlock:\n    default: [ads]')" "$(cat "$work/own.yml")"
 
 if [ "$failures" -gt 0 ]; then
   printf '%s failure(s)\n' "$failures"
