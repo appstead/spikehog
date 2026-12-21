@@ -5,10 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/netip"
 	"slices"
 	"sync"
 	"time"
 
+	"github.com/0xERR0R/blocky/spikehog/dhcpconf"
 	"github.com/0xERR0R/blocky/spikehog/neigh"
 	"github.com/0xERR0R/blocky/spikehog/oui"
 )
@@ -90,6 +92,8 @@ type Device struct {
 	// IoTAllow is an iot device's list; LearnSince, while the list is learned (iot.go).
 	IoTAllow   []string   `json:"iotAllow,omitempty"`
 	LearnSince *time.Time `json:"learnSince,omitempty"`
+	// FixedIP is the address spikehog's DHCP server keeps for the device.
+	FixedIP string `json:"fixedIp,omitempty"`
 }
 
 // DeviceCounts feed the UI's filter tabs.
@@ -108,6 +112,8 @@ type deviceList struct {
 	Clock HostClock `json:"clock"`
 	// Quarantine is what new devices get: "" (the network's defaults), filter or block.
 	Quarantine QuarantineMode `json:"quarantine"`
+	// DHCP: spikehog's DHCP server is set up, so a device can get a fixed address.
+	DHCP bool `json:"dhcp"`
 }
 
 // deviceUpdate answers a change: what the user set, and whether Blocky uses a profile change yet.
@@ -118,7 +124,8 @@ type deviceUpdate struct {
 	Profile Profile    `json:"profile"`
 	Applied bool       `json:"applied"`
 	// Restarting: the change gave Blocky another list group, so the DNS server restarts with it.
-	Restarting bool `json:"restarting"`
+	Restarting bool   `json:"restarting"`
+	FixedIP    string `json:"fixedIp,omitempty"`
 }
 
 // deviceBody is a PUT /api/devices body; a missing field keeps its value.
@@ -133,6 +140,8 @@ type deviceBody struct {
 	Approve    bool            `json:"approve"`
 	IoTAllow   *[]string       `json:"iotAllow"`
 	Learn      *bool           `json:"learn"`
+	// FixedIP is an IPv4 address, or "" to remove it.
+	FixedIP *string `json:"fixedIp"`
 }
 
 // handleDevices serves GET /api/devices: every device seen in the last 30 days, named or with a profile,
@@ -167,14 +176,21 @@ func (o *Ops) Devices(ctx context.Context) (deviceList, error) {
 	stored, owners := o.devices.Snapshot()
 	list := buildDeviceList(stored, owners, activity, now)
 
+	leaseNames := o.dhcp.leaseHostnames()
+
 	for i := range list.Devices {
 		d := &list.Devices[i]
 		d.Vendor, d.PrivateMAC = o.vendors.Vendor(d.MAC), oui.Private(d.MAC)
+
+		if d.Hostname == "" && d.MAC != "" {
+			d.Hostname = leaseNames[dhcpconf.NormalMAC(d.MAC)]
+		}
 	}
 
 	list.KidsGroups = append([]string{}, kidsGroups...)
 	list.Clock = hostClock(now)
 	list.Quarantine = o.devices.Quarantine()
+	list.DHCP = o.dhcp.configured()
 
 	return list, nil
 }
@@ -238,6 +254,10 @@ func buildDeviceList(stored []storedDevice, owners map[string]string, activity [
 		dev.Schedule, dev.Override, dev.Categories = d.Schedule, d.activeOverride(now), d.Categories
 		dev.IoTAllow, dev.LearnSince = d.IoTAllow, d.LearnSince
 
+		if d.FixedIP.IsValid() {
+			dev.FixedIP = d.FixedIP.String()
+		}
+
 		if s, ok := d.timetable(now); ok {
 			dev.Mode = s.ModeAt(now)
 			if until, ok := s.NextChange(now); ok {
@@ -280,11 +300,19 @@ func (s *Server) handleUpdateDevice(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	update, err := s.UpdateDevice(r.Context(), body.ID,
-		DeviceChange{
-			Name: body.Name, Kind: body.Kind, Profile: body.Profile, Schedule: body.Schedule, Override: body.Override,
-			Categories: body.Categories, Approve: body.Approve, IoTAllow: body.IoTAllow, Learn: body.Learn,
-		}, clientAddr(r))
+	change, err := body.change()
+	if err == nil {
+		var update deviceUpdate
+		if update, err = s.UpdateDevice(r.Context(), body.ID, change, clientAddr(r)); err == nil {
+			writeJSON(w, http.StatusOK, update)
+
+			return
+		}
+	}
+
+	if s.writeFixedIPError(w, err) {
+		return
+	}
 
 	switch {
 	case errors.Is(err, ErrBadDeviceName):
@@ -306,22 +334,70 @@ func (s *Server) handleUpdateDevice(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, errProfilesNotSaved):
 		s.log.Error("Server.handleUpdateDevice: writing profiles failed", "error", err)
 		writeError(w, http.StatusInternalServerError, "internal", "profiles cannot be saved")
-	case err != nil:
+	default:
 		s.log.Error("Server.handleUpdateDevice: saving devices failed", "error", err)
 		writeError(w, http.StatusInternalServerError, "internal", "devices cannot be saved")
-	default:
-		writeJSON(w, http.StatusOK, update)
 	}
 }
 
-// errProfilesNotSaved: the device was saved, but Blocky's profile file was not written.
-var errProfilesNotSaved = errors.New("profiles cannot be saved")
+// change is the DeviceChange the body asks for.
+func (body deviceBody) change() (DeviceChange, error) {
+	change := DeviceChange{
+		Name: body.Name, Kind: body.Kind, Profile: body.Profile, Schedule: body.Schedule, Override: body.Override,
+		Categories: body.Categories, Approve: body.Approve, IoTAllow: body.IoTAllow, Learn: body.Learn,
+	}
+
+	if body.FixedIP != nil {
+		ip, ok := parseFixedIP(*body.FixedIP)
+		if !ok {
+			return change, ErrBadFixedIP
+		}
+
+		change.FixedIP = &ip
+	}
+
+	return change, nil
+}
+
+var (
+	// errProfilesNotSaved: the device was saved, but Blocky's profile file was not written.
+	errProfilesNotSaved = errors.New("profiles cannot be saved")
+	// errReservationsNotSaved: the device was saved, but the DHCP server's settings were not written.
+	errReservationsNotSaved = errors.New("the DHCP settings cannot be saved")
+)
+
+// parseFixedIP reads a fixed address from a request: "" is none.
+func parseFixedIP(s string) (netip.Addr, bool) {
+	if s == "" {
+		return netip.Addr{}, true
+	}
+
+	ip, err := netip.ParseAddr(s)
+
+	return ip, err == nil && ip.Is4()
+}
 
 // UpdateDevice changes a device's name, kind or profile, and waits a moment for Blocky to use a new profile.
 func (o *Ops) UpdateDevice(ctx context.Context, id string, change DeviceChange, actor string) (deviceUpdate, error) {
+	if change.FixedIP != nil && change.FixedIP.IsValid() {
+		if !o.dhcp.supported {
+			return deviceUpdate{}, ErrDHCPUnsupported
+		}
+
+		if err := o.dhcp.checkFixedIP(*change.FixedIP); err != nil {
+			return deviceUpdate{}, err
+		}
+	}
+
 	dev, err := o.devices.Update(id, change)
 	if err != nil {
 		return deviceUpdate{}, err
+	}
+
+	if change.FixedIP != nil {
+		if err := o.syncReservations(); err != nil {
+			return deviceUpdate{}, fmt.Errorf("%w: %w", errReservationsNotSaved, err)
+		}
 	}
 
 	changed, err := o.syncProfiles()
@@ -342,9 +418,14 @@ func (o *Ops) UpdateDevice(ctx context.Context, id string, change DeviceChange, 
 
 	o.log.Info("device updated", "device", dev.ID, "profile", dev.profile(), "client", actor)
 
-	return deviceUpdate{
+	update := deviceUpdate{
 		ID: dev.ID, Name: dev.Name, Kind: dev.Kind, Profile: dev.profile(), Applied: applied, Restarting: restarting,
-	}, nil
+	}
+	if dev.FixedIP.IsValid() {
+		update.FixedIP = dev.FixedIP.String()
+	}
+
+	return update, nil
 }
 
 // systemNeighbours reads the host's neighbour table (host networking): MAC addresses by IP address.

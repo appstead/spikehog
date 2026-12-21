@@ -29,6 +29,7 @@ import { Segmented } from '../../ui/Segmented';
 import { SettingRow, Toggle } from '../../ui/SettingRow';
 import { showToast } from '../../ui/toast';
 import { AssistantsCard } from './AssistantsCard';
+import { DhcpCard } from './DhcpCard';
 import { HttpsCard } from './HttpsCard';
 import { LocalNamesCard } from './LocalNamesCard';
 import { NotificationsCard } from './NotificationsCard';
@@ -120,7 +121,10 @@ export function Settings() {
       {apply !== null && <ApplyNotice state={apply} />}
       {/* a restore changes what every card shows: a new key loads them all again */}
       <div class="settings-grid" key={generation}>
-        <div class="settings-column">{dnsCards}</div>
+        <div class="settings-column">
+          {dnsCards}
+          <DhcpCard />
+        </div>
         <div class="settings-column">
           {state.kind === 'ok' && <JournalCard settings={state.data} busy={busy} save={save} onCleared={reload} />}
           <NotificationsCard />

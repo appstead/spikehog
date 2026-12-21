@@ -58,6 +58,12 @@ RUN GOOS=${TARGETOS} GOARCH=${TARGETARCH} GOARM=${TARGETVARIANT#v} \
 RUN GOOS=${TARGETOS} GOARCH=${TARGETARCH} GOARM=${TARGETVARIANT#v} \
   go build -trimpath -ldflags="-s -w" -o /bin/spikehog-dns ./spikehog/cmd/spikehog-dns
 
+# the DHCP server spikehog-dns starts once the panel sets it up; ports 67 and 68 need the capability, permitted
+# only (as Blocky's), so a container that dropped it still starts
+RUN GOOS=${TARGETOS} GOARCH=${TARGETARCH} GOARM=${TARGETVARIANT#v} \
+  go build -trimpath -ldflags="-s -w" -o /bin/spikehog-dhcp ./spikehog/cmd/spikehog-dhcp \
+  && setcap 'cap_net_bind_service=+p' /bin/spikehog-dhcp
+
 # Writable mount points. Docker copies an image directory's ownership to a
 # fresh named volume mounted over it.
 RUN mkdir -p /seed/data/lists && cp -r spikehog/config /seed/config
@@ -89,6 +95,7 @@ WORKDIR /app
 COPY --from=build /bin/spikehog /app/spikehog
 COPY --from=build /bin/spikehog-panel /app/spikehog-panel
 COPY --from=build /bin/spikehog-dns /app/spikehog-dns
+COPY --from=build /bin/spikehog-dhcp /app/spikehog-dhcp
 # COPY resets ownership to root unless --chown is given
 COPY --from=build --chown=100:100 /seed/config /app/config
 COPY --from=build --chown=100:100 /seed/data /app/data

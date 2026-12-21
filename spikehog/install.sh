@@ -712,6 +712,11 @@ install_native() {
   for b in spikehog spikehog-dns spikehog-panel; do
     $ROOT install -m 755 "$WORK/spikehog/bin/$b" "$NATIVE_DIR/bin/$b" || die "could not install $NATIVE_DIR/bin/$b"
   done
+  # releases before 0.5.0 have no DHCP server
+  if [ -f "$WORK/spikehog/bin/spikehog-dhcp" ]; then
+    $ROOT install -m 755 "$WORK/spikehog/bin/spikehog-dhcp" "$NATIVE_DIR/bin/spikehog-dhcp" \
+      || die "could not install $NATIVE_DIR/bin/spikehog-dhcp"
+  fi
   install_updater
   install_config
   save_installer

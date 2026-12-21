@@ -13,6 +13,14 @@ export function errorText(err: unknown): string {
       return 'DNS-сервер spikehog не відповідає. Панель працює, але змінити захист зараз не вийде.';
     case 'unauthorized':
       return 'Сесія завершилась. Увійдіть знову.';
+    case 'bad_fixed_ip':
+      return 'Ця адреса не з мережі DHCP-сервера, або це адреса роутера чи spikehog.';
+    case 'fixed_ip_taken':
+      return 'Цю адресу вже закріплено за іншим пристроєм.';
+    case 'no_mac':
+      return 'spikehog не знає MAC-адреси цього пристрою, тому не може закріпити за ним адресу.';
+    case 'dhcp_not_set_up':
+      return 'Спершу налаштуйте DHCP-сервер у Налаштуваннях.';
     case 'bad_host':
       return 'Панель не відкривається за цією адресою. Відкрийте її за IP-адресою сервера, наприклад http://192.168.0.42:8080.';
     case 'cross_origin':
@@ -76,6 +84,13 @@ export function errorText(err: unknown): string {
     case 'bad_scope':
     case 'too_many_tokens':
     case 'token_not_found':
+    case 'dhcp_unsupported':
+    case 'dhcp_not_running':
+    case 'dhcp_probe_needed':
+    case 'dhcp_probe_failed':
+    case 'dhcp_other_server':
+    case 'bad_dhcp':
+    case 'bad_interface':
     case 'internal':
       return 'Не вдалося виконати дію. Спробуйте ще раз.';
   }

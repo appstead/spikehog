@@ -95,6 +95,7 @@ func NewServer(cfg Config, deps Deps) *Server {
 			reportState: newReportState(cfg.PanelDir()),
 			prefs:       prefs,
 			updates:     newUpdateChecker(releasesURL),
+			dhcp:        newDHCPService(cfg.DataDir),
 			release:     version,
 			log:         deps.Log,
 		},
@@ -196,6 +197,7 @@ func (s *Server) sessionRoutes(r chi.Router) {
 	r.Route("/iot", s.iotRoutes)
 	r.Route("/anomalies", s.anomalyRoutes)
 	r.Get("/report", s.handleReport)
+	s.dhcpRoutes(r)
 	r.Get("/update", s.handleUpdate)
 	r.Post("/update", s.handleStartUpdate)
 	r.Route("/passkeys", s.passkeyRoutes)

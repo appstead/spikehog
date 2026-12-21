@@ -290,4 +290,41 @@ describe('Devices: unusual behaviour', () => {
     expect(card?.textContent).toContain('Планшет');
     expect(screen.getAllByText('Шукає сайти, яких не існує')).toHaveLength(1);
   });
+
+  it('gives a device a fixed address once spikehog hands out addresses', async () => {
+    const calls = fakeApi({
+      'GET /api/devices': ok(devicesBody({ dhcp: true })),
+      'PUT /api/devices': ok({ id: tablet.id, name: 'Планшет', profile: 'standard', applied: true, fixedIp: '192.168.0.60' }),
+    });
+    page();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Перейменувати «Планшет» (192.168.0.131)' }));
+    const field = screen.getByLabelText('Постійна адреса');
+    fireEvent.input(field, { target: { value: '192.168.0.60' } });
+    fireEvent.submit(field.closest('form') ?? field);
+
+    expect(await screen.findByText('Збережено: «Планшет».')).toBeTruthy();
+    expect(calls.find((c) => c.key === 'PUT /api/devices')?.body).toEqual({ id: tablet.id, fixedIp: '192.168.0.60' });
+  });
+
+  it('offers no fixed address while DHCP is not set up', async () => {
+    fakeApi({ 'GET /api/devices': ok(devicesBody({ devices: [{ ...tablet, fixedIp: '192.168.0.60' }] })) });
+    page();
+
+    expect(await screen.findByText(/192\.168\.0\.131 · d0:c5:d3:…:17 · постійна адреса/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Перейменувати «Планшет» (192.168.0.131)' }));
+    expect(screen.queryByLabelText('Постійна адреса')).toBeNull();
+  });
+
+  it('says why a fixed address was refused', async () => {
+    fakeApi({ 'GET /api/devices': ok(devicesBody({ dhcp: true })), 'PUT /api/devices': fail(409, 'fixed_ip_taken') });
+    page();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Перейменувати «Планшет» (192.168.0.131)' }));
+    const field = screen.getByLabelText('Постійна адреса');
+    fireEvent.input(field, { target: { value: '192.168.0.60' } });
+    fireEvent.submit(field.closest('form') ?? field);
+
+    expect(await screen.findByText('Цю адресу вже закріплено за іншим пристроєм.')).toBeTruthy();
+  });
 });

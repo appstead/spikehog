@@ -18,6 +18,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/0xERR0R/blocky/spikehog/dhcpconf"
 	"github.com/0xERR0R/blocky/spikehog/rulefile"
 )
 
@@ -81,6 +82,10 @@ var (
 	ErrBadDeviceName    = fmt.Errorf("a name is up to %d characters, without control characters", maxDeviceNameLen)
 	ErrBadDeviceKind    = errors.New("unknown device kind")
 	ErrBadDeviceProfile = errors.New("unknown profile")
+	// ErrFixedIPNoMAC: a fixed address is given by MAC address, and the device's is unknown.
+	ErrFixedIPNoMAC = errors.New("the device has no known MAC address")
+	// ErrFixedIPTaken: another device has this fixed address.
+	ErrFixedIPTaken = errors.New("another device has this address")
 )
 
 // storedDevice is one device the panel has seen: one MAC address when the neighbour table knew it, with
@@ -100,9 +105,11 @@ type storedDevice struct {
 	IoTAllow   []string   `json:"iotAllow,omitempty"`
 	LearnSince *time.Time `json:"learnSince,omitempty"`
 	// Quarantined: first seen while quarantine was on, and not approved yet (quarantine.go).
-	Quarantined bool      `json:"quarantined,omitempty"`
-	FirstSeen   time.Time `json:"firstSeen"`
-	LastSeen    time.Time `json:"lastSeen"`
+	Quarantined bool `json:"quarantined,omitempty"`
+	// FixedIP is the address spikehog's DHCP server always gives the device (by its MAC address).
+	FixedIP   netip.Addr `json:"fixedIp,omitzero"`
+	FirstSeen time.Time  `json:"firstSeen"`
+	LastSeen  time.Time  `json:"lastSeen"`
 }
 
 // IP is the address to show: the IPv4 address seen last, else the address seen last.
@@ -454,7 +461,7 @@ func (d *Devices) prune() bool {
 	var ids []string
 
 	for id, dev := range d.devices {
-		if dev.Name == "" && dev.profile() == ProfileStandard {
+		if dev.Name == "" && dev.profile() == ProfileStandard && !dev.FixedIP.IsValid() {
 			ids = append(ids, id)
 		}
 	}
@@ -494,6 +501,8 @@ type DeviceChange struct {
 	Learn    *bool
 	// Approve lets a quarantined device out of quarantine; naming it or giving it a profile does too.
 	Approve bool
+	// FixedIP sets the device's fixed DHCP address; the zero address removes it.
+	FixedIP *netip.Addr
 }
 
 // normalized trims the name and fills in the standard profile, or says which setting is invalid.
@@ -557,13 +566,17 @@ func (d *Devices) Update(id string, change DeviceChange) (storedDevice, error) {
 		return storedDevice{}, err
 	}
 
+	fixedIP, err := d.fixedIPChange(dev, change)
+	if err != nil {
+		return storedDevice{}, err
+	}
+
 	old := dev.clone()
 	dev.Name, dev.Kind, dev.Profile = set.Name, set.Kind, set.Profile
 	dev.Schedule, dev.Override, dev.Categories = schedule, override, cats
-	dev.IoTAllow, dev.LearnSince = iotAllow, learn
+	dev.IoTAllow, dev.LearnSince, dev.FixedIP = iotAllow, learn, fixedIP
 
-	if change.Approve || (change.Name != nil && set.Name != "") ||
-		(change.Profile != nil && set.Profile != ProfileStandard) {
+	if change.approves(set) {
 		dev.Quarantined = false
 	}
 
@@ -574,6 +587,55 @@ func (d *Devices) Update(id string, change DeviceChange) (storedDevice, error) {
 	}
 
 	return dev.clone(), nil
+}
+
+// approves: the change lets a quarantined device out, by approving, naming it or giving it a profile.
+func (change DeviceChange) approves(set DeviceSettings) bool {
+	return change.Approve || (change.Name != nil && set.Name != "") ||
+		(change.Profile != nil && set.Profile != ProfileStandard)
+}
+
+// fixedIPChange is the device's fixed address after change: only a device known by its MAC address gets one,
+// and no two devices share one. Callers hold d.mu.
+func (d *Devices) fixedIPChange(dev *storedDevice, change DeviceChange) (netip.Addr, error) {
+	if change.FixedIP == nil {
+		return dev.FixedIP, nil
+	}
+
+	ip := *change.FixedIP
+	if !ip.IsValid() {
+		return netip.Addr{}, nil
+	}
+
+	if dev.MAC == "" {
+		return netip.Addr{}, ErrFixedIPNoMAC
+	}
+
+	for _, other := range d.devices {
+		if other != dev && other.FixedIP == ip {
+			return netip.Addr{}, ErrFixedIPTaken
+		}
+	}
+
+	return ip, nil
+}
+
+// Reservations are the devices' fixed addresses, for the DHCP server, by address.
+func (d *Devices) Reservations() []dhcpconf.Reservation {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
+	out := []dhcpconf.Reservation{}
+
+	for _, dev := range d.devices {
+		if dev.FixedIP.IsValid() && dev.MAC != "" {
+			out = append(out, dhcpconf.Reservation{MAC: dhcpconf.NormalMAC(dev.MAC), IP: dev.FixedIP})
+		}
+	}
+
+	slices.SortFunc(out, func(a, b dhcpconf.Reservation) int { return a.IP.Compare(b.IP) })
+
+	return out
 }
 
 // categoriesChange is the device's categories after change; only a kids device gets new ones.
@@ -975,7 +1037,8 @@ func (d *Devices) Snapshot() ([]storedDevice, map[string]string) {
 	out := make([]storedDevice, 0, len(d.devices))
 
 	for _, dev := range d.devices {
-		if dev.Name != "" || dev.profile() != ProfileStandard || dev.Quarantined || dev.LastSeen.After(cutoff) {
+		if dev.Name != "" || dev.profile() != ProfileStandard || dev.Quarantined || dev.FixedIP.IsValid() ||
+			dev.LastSeen.After(cutoff) {
 			out = append(out, dev.clone())
 		}
 	}

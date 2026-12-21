@@ -79,7 +79,12 @@ spikehog/
   panel/               web panel: auth, sessions, Blocky client, HTTP API, embedded UI (ui/dist, else ui/fallback)
   panel/web/           the UI's source: Preact + TypeScript, Vite; tokens.css from the Penpot tokens
   cmd/spikehog-panel/  panel binary: serve · healthcheck · reset-password · setup-code · ca-fingerprint · allow-http
-  cmd/spikehog-dns/    the entrypoint: runs Blocky (the spikehog binary next to it), restarts it on new settings
+  cmd/spikehog-dns/    the entrypoint: runs Blocky (the spikehog binary next to it), restarts it on new settings;
+                       starts spikehog-dhcp once data/dhcp exists (not on macOS)
+  cmd/spikehog-dhcp/   the DHCP server process (dhcpd); serves only while the panel's settings say so
+  dhcpd/               DHCP server: pool, handler, socket (IP_PKTINFO, no raw sockets), probe for other servers
+  dhcpconf/            files in data/dhcp shared by the panel (config, probe requests) and spikehog-dhcp (leases, status)
+  atomicfile/          durable file write (temp file, fsync, rename) shared by the panel and dhcpconf
   blockyconf/          the panel's settings.yml on top of config.yml: format, paths, marker, supervisor
   rulefile/            rule files shared by the panel (writes) and rulesresolver (reads)
   rulesresolver/       Blocky resolver for the panel's rules and device profiles, above blocking (server/server.go)
@@ -102,7 +107,9 @@ spikehog/
   (`panel/setup-code`), and every route but `/healthz` refuses unknown `Host` names (DNS rebinding).
   Reference: `spikehog/panel/server.go`, `spikehog/panel/mcp.go`, `spikehog/panel/hosts.go`.
 - **DNS keeps working when the panel fails.** The panel is a separate process; nothing in the DNS path
-  depends on it.
+  depends on it. The same holds for DHCP: `spikehog-dhcp` is a child of `spikehog-dns`, never of the panel.
+- **The DHCP server is off until a probe finds no other DHCP server** (`panel/dhcp.go`); two servers break
+  the network.
 - **`install.sh` stays POSIX `sh`.** It runs as `curl … | sh` on Alpine, Debian, NAS systems and macOS.
 - **The `scratch` image has no shell.** Healthchecks and maintenance are subcommands of the binaries
   (`spikehog healthcheck`, `spikehog-panel reset-password`).

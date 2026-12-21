@@ -19,6 +19,8 @@ const (
 	eventAnomaly
 	eventReport
 	eventTest
+	// eventDHCP: another DHCP server answers while spikehog's serves (dhcp.go); it has no switch.
+	eventDHCP
 )
 
 const (

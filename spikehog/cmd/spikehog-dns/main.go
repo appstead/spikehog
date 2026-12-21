@@ -19,6 +19,8 @@ import (
 	"time"
 
 	"github.com/0xERR0R/blocky/spikehog/blockyconf"
+	"github.com/0xERR0R/blocky/spikehog/dhcpconf"
+	"github.com/0xERR0R/blocky/spikehog/layout"
 )
 
 const (
@@ -76,6 +78,9 @@ func run() int {
 		Now:        time.Now,
 	}
 
+	stopDHCP := startDHCP(ctx, sup.Paths.DataDir, besideSelf(os.Executable, "spikehog-dhcp"), log)
+	defer stopDHCP()
+
 	if err := sup.Run(ctx); err != nil {
 		log.Error("spikehog-dns: the DNS server stopped", "error", err)
 
@@ -83,6 +88,31 @@ func run() int {
 	}
 
 	return 0
+}
+
+// startDHCP supervises spikehog-dhcp on Linux and in the image; macOS has no DHCP server of spikehog's. The
+// returned func stops it and waits.
+func startDHCP(ctx context.Context, dataDir, bin string, log *slog.Logger) func() {
+	if layout.Platform == "macos" {
+		return func() {}
+	}
+
+	ctx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	d := &dhcpSupervisor{
+		dir: dhcpconf.Dir(dataDir), command: dhcpCommand(bin), log: log,
+		lookEvery: dhcpLookEvery, restartMin: dhcpRestartMin, restartMax: dhcpRestartMax, healthy: dhcpHealthy,
+	}
+
+	go func() {
+		defer close(done)
+		d.run(ctx)
+	}()
+
+	return func() {
+		cancel()
+		<-done
+	}
 }
 
 // validateCommand runs Blocky's own config check in a separate process, so spikehog-dns does not carry

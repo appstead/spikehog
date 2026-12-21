@@ -86,7 +86,7 @@ export function Devices() {
     );
   }
 
-  const { devices, counts, kidsGroups, clock, quarantine } = state.data;
+  const { devices, counts, kidsGroups, clock, quarantine, dhcp } = state.data;
   const newcomer = devices.find((d) => d.new && !later.has(d.id));
   const q = search.trim().toLowerCase();
   const shown = devices
@@ -185,6 +185,7 @@ export function Devices() {
               key={d.id}
               device={d}
               clock={clock}
+              dhcp={dhcp}
               onSaved={reload}
               anomalies={anomalies.kind === 'ok' ? anomaliesOf(anomalies.data, d) : null}
               onAnomaliesChanged={reloadAnomalies}
@@ -274,6 +275,8 @@ function shortMAC(mac: string): string {
 type CardProps = {
   readonly device: Device;
   readonly clock: DeviceList['clock'];
+  /** spikehog's DHCP server is set up, so the device can get a fixed address. */
+  readonly dhcp: boolean;
   readonly onSaved: () => void;
   /** The device's findings; null when it has none or they could not be read. */
   readonly anomalies: Anomalies | null;
@@ -287,7 +290,7 @@ function anomaliesOf(all: Anomalies, d: Device): Anomalies | null {
   return items.length === 0 ? null : { items, muted: all.muted };
 }
 
-function DeviceCard({ device: d, clock, onSaved, anomalies, onAnomaliesChanged }: CardProps) {
+function DeviceCard({ device: d, clock, dhcp, onSaved, anomalies, onAnomaliesChanged }: CardProps) {
   const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState(false);
   const share = d.queriesDay === 0 ? 0 : d.blockedDay / d.queriesDay;
@@ -306,6 +309,7 @@ function DeviceCard({ device: d, clock, onSaved, anomalies, onAnomaliesChanged }
       {editing ? (
         <EditDevice
           device={d}
+          fixedIpEditable={dhcp && d.mac !== null}
           onDone={(saved) => {
             setEditing(false);
             if (saved) {
@@ -334,6 +338,7 @@ function DeviceCard({ device: d, clock, onSaved, anomalies, onAnomaliesChanged }
               {d.ip}
               {d.mac !== null && ` · ${shortMAC(d.mac)}`}
               {d.privateMac && ' · приватна адреса'}
+              {d.fixedIp !== null && ' · постійна адреса'}
             </span>
           </div>
           <span class={d.online ? 'presence presence-on' : 'presence'}>{d.online ? 'онлайн' : ago(d.lastSeen, Date.now())}</span>
@@ -387,26 +392,37 @@ function DeviceCard({ device: d, clock, onSaved, anomalies, onAnomaliesChanged }
   );
 }
 
-function EditDevice({ device: d, onDone }: { readonly device: Device; readonly onDone: (saved: boolean) => void }) {
+type EditProps = {
+  readonly device: Device;
+  /** The form offers a fixed address: DHCP is set up and the device's MAC address is known. */
+  readonly fixedIpEditable: boolean;
+  readonly onDone: (saved: boolean) => void;
+};
+
+function EditDevice({ device: d, fixedIpEditable, onDone }: EditProps) {
   const [name, setName] = useState(d.name ?? '');
   const [kind, setKind] = useState<DeviceKind | null>(d.kind);
+  const [fixedIp, setFixedIp] = useState(d.fixedIp ?? '');
   const [busy, setBusy] = useState(false);
 
   const submit = async (e: Event) => {
     e.preventDefault();
     const trimmed = name.trim();
+    const ip = fixedIp.trim();
     // only what this form changed: the rest may have been changed elsewhere since the list loaded
     const change: DeviceChange = {
       ...(trimmed === (d.name ?? '') ? {} : { name: trimmed }),
       ...(kind === d.kind ? {} : { kind }),
+      ...(ip === (d.fixedIp ?? '') ? {} : { fixedIp: ip }),
     };
-    if (change.name === undefined && change.kind === undefined) {
+    if (change.name === undefined && change.kind === undefined && change.fixedIp === undefined) {
       onDone(false);
 
       return;
     }
     setBusy(true);
-    const ok = await save(d, change, trimmed === '' ? 'Назву прибрано.' : `Збережено: «${trimmed}».`);
+    const done = trimmed !== '' ? `Збережено: «${trimmed}».` : change.name === undefined ? 'Збережено.' : 'Назву прибрано.';
+    const ok = await save(d, change, done);
     setBusy(false);
     if (ok) {
       onDone(true);
@@ -448,6 +464,27 @@ function EditDevice({ device: d, onDone }: { readonly device: Device; readonly o
           <ChevronDown size={16} aria-hidden="true" />
         </span>
       </label>
+      {fixedIpEditable && (
+        <div class="field">
+          <label class="field-label" for={`fixed-ip-${d.id}`}>
+            Постійна адреса
+          </label>
+          <span class="input">
+            <input
+              id={`fixed-ip-${d.id}`}
+              value={fixedIp}
+              maxLength={15}
+              inputMode="decimal"
+              spellcheck={false}
+              placeholder={d.ip}
+              onInput={(e) => {
+                setFixedIp(e.currentTarget.value);
+              }}
+            />
+          </span>
+          <p class="field-hint">DHCP-сервер spikehog завжди видаватиме пристрою цю адресу. Порожньо — будь-яка вільна.</p>
+        </div>
+      )}
       <div class="device-edit-actions">
         <button type="submit" class="button button-primary button-small" disabled={busy}>
           Зберегти

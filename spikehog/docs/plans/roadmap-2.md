@@ -63,6 +63,12 @@ router answers reverse DNS (PTR). Many ISP routers do not, or answer with nothin
 
 ## 2. Built-in DHCP server
 
+**Done.** `spikehog-dhcp` (`spikehog/dhcpd`, `spikehog/dhcpconf`) runs as a child of `spikehog-dns` once the panel
+creates `data/dhcp`; the wizard is a card in Settings, fixed addresses are in the device cards. It needs only
+`CAP_NET_BIND_SERVICE` (`IP_PKTINFO` instead of raw sockets), so compose needs no `NET_RAW`. The conflict
+notification has no switch of its own: it goes to every configured channel. DHCP settings and leases are not
+in a backup. Tested in an isolated Docker network with busybox `udhcpc` and `udhcpd`; not yet on real routers.
+
 **Why.** spikehog works only when the router hands out its address as the DNS server. Many ISP routers lock that
 field. Pi-hole and AdGuard Home ship a DHCP server for this reason: turn the router's DHCP off, let spikehog do it.
 Device names come with it (the DHCP host name).

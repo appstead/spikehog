@@ -356,6 +356,12 @@
   gap: var(--space-md);
 }
 
+.dhcp-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-md);
+}
+
 .password-actions {
   display: flex;
   align-items: center;
@@ -378,7 +384,8 @@
     align-items: stretch;
   }
 
-  .password-fields {
+  .password-fields,
+  .dhcp-fields {
     grid-template-columns: minmax(0, 1fr);
   }
 

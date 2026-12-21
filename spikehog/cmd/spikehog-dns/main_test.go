@@ -47,6 +47,8 @@ func fakeBlocky(mode string) int {
 		signal.Notify(sigs, syscall.SIGTERM, syscall.SIGUSR1, syscall.SIGHUP)
 	case "fail":
 		return 3
+	case "dhcp-graceful": // spikehog-dhcp: saves its state on SIGTERM, then ends cleanly
+		signal.Notify(sigs, syscall.SIGTERM)
 	case "validate-ok":
 		return 0
 	case "validate-fail":
@@ -69,6 +71,12 @@ func fakeBlocky(mode string) int {
 			return exitOnHUP
 		case mode == "failing-stop":
 			return 1
+		case mode == "dhcp-graceful":
+			if err := os.WriteFile(os.Getenv(fakeReadyEnv)+".stopped", nil, 0o600); err != nil {
+				return 1
+			}
+
+			return 0
 		default:
 			return 0
 		}

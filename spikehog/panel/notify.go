@@ -99,7 +99,7 @@ func (c NotifyConfig) wants(e notifyEvent) bool {
 		return c.Events.Anomaly
 	case eventReport:
 		return c.Events.Report
-	case eventTest:
+	case eventTest, eventDHCP:
 		return true
 	}
 

@@ -53,6 +53,8 @@ case $os in
     cp spikehog/macos/install.sh "$root/install.sh"
     ;;
   linux)
+    # the DHCP server, Linux only (spikehog-dns starts it once the panel sets it up)
+    go build -tags native -trimpath -ldflags="-s -w" -o "$root/bin/spikehog-dhcp" ./spikehog/cmd/spikehog-dhcp
     mkdir -p "$root/systemd"
     cp spikehog/linux/spikehog-dns.service spikehog/linux/spikehog-panel.service spikehog/linux/spikehog-update.path \
       spikehog/linux/spikehog-update.service "$root/systemd/"

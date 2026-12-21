@@ -60,6 +60,11 @@ password, sessions, and the endpoints the web UI needs. It runs as its own proce
   of the anomaly passes and their mutes; `report.json` — when the weekly report last went out (`report.go`);
   `update-request` — the release `spikehog-update` is asked to install (`update.go`, native installs only;
   root reads it, so it holds one `X.Y.Z` and nothing else); `setup-code` while no password is set), written with `writeFileAtomic` (fsynced) and mode `0600`.
+- `<DataDir>/dhcp/` is shared with `spikehog-dhcp` (format in `spikehog/dhcpconf`, mode `0700`/`0600`): the
+  panel writes `config.json` (reservations from the devices' fixed addresses, `Ops.syncReservations`) and
+  `probe-request.json`; `spikehog-dhcp` writes `leases.json`, `status.json` and `probe.json`. Turning DHCP on
+  needs a fresh probe that found no other server (`dhcp.go`); creating the directory is what makes
+  `spikehog-dns` start `spikehog-dhcp`, so do it only on a platform with DHCP (`dhcpService.supported`).
 - `tls/` holds the panel's own CA and certificate (`tlscert.go`). The CA key is a secret: never in a
   backup, an answer or a log; only its certificate (`GET /api/tls/ca.crt`, with a session) and its
   fingerprint leave the machine. Its name constraints keep it to local names and private addresses.

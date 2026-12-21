@@ -41,6 +41,8 @@ type Ops struct {
 	updates *updateChecker
 	// release is the running release (the build's version).
 	release string
+	// dhcp is the panel's side of spikehog-dhcp (dhcp.go).
+	dhcp *dhcpService
 	// settingsSaved runs after settings.yml changed: the HTTPS certificate follows the local names.
 	settingsSaved func()
 	log           *slog.Logger

@@ -89,6 +89,8 @@ export interface Device {
   readonly iotAllow: readonly string[];
   /** While an iot device's list is learned: since when; it resolves like a standard device meanwhile. */
   readonly learnSince: number | null;
+  /** The address spikehog's DHCP server keeps for the device. */
+  readonly fixedIp: string | null;
 }
 
 export interface DeviceList {
@@ -99,6 +101,8 @@ export interface DeviceList {
   /** The spikehog host's clock, which schedules run on: "21:40", "EET". */
   readonly clock: { readonly time: string; readonly zone: string };
   readonly quarantine: QuarantineMode;
+  /** spikehog's DHCP server is set up: a device with a MAC address can get a fixed address. */
+  readonly dhcp: boolean;
 }
 
 /** What to change on a device; an absent field keeps what the panel has, which another tab may have changed. */
@@ -119,6 +123,8 @@ export interface DeviceChange {
   readonly iotAllow?: readonly string[];
   /** Starts (true) or ends learning an iot device's list. */
   readonly learn?: boolean;
+  /** An IPv4 address the DHCP server keeps for the device; empty removes it. */
+  readonly fixedIp?: string;
 }
 
 export interface DeviceUpdate {
@@ -204,6 +210,7 @@ export function parseDevice(v: unknown): Device {
     quarantined: o.quarantined === true,
     iotAllow: o.iotAllow === undefined ? [] : listField(o, 'iotAllow', asString),
     learnSince: optionalTime(o, 'learnSince'),
+    fixedIp: optionalString(o, 'fixedIp'),
   };
 }
 
@@ -225,6 +232,7 @@ export async function getDevices(): Promise<DeviceList> {
       return { time: field(c, 'time', isString), zone: field(c, 'zone', isString) };
     })(),
     quarantine: field(o, 'quarantine', oneOf(quarantineModes)),
+    dhcp: field(o, 'dhcp', isBool),
   };
 }
 
@@ -245,6 +253,7 @@ export async function updateDevice(id: string, change: DeviceChange): Promise<De
       ...(change.approve === undefined ? {} : { approve: true }),
       ...(change.iotAllow === undefined ? {} : { iotAllow: change.iotAllow }),
       ...(change.learn === undefined ? {} : { learn: change.learn }),
+      ...(change.fixedIp === undefined ? {} : { fixedIp: change.fixedIp }),
       ...(change.override === undefined
         ? {}
         : { override: change.override.mode === null ? { mode: '', minutes: 0 } : change.override }),

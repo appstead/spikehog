@@ -30,7 +30,8 @@ REQUEST=$DIR/data/panel/update-request
 STATE=$DIR/update
 STATUS=$STATE/status.json
 PREVIOUS=$STATE/previous
-FILES='bin/spikehog bin/spikehog-dns bin/spikehog-panel bin/spikehog-update VERSION'
+# put and keep_previous skip a file a release does not have: spikehog-dhcp is Linux only, from 0.5.0
+FILES='bin/spikehog bin/spikehog-dns bin/spikehog-panel bin/spikehog-dhcp bin/spikehog-update VERSION'
 UNIT_NAMES='spikehog-dns.service spikehog-panel.service'
 DNS_LABEL=io.github.appstead.spikehog.dns
 PANEL_LABEL=io.github.appstead.spikehog.panel

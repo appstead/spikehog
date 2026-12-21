@@ -53,6 +53,7 @@ export const devicesBody = (over: Record<string, unknown> = {}) => ({
   kidsGroups: ['ads', 'threats', 'mine', 'adult'],
   clock: { time: '21:40', zone: 'EET' },
   quarantine: '',
+  dhcp: false,
   ...over,
 });
 
@@ -183,3 +184,35 @@ export const updateBody = (over: Record<string, unknown> = {}) => ({
   pending: false,
   ...over,
 });
+
+export const dhcpNet = {
+  interface: 'eth0',
+  serverIp: '192.168.0.5',
+  subnet: '192.168.0.0/24',
+  router: '192.168.0.1',
+  rangeStart: '192.168.0.100',
+  rangeEnd: '192.168.0.199',
+  leaseSeconds: 43200,
+};
+
+/** GET /api/dhcp: not set up yet, with the proposal read from the network. */
+export const dhcpBody = (over: Record<string, unknown> = {}) => ({
+  supported: true,
+  config: null,
+  proposal: { ...dhcpNet, enabled: false },
+  running: false,
+  status: null,
+  probe: null,
+  leases: 0,
+  ...over,
+});
+
+/** GET /api/dhcp while spikehog serves addresses. */
+export const dhcpServing = (over: Record<string, unknown> = {}) =>
+  dhcpBody({
+    config: { ...dhcpNet, enabled: true },
+    running: true,
+    status: { at: new Date().toISOString(), serving: true },
+    leases: 7,
+    ...over,
+  });

@@ -18,6 +18,7 @@ func (o *Ops) RunBackground(ctx context.Context) {
 	defer wg.Wait()
 
 	wg.Go(func() { o.watchDNS(ctx) })
+	wg.Go(func() { o.watchDHCP(ctx) })
 	wg.Go(func() { o.watchAnomalies(ctx) })
 	wg.Go(func() { o.watchReport(ctx) })
 	wg.Go(func() { o.watchUpdates(ctx) })
