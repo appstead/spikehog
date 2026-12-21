@@ -10,7 +10,7 @@ afterEach(cleanup);
 describe('WeekCard', () => {
   it('shows the week the weekly report sends', async () => {
     fakeApi({ 'GET /api/report': ok(reportBody()) });
-    render(<WeekCard />);
+    render(<WeekCard node="" />);
 
     expect(await screen.findByText('214 530')).toBeTruthy();
     expect(screen.getByText(/14 груд\. – 21 груд\./)).toBeTruthy();
@@ -22,7 +22,7 @@ describe('WeekCard', () => {
 
   it('says when the journal keeps less than the week', async () => {
     fakeApi({ 'GET /api/report': ok(reportBody({ partial: true, from: '2026-12-20T09:00:00Z' })) });
-    render(<WeekCard />);
+    render(<WeekCard node="" />);
 
     expect(await screen.findByText(/дані лише з 20 груд\./)).toBeTruthy();
   });
@@ -33,7 +33,7 @@ describe('WeekCard', () => {
         reportBody({ partial: true, from: '2026-12-21T09:00:00Z', queries: 0, blocked: 0, threats: 0, topBlocked: [], threatDevices: [], newDevices: [], newDeviceCount: 0 }),
       ),
     });
-    render(<WeekCard />);
+    render(<WeekCard node="" />);
 
     expect(await screen.findByText('Журнал поки порожній.')).toBeTruthy();
     expect(screen.queryByText(/Найчастіше блокувалися/)).toBeNull();

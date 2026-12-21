@@ -43,6 +43,9 @@ type Ops struct {
 	release string
 	// dhcp is the panel's side of spikehog-dhcp (dhcp.go).
 	dhcp *dhcpService
+	// standby is this spikehog's primary, when it is a standby; standbys, its standbys when it is a primary.
+	standby  *standbyLink
+	standbys *standbyRegistry
 	// settingsSaved runs after settings.yml changed: the HTTPS certificate follows the local names.
 	settingsSaved func()
 	log           *slog.Logger

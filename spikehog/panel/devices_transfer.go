@@ -30,6 +30,7 @@ type deviceImport struct {
 	Rules       json.RawMessage `json:"rules,omitempty"`
 	Settings    json.RawMessage `json:"settings,omitempty"`
 	Preferences json.RawMessage `json:"preferences,omitempty"`
+	Quarantine  json.RawMessage `json:"quarantine,omitempty"`
 }
 
 type deviceImportResult struct {
@@ -81,7 +82,7 @@ func (s *Server) handleImportDevices(w http.ResponseWriter, r *http.Request) {
 	}
 
 	known := (in.Format == devicesFormat && in.Version == devicesVersion) ||
-		(in.Format == backupFormat && in.Version == backupVersion)
+		(in.Format == backupFormat && in.Version >= 1 && in.Version <= backupVersion)
 	if !known {
 		writeError(w, http.StatusUnprocessableEntity, codeBadDevices, "not a devices file or backup of a known version")
 
@@ -94,7 +95,7 @@ func (s *Server) handleImportDevices(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	added, err := s.devices.Import(in.Devices)
+	added, err := s.devices.Import(in.Devices, false)
 	if err != nil {
 		s.serverError(w, "import devices", err)
 

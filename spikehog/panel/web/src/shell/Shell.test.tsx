@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/preact';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { fakeApi } from '../test/fakeApi';
-import { ok } from '../test/fixtures';
+import { ok, standbyPaired, standbyPrimary } from '../test/fixtures';
 import { Shell } from './Shell';
 
 afterEach(() => {
@@ -28,6 +28,31 @@ describe('Shell', () => {
 
     expect(await screen.findByText(/Немає зв’язку з spikehog/)).toBeTruthy();
     expect(onLoggedOut).toHaveBeenCalledOnce();
+  });
+
+  it('says on a standby that its settings are managed on the primary', async () => {
+    fakeApi({ 'GET /api/status': ok({ enabled: true }), 'GET /api/standby': ok(standbyPaired()) });
+    render(
+      <Shell route="overview" onLoggedOut={vi.fn()}>
+        <p>screen</p>
+      </Shell>,
+    );
+
+    expect(await screen.findByText(/Налаштування керуються з основного spikehog \(192.168.0.42:8443\)/)).toBeTruthy();
+  });
+
+  it('shows no banner on a primary', async () => {
+    const calls = fakeApi({ 'GET /api/status': ok({ enabled: true }), 'GET /api/standby': ok(standbyPrimary()) });
+    render(
+      <Shell route="overview" onLoggedOut={vi.fn()}>
+        <p>screen</p>
+      </Shell>,
+    );
+
+    await vi.waitFor(() => {
+      expect(calls.some((c) => c.key === 'GET /api/standby')).toBe(true);
+    });
+    expect(screen.queryByText(/керуються з основного/)).toBeNull();
   });
 
   it('leaves the panel after a logout', async () => {

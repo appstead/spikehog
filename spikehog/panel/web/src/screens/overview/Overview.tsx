@@ -15,6 +15,7 @@ import { groupTitle } from '../../lib/groups';
 import { plural } from '../../lib/plural';
 import { navigate } from '../../lib/router';
 import type { Route } from '../../lib/router';
+import { nodeSuffix, useStandby } from '../../lib/standby';
 import { useInFlight } from '../../lib/useInFlight';
 import { useLoad } from '../../lib/useLoad';
 import type { Load } from '../../lib/useLoad';
@@ -26,6 +27,7 @@ import { errorText } from '../../ui/errors';
 import { LoadError, PageHeader, Skeleton } from '../../ui/Page';
 import { applyRule } from '../../ui/ruleActions';
 import { ActivityChart } from './ActivityChart';
+import { StandbysCard } from './StandbysCard';
 import { WeekCard } from './WeekCard';
 
 /** The overview refreshes itself this often; Blocky's statistics move by the minute. */
@@ -39,6 +41,7 @@ export function Overview() {
   const [devices] = useLoad(getDevices, pollMs);
   const [lists] = useLoad(getLists);
   const [anomalies, reloadAnomalies] = useLoad(getAnomalies, pollMs);
+  const standby = useStandby();
 
   return (
     <>
@@ -159,7 +162,9 @@ export function Overview() {
         </section>
       </div>
 
-      <WeekCard />
+      {standby !== null && standby.standbys.length > 0 && <StandbysCard standbys={standby.standbys} />}
+
+      <WeekCard node={nodeSuffix(standby)} />
     </>
   );
 }

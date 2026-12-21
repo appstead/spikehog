@@ -2,6 +2,8 @@ package panel
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,8 +16,9 @@ import (
 )
 
 const (
-	backupFormat  = "spikehog-backup"
-	backupVersion = 1
+	backupFormat = "spikehog-backup"
+	// backupVersion 2 added the quarantine mode and device overrides; a restore still reads version 1.
+	backupVersion = 2
 	// maxBackupBytes fits maxRules rules and maxDevices devices with room to spare.
 	maxBackupBytes = 4 << 20
 
@@ -36,6 +39,8 @@ type backupFile struct {
 	// config.yml's.
 	Settings    *settingsChange `json:"settings"`
 	Preferences *Preferences    `json:"preferences"`
+	// Quarantine is what new devices get; nil keeps this machine's.
+	Quarantine *QuarantineMode `json:"quarantine,omitempty"`
 }
 
 type backupRule struct {
@@ -105,7 +110,34 @@ func (o *Ops) Backup(now time.Time) (backupFile, error) {
 
 	b.Preferences = &prefs
 
+	q := o.devices.Quarantine()
+	b.Quarantine = &q
+
 	return b, nil
+}
+
+// hash identifies what a backup would change: the times in it move without anything else changing.
+func (b backupFile) hash() (string, error) {
+	b.CreatedAt = time.Time{}
+	b.Devices = slices.Clone(b.Devices)
+
+	for i, d := range b.Devices {
+		addrs := make(map[string]time.Time, len(d.Addresses))
+		for a := range d.Addresses {
+			addrs[a] = time.Time{}
+		}
+
+		b.Devices[i].Addresses, b.Devices[i].FirstSeen, b.Devices[i].LastSeen = addrs, time.Time{}, time.Time{}
+	}
+
+	raw, err := json.Marshal(b)
+	if err != nil {
+		return "", err
+	}
+
+	sum := sha256.Sum256(raw)
+
+	return hex.EncodeToString(sum[:]), nil
 }
 
 // changeFromSettings spells settings the way PUT /api/settings takes them.
@@ -191,6 +223,16 @@ func (s *Server) handleRestore(w http.ResponseWriter, r *http.Request) {
 // Restore puts a backup in place. Everything is checked before anything is written, so only a disk failure
 // can leave it half done.
 func (o *Ops) Restore(b backupFile, actor string) (restoreResult, error) {
+	return o.restore(b, restoreOptions{actor: actor})
+}
+
+type restoreOptions struct {
+	actor string
+	// mirror: devices the backup leaves out lose their settings, so a standby filters as its primary does.
+	mirror bool
+}
+
+func (o *Ops) restore(b backupFile, opts restoreOptions) (restoreResult, error) {
 	if err := checkBackup(b); err != nil {
 		return restoreResult{}, err
 	}
@@ -207,8 +249,14 @@ func (o *Ops) Restore(b backupFile, actor string) (restoreResult, error) {
 		return restoreResult{}, err
 	}
 
-	if _, err := o.devices.Import(b.Devices); err != nil {
+	if _, err := o.devices.Import(b.Devices, opts.mirror); err != nil {
 		return restoreResult{}, fmt.Errorf("restore devices: %w", err)
+	}
+
+	if b.Quarantine != nil {
+		if err := o.devices.SetQuarantine(*b.Quarantine); err != nil {
+			return restoreResult{}, fmt.Errorf("restore the quarantine mode: %w", err)
+		}
 	}
 
 	if settingsChanged {
@@ -233,7 +281,7 @@ func (o *Ops) Restore(b backupFile, actor string) (restoreResult, error) {
 	}
 
 	o.log.Info("backup restored", "rules", len(b.Rules), "devices", len(b.Devices),
-		"settingsChanged", settingsChanged, "client", actor)
+		"settingsChanged", settingsChanged, "client", opts.actor)
 
 	return restoreResult{Rules: len(b.Rules), Devices: len(b.Devices), Settings: settingsChanged}, nil
 }
@@ -284,12 +332,16 @@ func readBackup(w http.ResponseWriter, r *http.Request) (backupFile, bool) {
 
 // checkBackup checks what can be checked without the stores.
 func checkBackup(b backupFile) error {
-	if b.Format != backupFormat || b.Version != backupVersion {
+	if b.Format != backupFormat || b.Version < 1 || b.Version > backupVersion {
 		return refused(codeBadBackup, "not a spikehog backup of a known version")
 	}
 
 	if err := checkBackupDevices(b.Devices); err != nil {
 		return refused(codeBadBackup, err.Error())
+	}
+
+	if b.Quarantine != nil && !b.Quarantine.valid() {
+		return refused(codeBadBackup, "unknown quarantine mode")
 	}
 
 	return nil

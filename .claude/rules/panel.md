@@ -16,11 +16,15 @@ password, sessions, and the endpoints the web UI needs. It runs as its own proce
 - JSON only, under `/api/`. Errors are `{"error": "<stable_code>", "message": "<English text>"}`; the UI
   branches on `error`, never on `message`, and shows its own Ukrainian text.
 - Every new endpoint goes inside the `requireSession` group unless it is part of logging in (`/api/login`,
-  `/api/login/passkey/begin`, `/api/login/passkey`).
+  `/api/login/passkey/begin`, `/api/login/passkey`) or a standby's sync (`/api/sync`, below).
 - `checkHost` (`hosts.go`) wraps every route but `/healthz`: keep new routes behind it.
-- `/mcp` (`mcp.go`) is the one door without a session: an access token from `tokens.go` (bearer), wrong
+- `/mcp` (`mcp.go`) is a door without a session: an access token from `tokens.go` (bearer), wrong
   tokens throttled by their own `LoginLimiter`, 404 while no token exists. Its tools call `Ops`, like the
   handlers; a tool error the assistant reads goes through `toolError`, which keeps internals in the log.
+- `GET /api/sync` (`sync.go`) is the other: a standby spikehog's bearer token of scope `sync` (refused by
+  `/mcp`, and the only scope it accepts), throttled by the same limiter; it answers the backup document
+  (`Ops.Backup`). A standby (`standby.go`) pins the primary's CA at pairing, polls every 5 minutes and
+  restores as a mirror; `standbyReadOnly` and `syncedTool` refuse its writes to what it copies.
 - Writes are `POST` (or `PUT`/`DELETE`) with `Content-Type: application/json`; `sameOriginWrites` relies
   on that for CSRF protection — never add a write that accepts form data or a `GET` that changes state.
 - Bodies are read with `readJSON` (size limit, unknown fields rejected). Validate ranges at the handler
@@ -59,7 +63,8 @@ password, sessions, and the endpoints the web UI needs. It runs as its own proce
   notification channels, whose secrets no answer, log or backup carries; `anomalies.json` — the findings
   of the anomaly passes and their mutes; `report.json` — when the weekly report last went out (`report.go`);
   `update-request` — the release `spikehog-update` is asked to install (`update.go`, native installs only;
-  root reads it, so it holds one `X.Y.Z` and nothing else); `setup-code` while no password is set), written with `writeFileAtomic` (fsynced) and mode `0600`.
+  root reads it, so it holds one `X.Y.Z` and nothing else); `standby.json` — the primary a standby copies,
+  its `sync` token and the pinned CA fingerprint; `setup-code` while no password is set), written with `writeFileAtomic` (fsynced) and mode `0600`.
 - `<DataDir>/dhcp/` is shared with `spikehog-dhcp` (format in `spikehog/dhcpconf`, mode `0700`/`0600`): the
   panel writes `config.json` (reservations from the devices' fixed addresses, `Ops.syncReservations`) and
   `probe-request.json`; `spikehog-dhcp` writes `leases.json`, `status.json` and `probe.json`. Turning DHCP on

@@ -4,7 +4,16 @@ import (
 	"errors"
 	"net/http"
 	"time"
+
+	"github.com/go-chi/chi/v5"
 )
+
+// tokenRoutes are /api/tokens: list, create and revoke the access tokens.
+func (s *Server) tokenRoutes(r chi.Router) {
+	r.Get("/", s.handleTokens)
+	r.Post("/", s.handleCreateToken)
+	r.Delete("/", s.handleRevokeToken)
+}
 
 type tokenList struct {
 	Tokens []Token `json:"tokens"`

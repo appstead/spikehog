@@ -15,8 +15,13 @@ export interface BackupSummary {
   readonly devices: number;
 }
 
+/** Whether v is a backup of a version the panel restores (backup.go: 2 added quarantine and overrides). */
+export function isKnownBackup(v: Record<string, unknown>): boolean {
+  return v.format === 'spikehog-backup' && (v.version === 1 || v.version === 2);
+}
+
 export function summarizeBackup(v: unknown): BackupSummary | null {
-  if (!isRecord(v) || v.format !== 'spikehog-backup' || v.version !== 1) {
+  if (!isRecord(v) || !isKnownBackup(v)) {
     return null;
   }
 

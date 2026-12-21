@@ -27,9 +27,11 @@ const (
 	ScopeRead TokenScope = "read"
 	// ScopeManage also changes them: pause, rules, devices, lists, settings.
 	ScopeManage TokenScope = "manage"
+	// ScopeSync reads the backup document a standby spikehog copies (POST /api/sync), and nothing else.
+	ScopeSync TokenScope = "sync"
 )
 
-func (s TokenScope) valid() bool { return s == ScopeRead || s == ScopeManage }
+func (s TokenScope) valid() bool { return s == ScopeRead || s == ScopeManage || s == ScopeSync }
 
 const (
 	tokensFileName = "tokens.json"
@@ -46,7 +48,7 @@ const (
 
 var (
 	ErrBadTokenName  = fmt.Errorf("a token name is 1 to %d characters, without control characters", maxTokenNameLen)
-	ErrBadTokenScope = errors.New("scope must be read or manage")
+	ErrBadTokenScope = errors.New("scope must be read, manage or sync")
 	ErrTooManyTokens = fmt.Errorf("at most %d tokens", maxTokens)
 	ErrTokenNotFound = errors.New("no such token")
 )

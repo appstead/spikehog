@@ -7,8 +7,8 @@ import { Alert } from '../../ui/Alert';
 import { errorText } from '../../ui/errors';
 import { LoadError, Skeleton } from '../../ui/Page';
 
-/** Overview → the last 7 days, the same numbers the weekly report sends. */
-export function WeekCard() {
+/** Overview → the last 7 days, the same numbers the weekly report sends; node names this spikehog in a pair. */
+export function WeekCard({ node }: { readonly node: string }) {
   // not polled: a week moves slowly, and the server builds it from 7 days of the journal
   const [state, reload] = useLoad(getReport);
 
@@ -19,8 +19,8 @@ export function WeekCard() {
           <h2 id="week-title">Тиждень</h2>
           <p>
             {state.kind === 'ok'
-              ? `${shortDate(state.data.to - 7 * 24 * 3600_000)} – ${shortDate(state.data.to)} · те саме, що в тижневому звіті`
-              : 'Останні 7 днів'}
+              ? `${shortDate(state.data.to - 7 * 24 * 3600_000)} – ${shortDate(state.data.to)} · те саме, що в тижневому звіті${node}`
+              : `Останні 7 днів${node}`}
           </p>
         </div>
       </div>

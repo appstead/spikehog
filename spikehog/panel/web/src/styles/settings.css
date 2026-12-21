@@ -362,6 +362,11 @@
   gap: var(--space-md);
 }
 
+.standby-form {
+  display: grid;
+  gap: var(--space-md);
+}
+
 .password-actions {
   display: flex;
   align-items: center;

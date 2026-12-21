@@ -96,6 +96,8 @@ func NewServer(cfg Config, deps Deps) *Server {
 			prefs:       prefs,
 			updates:     newUpdateChecker(releasesURL),
 			dhcp:        newDHCPService(cfg.DataDir),
+			standby:     loadStandbyLogged(cfg.PanelDir(), deps.Log),
+			standbys:    &standbyRegistry{dnsPort: "53"},
 			release:     version,
 			log:         deps.Log,
 		},
@@ -144,6 +146,7 @@ func (s *Server) Handler() http.Handler {
 		r.Post("/login/passkey/begin", s.handlePasskeyLoginBegin)
 		r.Post("/login/passkey", s.handlePasskeyLogin)
 		r.Post("/logout", s.handleLogout)
+		r.Get(syncPath, s.handleSync) // a standby's access token, not a session
 
 		r.Group(s.sessionRoutes)
 
@@ -161,7 +164,7 @@ func (s *Server) Handler() http.Handler {
 
 // sessionRoutes are the endpoints that need a session.
 func (s *Server) sessionRoutes(r chi.Router) {
-	r.Use(s.requireSession)
+	r.Use(s.requireSession, s.standbyReadOnly)
 
 	r.Get("/status", s.handleStatus)
 	r.Post("/pause", s.handlePause)
@@ -190,9 +193,7 @@ func (s *Server) sessionRoutes(r chi.Router) {
 	r.Get("/system", s.handleSystem)
 	r.Get("/check", s.handleCheck)
 	r.Get("/check/browser", s.handleBrowserCheck)
-	r.Get("/tokens", s.handleTokens)
-	r.Post("/tokens", s.handleCreateToken)
-	r.Delete("/tokens", s.handleRevokeToken)
+	r.Route("/tokens", s.tokenRoutes)
 	r.Route("/notifications", s.notifyRoutes)
 	r.Route("/iot", s.iotRoutes)
 	r.Route("/anomalies", s.anomalyRoutes)
@@ -201,6 +202,7 @@ func (s *Server) sessionRoutes(r chi.Router) {
 	r.Get("/update", s.handleUpdate)
 	r.Post("/update", s.handleStartUpdate)
 	r.Route("/passkeys", s.passkeyRoutes)
+	r.Route("/standby", s.standbyRoutes)
 	r.Get("/tls/ca.crt", s.handleCACert)
 }
 

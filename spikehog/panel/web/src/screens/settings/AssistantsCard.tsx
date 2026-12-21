@@ -24,7 +24,28 @@ const scopeChoices: readonly { readonly value: TokenScope; readonly title: strin
     title: 'Керування',
     text: 'Ще й пауза, дозвіл і блокування доменів, профілі пристроїв, оновлення списків і налаштування DNS.',
   },
+  {
+    value: 'sync',
+    title: 'Резервний сервер',
+    text: 'Для другого spikehog: він копіює звідси правила, пристрої й налаштування DNS. Більше нічого не бачить.',
+  },
 ];
+
+function scopeTitle(scope: TokenScope): string {
+  switch (scope) {
+    case 'read':
+      return 'Читання';
+    case 'manage':
+      return 'Керування';
+    case 'sync':
+      return 'Резервний сервер';
+    default: {
+      const unknown: never = scope;
+
+      return unknown;
+    }
+  }
+}
 
 /** The address assistants connect to: the panel's own, as the browser reached it. */
 function mcpAddress(): string {
@@ -174,7 +195,7 @@ function TokenList({ tokens, onRevoke }: { readonly tokens: readonly AccessToken
             <p class="setting-title">{t.name}</p>
             <p class="setting-text">Створено {shortDate(t.createdAt)}</p>
           </div>
-          <Badge tone={t.scope === 'manage' ? 'warning' : 'brand'}>{t.scope === 'manage' ? 'Керування' : 'Читання'}</Badge>
+          <Badge tone={t.scope === 'manage' ? 'warning' : 'brand'}>{scopeTitle(t.scope)}</Badge>
           <p class="token-used">{t.lastUsedAt === null ? 'Ще не використовувався' : `Використано ${ago(t.lastUsedAt, now)}`}</p>
           <button
             type="button"
@@ -312,6 +333,15 @@ function CreatedTokenDialog({ created, onClose }: { readonly created: CreatedTok
       busy={false}
       onClose={onClose}
     >
+      {created.token.scope === 'sync' ? (
+        <div class="token-created">
+          <CopyField label="Токен" value={created.secret} copied="Токен скопійовано" />
+          <p class="setting-text">
+            На другому spikehog відкрийте Налаштування → Резервний сервер і вставте адресу цього spikehog та токен.
+          </p>
+          <Alert tone="info">Тримайте токен як пароль. Загубили — відкличте й створіть новий.</Alert>
+        </div>
+      ) : (
       <div class="token-created">
         <CopyField label="Токен" value={created.secret} copied="Токен скопійовано" />
         <CopyField
@@ -327,6 +357,7 @@ function CreatedTokenDialog({ created, onClose }: { readonly created: CreatedTok
           Тримайте токен як пароль: не публікуйте його й не надсилайте в чати. Загубили — відкличте й створіть новий.
         </Alert>
       </div>
+      )}
       <div class="dialog-actions">
         <button type="button" class="button button-primary" autofocus onClick={onClose}>
           Готово

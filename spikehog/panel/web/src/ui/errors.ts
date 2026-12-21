@@ -1,4 +1,5 @@
 import { ApiError } from '../api/client';
+import type { ErrorCode } from '../api/client';
 
 /** The Ukrainian text for a failure the screen has no special handling for. */
 export function errorText(err: unknown): string {
@@ -6,7 +7,12 @@ export function errorText(err: unknown): string {
     return 'Щось пішло не так. Оновіть сторінку.';
   }
 
-  switch (err.code) {
+  return codeText(err.code);
+}
+
+/** The Ukrainian text for an error code, also one the panel reports without failing a request. */
+export function codeText(code: ErrorCode): string {
+  switch (code) {
     case 'network':
       return 'Немає зв’язку з spikehog. Перевірте, що пристрій увімкнений і в тій самій мережі.';
     case 'blocky_unavailable':
@@ -21,6 +27,32 @@ export function errorText(err: unknown): string {
       return 'spikehog не знає MAC-адреси цього пристрою, тому не може закріпити за ним адресу.';
     case 'dhcp_not_set_up':
       return 'Спершу налаштуйте DHCP-сервер у Налаштуваннях.';
+    case 'standby_managed':
+      return 'Цей spikehog — резервний: правила, пристрої й налаштування DNS змінюйте на основному.';
+    case 'not_standby':
+      return 'Цей spikehog уже не резервний.';
+    case 'bad_address':
+      return 'Вкажіть IP-адресу основного spikehog у вашій мережі або його локальне ім’я, наприклад 192.168.0.42.';
+    case 'bad_token':
+      return 'Це не токен доступу. Скопіюйте його повністю — він починається з spikehog_.';
+    case 'standby_self':
+      return 'Це адреса цього ж spikehog. Вкажіть адресу основного.';
+    case 'primary_unreachable':
+      return 'Основний spikehog не відповідає за цією адресою. Перевірте адресу й порт HTTPS (типово 8443).';
+    case 'primary_not_spikehog':
+      return 'За цією адресою не spikehog, або на ньому вимкнено HTTPS.';
+    case 'primary_changed':
+      return 'Сертифікат основного spikehog змінився. Якщо його перевстановили — від’єднайте цей сервер і підключіть знову.';
+    case 'primary_bad_token':
+      return 'Основний spikehog не знає цього токена. Можливо, його відкликали — створіть новий.';
+    case 'primary_wrong_scope':
+      return 'Токен має інший доступ. Створіть на основному токен з доступом «Резервний сервер».';
+    case 'primary_failed':
+      return 'Основний spikehog не зміг віддати налаштування. Спробуйте пізніше.';
+    case 'sync_refused':
+      return 'Налаштування основного не підходять цьому серверу. Оновіть обидва до однієї версії.';
+    case 'sync_version':
+      return 'На основному й резервному різні версії spikehog — оновіть обидва.';
     case 'bad_host':
       return 'Панель не відкривається за цією адресою. Відкрийте її за IP-адресою сервера, наприклад http://192.168.0.42:8080.';
     case 'cross_origin':

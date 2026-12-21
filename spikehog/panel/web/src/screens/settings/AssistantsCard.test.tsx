@@ -109,6 +109,25 @@ describe('AssistantsCard', () => {
     expect(calls.find((c) => c.key === 'POST /api/tokens')?.body).toEqual({ name: 'Claude Desktop', scope: 'manage' });
   });
 
+  it('creates a token for a standby spikehog with no assistant command', async () => {
+    const standby = { ...desktop, name: 'NAS', scope: 'sync' };
+    const calls = fakeApi({
+      'GET /api/tokens': ok({ tokens: [] }),
+      'POST /api/tokens': { status: 201, body: { token: standby, secret } },
+    });
+    page();
+
+    const form = await openCreate();
+    fireEvent.input(within(form).getByLabelText('Назва'), { target: { value: 'NAS' } });
+    fireEvent.click(within(form).getByRole('radio', { name: /Резервний сервер/ }));
+    fireEvent.click(within(form).getByRole('button', { name: 'Створити токен' }));
+
+    const done = await screen.findByRole('dialog', { name: 'Токен «NAS» створено' });
+    expect(calls.find((c) => c.key === 'POST /api/tokens')?.body).toEqual({ name: 'NAS', scope: 'sync' });
+    expect(within(done).getByText(/Налаштування → Резервний сервер/)).toBeTruthy();
+    expect(within(done).queryByText('Підключити Claude Code')).toBeNull();
+  });
+
   it('asks for a name before sending anything', async () => {
     const calls = fakeApi({ 'GET /api/tokens': ok({ tokens: [] }) });
     page();

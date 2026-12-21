@@ -695,10 +695,12 @@ type BackupDevice struct {
 	Schedule   *DeviceSchedule      `json:"schedule,omitempty"`
 	Categories []string             `json:"categories,omitempty"`
 	// IoTAllow is an iot device's list; Learning, while it is learned.
-	IoTAllow  []string  `json:"iotAllow,omitempty"`
-	Learning  bool      `json:"learning,omitempty"`
-	FirstSeen time.Time `json:"firstSeen,omitzero"`
-	LastSeen  time.Time `json:"lastSeen,omitzero"`
+	IoTAllow []string `json:"iotAllow,omitempty"`
+	Learning bool     `json:"learning,omitempty"`
+	// Override is a kids device's override while it lasts, so a standby gives the same extra time.
+	Override  *DeviceOverride `json:"override,omitempty"`
+	FirstSeen time.Time       `json:"firstSeen,omitzero"`
+	LastSeen  time.Time       `json:"lastSeen,omitzero"`
 }
 
 // ErrBadDeviceAddress is a backup device without a valid MAC address or IP address.
@@ -719,7 +721,7 @@ func (d *Devices) Customized() []BackupDevice {
 		out = append(out, BackupDevice{
 			MAC: dev.MAC, Addresses: maps.Clone(dev.Addresses), Name: dev.Name, Kind: dev.Kind,
 			Profile: dev.profile(), Schedule: dev.Schedule, Categories: dev.Categories,
-			IoTAllow: dev.IoTAllow, Learning: dev.learning(),
+			IoTAllow: dev.IoTAllow, Learning: dev.learning(), Override: dev.activeOverride(d.now()),
 			FirstSeen: dev.FirstSeen, LastSeen: dev.LastSeen,
 		})
 	}
@@ -732,9 +734,10 @@ func (d *Devices) Customized() []BackupDevice {
 }
 
 // Import applies the settings of backup devices: to the device with the same MAC address (a device known
-// by its address only: the same address), else to a new device. Other devices keep theirs. Nothing
-// changes when a device is invalid or the file cannot be written. It returns how many devices were new.
-func (d *Devices) Import(in []BackupDevice) (int, error) {
+// by its address only: the same address), else to a new device. Other devices keep theirs, unless mirror:
+// then they lose what the user set, as a standby copying its primary must. Nothing changes when a device is
+// invalid or the file cannot be written. It returns how many devices were new.
+func (d *Devices) Import(in []BackupDevice, mirror bool) (int, error) {
 	if len(in) > d.max {
 		return 0, fmt.Errorf("at most %d devices", d.max)
 	}
@@ -756,17 +759,29 @@ func (d *Devices) Import(in []BackupDevice) (int, error) {
 	old, oldSaved := d.cloneAll(), maps.Clone(d.saved)
 
 	added := 0
+	kept := map[*storedDevice]bool{}
 
 	for i := range devs {
-		isNew, err := d.importOne(&devs[i])
+		dev, isNew, err := d.importOne(&devs[i])
 		if err != nil {
 			d.devices, d.saved = old, oldSaved
 
 			return 0, err
 		}
 
+		kept[dev] = true
+
 		if isNew {
 			added++
+		}
+	}
+
+	if mirror {
+		for _, dev := range d.devices {
+			if !kept[dev] && (dev.customized() || dev.Override != nil || len(dev.IoTAllow) > 0) {
+				dev.Name, dev.Kind, dev.Profile, dev.Schedule, dev.Override = "", "", "", nil, nil
+				dev.Categories, dev.IoTAllow, dev.LearnSince = nil, nil, nil
+			}
 		}
 	}
 
@@ -803,16 +818,8 @@ func (b BackupDevice) stored() (storedDevice, error) {
 		return storedDevice{}, err
 	}
 
-	if dev.Profile == ProfileIoT {
-		if dev.IoTAllow, err = normalizeIoTAllow(b.IoTAllow); err != nil {
-			return storedDevice{}, err
-		}
-
-		// learning starts again here: an iot device without a list would reach nothing
-		if b.Learning || len(dev.IoTAllow) == 0 {
-			now := time.Now().UTC()
-			dev.LearnSince = &now
-		}
+	if err := b.storeProfileParts(&dev); err != nil {
+		return storedDevice{}, err
 	}
 
 	if dev.FirstSeen.IsZero() {
@@ -844,8 +851,46 @@ func (b BackupDevice) stored() (storedDevice, error) {
 	return dev, nil
 }
 
-// importOne gives dev's settings to the device it is, or adds it and reports so. Callers hold d.mu.
-func (d *Devices) importOne(dev *storedDevice) (bool, error) {
+// storeProfileParts gives dev what only its profile has: an iot device's list, a kids device's override.
+func (b BackupDevice) storeProfileParts(dev *storedDevice) error {
+	var err error
+
+	switch dev.Profile {
+	case ProfileIoT:
+		if dev.IoTAllow, err = normalizeIoTAllow(b.IoTAllow); err != nil {
+			return err
+		}
+
+		// learning starts again here: an iot device without a list would reach nothing
+		if b.Learning || len(dev.IoTAllow) == 0 {
+			now := time.Now().UTC()
+			dev.LearnSince = &now
+		}
+	case ProfileKids:
+		dev.Override, err = b.storedOverride()
+	case ProfileStandard: // nothing beyond what every device has
+	}
+
+	return err
+}
+
+// storedOverride is the backup's override while it lasts.
+func (b BackupDevice) storedOverride() (*DeviceOverride, error) {
+	if b.Override == nil {
+		return nil, nil //nolint:nilnil // no override is a valid device
+	}
+
+	lasts, err := b.Override.lasts(time.Now())
+	if err != nil || !lasts {
+		return nil, err
+	}
+
+	return &DeviceOverride{Mode: b.Override.Mode, Until: b.Override.Until.UTC()}, nil
+}
+
+// importOne gives dev's settings to the device it is, or adds it and reports so; it returns the device
+// that has them. Callers hold d.mu.
+func (d *Devices) importOne(dev *storedDevice) (*storedDevice, bool, error) {
 	same := d.byMAC(dev.MAC)
 
 	if dev.MAC == "" {
@@ -861,21 +906,21 @@ func (d *Devices) importOne(dev *storedDevice) (bool, error) {
 	if same != nil {
 		same.Name, same.Kind, same.Profile, same.Schedule = dev.Name, dev.Kind, dev.Profile, dev.Schedule
 		same.Categories, same.Quarantined = dev.Categories, false
-		same.IoTAllow, same.LearnSince = dev.IoTAllow, dev.LearnSince
+		same.IoTAllow, same.LearnSince, same.Override = dev.IoTAllow, dev.LearnSince, dev.Override
 
-		return false, nil
+		return same, false, nil
 	}
 
 	id, err := newDeviceID()
 	if err != nil {
-		return false, err
+		return nil, false, err
 	}
 
 	dev.ID = id
 	d.devices[id] = dev
 	d.saved[id] = dev.LastSeen
 
-	return true, nil
+	return dev, true, nil
 }
 
 // cloneAll copies every device, for a rollback. Callers hold d.mu.

@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { App } from '../app';
 import { fakeApi, session } from './fakeApi';
-import { blockedEntry, checkBody, devicesBody, dhcpServing, listsBody, notificationsBody, ok, overviewRoutes, settingsBody, systemBody, updateBody } from './fixtures';
+import { blockedEntry, checkBody, devicesBody, dhcpServing, listsBody, notificationsBody, ok, overviewRoutes, settingsBody, standbyPaired, standbyPrimary, systemBody, updateBody } from './fixtures';
 
 afterEach(() => {
   cleanup();
@@ -24,6 +24,7 @@ const routes = () => ({
   'GET /api/system': ok(systemBody),
   'GET /api/update': ok(updateBody()),
   'GET /api/dhcp': ok(dhcpServing()),
+  'GET /api/standby': ok(standbyPrimary()),
   'GET /api/check': ok(checkBody()),
   'GET /api/preferences': ok({ hideAddresses: false, httpsOnly: false, hsts: false, updateCheckOff: false }),
   'GET /api/notifications': ok(notificationsBody({ ntfy: { server: 'ntfy.sh' } })),
@@ -64,6 +65,15 @@ describe('accessibility (axe)', () => {
       expect(await violations()).toEqual([]);
     });
   }
+
+  it('finds nothing on a standby: its banner and its card', async () => {
+    history.replaceState(null, '', '/settings');
+    fakeApi({ ...routes(), 'GET /api/standby': ok(standbyPaired({ error: 'primary_unreachable', clockSkewSec: 300 })) });
+    render(<App />);
+
+    expect(await screen.findByText(/Копіює з 192.168.0.42:8443/)).toBeTruthy();
+    expect(await violations()).toEqual([]);
+  });
 
   it('finds nothing on the login screen', async () => {
     fakeApi({ 'GET /api/session': session() });

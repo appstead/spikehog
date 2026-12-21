@@ -216,3 +216,27 @@ export const dhcpServing = (over: Record<string, unknown> = {}) =>
     leases: 7,
     ...over,
   });
+
+/** GET /api/standby on a primary with one standby that keeps up. */
+export const standbyPrimary = (over: Record<string, unknown> = {}) => ({
+  node: 'pi',
+  primary: null,
+  standbys: [
+    { address: '192.168.0.43', name: 'nas', release: '0.5.0', lastSync: new Date().toISOString(), versionMismatch: false, dns: true, ...over },
+  ],
+});
+
+/** GET /api/standby on a standby of 192.168.0.42. */
+export const standbyPaired = (over: Record<string, unknown> = {}) => ({
+  node: 'nas',
+  primary: {
+    address: '192.168.0.42:8443',
+    fingerprint: 'AB:CD:EF:01:23:45:67:89:AB:CD:EF:01:23:45:67:89:AB:CD:EF:01:23:45:67:89:AB:CD:EF:01:23:45:67:89',
+    pairedAt: '2026-12-14T10:00:00Z',
+    lastSync: new Date().toISOString(),
+    lastTry: new Date().toISOString(),
+    release: '0.5.0',
+    ...over,
+  },
+  standbys: [],
+});

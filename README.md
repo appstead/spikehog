@@ -184,6 +184,23 @@ server runs apart from the panel (`spikehog-dhcp`, started by the DNS service) a
 
 To go back, turn DHCP on in the router first, then *Вимкнути* on the card.
 
+### A second spikehog as a standby
+
+If the board running spikehog stops, the network loses DNS. A second install (a NAS, an old laptop) can stand
+by: the router hands it out as the second DNS server, and it filters the same way.
+
+1. On the primary: *Налаштування → Доступ для AI-асистентів → Новий токен*, access *Резервний сервер*.
+2. On the second spikehog: *Налаштування → Резервний сервер*: the primary's address (its HTTPS port, 8443
+   unless changed) and the token. Compare the certificate fingerprint it shows with the primary's
+   (*Налаштування → HTTPS*).
+3. In the router, set the second DNS server to the standby's address.
+
+The standby copies the rules, devices, profiles, schedules, quarantine mode and DNS settings every 5 minutes
+and replaces its own with them; it refuses changes to those (make them on the primary). Each keeps its own
+journal, and the primary's overview shows whether the standby keeps up and answers DNS. Both must run the
+same release; they refuse to sync otherwise. Schedules follow each machine's clock: the standby warns when
+the clocks differ.
+
 ## Using the panel
 
 The panel lives at `http://<spikehog address>:8080`, on a phone as well as on a computer, in a
@@ -616,6 +633,7 @@ exception is a single entry in Blocky's resolver chain (`server/server.go`) for 
 | [`spikehog/rulesresolver/`](spikehog/rulesresolver), [`spikehog/rulefile/`](spikehog/rulefile) | applies the rules and device profiles made in the panel inside the DNS server within a second, without reloading the blocklists; the kids profile adds the 18+ list and safe search, a kids device's categories add their lists, and its schedule turns its internet off; answers the canary domains that turn Firefox's DoH and iCloud Private Relay off |
 | [`spikehog/neigh/`](spikehog/neigh) | reads the host's neighbour table, so a device is known by its MAC address across IPv4, IPv6 and DHCP changes |
 | [`spikehog/blockyconf/`](spikehog/blockyconf), [`spikehog/cmd/spikehog-dns/`](spikehog/cmd/spikehog-dns) | starts the DNS server with `config.yml` plus the panel's settings and restarts it when they change; back on `config.yml` alone if it cannot run with them |
+| [`spikehog/panel/sync.go`](spikehog/panel/sync.go), [`spikehog/panel/standby.go`](spikehog/panel/standby.go) | a standby spikehog: copies its primary's rules, devices and settings over HTTPS with the primary's CA pinned |
 | [`spikehog/dhcpd/`](spikehog/dhcpd), [`spikehog/dhcpconf/`](spikehog/dhcpconf), [`spikehog/cmd/spikehog-dhcp/`](spikehog/cmd/spikehog-dhcp) | the DHCP server for routers that lock their DNS field: off until the panel's wizard finds no other DHCP server, leases kept across restarts, fixed addresses from the devices' cards |
 | [`spikehog/Dockerfile`](spikehog/Dockerfile) | the image: the `spikehog`, `spikehog-dns`, `spikehog-dhcp` and `spikehog-panel` binaries, default config, `/app/data` for the query log, list cache and panel state |
 | [`spikehog/docker-compose.yml`](spikehog/docker-compose.yml) | DNS server and panel as two containers, host networking so the log shows each device's own address |

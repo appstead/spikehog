@@ -34,6 +34,7 @@ import { HttpsCard } from './HttpsCard';
 import { LocalNamesCard } from './LocalNamesCard';
 import { NotificationsCard } from './NotificationsCard';
 import { PasskeysCard } from './PasskeysCard';
+import { StandbyCard } from './StandbyCard';
 import { UpdateCard } from './UpdateCard';
 
 /** While the DNS server restarts with new settings the screen asks this often. */
@@ -124,6 +125,12 @@ export function Settings() {
         <div class="settings-column">
           {dnsCards}
           <DhcpCard />
+          <StandbyCard
+            onCopied={() => {
+              setGeneration((g) => g + 1);
+              reload();
+            }}
+          />
         </div>
         <div class="settings-column">
           {state.kind === 'ok' && <JournalCard settings={state.data} busy={busy} save={save} onCleared={reload} />}

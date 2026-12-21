@@ -34,6 +34,10 @@ func mcpWrite[Out any](
 		return none, errReadToken
 	}
 
+	if s.standby.paired() != "" && syncedTool(tool) {
+		return none, ErrStandbyManaged
+	}
+
 	out, err := write(mcpActorPrefix + name)
 	if err != nil {
 		return none, s.toolError(tool, err)
@@ -250,4 +254,14 @@ func deviceChange(in updateDeviceInput) DeviceChange {
 	}
 
 	return change
+}
+
+// syncedTool: the tools that change what a standby copies from its primary (standbyReadOnly's paths).
+func syncedTool(tool string) bool {
+	switch tool {
+	case "allow_domain", "block_domain", "remove_rule", "update_device", "change_settings":
+		return true
+	}
+
+	return false
 }

@@ -7,7 +7,9 @@ import { logout } from '../api/session';
 import { navigate, routePaths } from '../lib/router';
 import type { Route } from '../lib/router';
 import { effectiveTheme, toggleTheme } from '../lib/theme';
+import { useStandby } from '../lib/standby';
 import { narrowQuery, useMedia } from '../lib/useMedia';
+import { Alert } from '../ui/Alert';
 import { errorText } from '../ui/errors';
 import { Logo } from '../ui/Logo';
 import { showToast, Toasts } from '../ui/toast';
@@ -39,6 +41,7 @@ export type ShellProps = {
 export function Shell({ route, onLoggedOut, children }: ShellProps) {
   const [theme, setTheme] = useState(effectiveTheme);
   const narrow = useMedia(narrowQuery);
+  const standby = useStandby();
 
   const leave = async () => {
     try {
@@ -111,6 +114,12 @@ export function Shell({ route, onLoggedOut, children }: ShellProps) {
         </aside>
       )}
       <main class="main" id="main" tabIndex={-1}>
+        {standby?.primary != null && (
+          <Alert tone="info">
+            Налаштування керуються з основного spikehog ({standby.primary.address}): правила, пристрої й налаштування DNS
+            змінюйте там. Тут — лише пауза, сповіщення, DHCP і доступ до панелі.
+          </Alert>
+        )}
         {children}
       </main>
       {narrow && (

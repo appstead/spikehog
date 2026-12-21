@@ -11,6 +11,7 @@ import { eventTime, num } from '../../lib/format';
 import { groupTitle, outcome, outcomeLabel } from '../../lib/groups';
 import type { Outcome } from '../../lib/groups';
 import { queryParam, replaceQuery } from '../../lib/router';
+import { nodeSuffix, useStandby } from '../../lib/standby';
 import { Alert } from '../../ui/Alert';
 import { Badge } from '../../ui/Badge';
 import type { Tone } from '../../ui/Badge';
@@ -100,6 +101,7 @@ function mergeLive(prev: Shown, page: QueryPage): Shown {
 }
 
 export function Journal() {
+  const standby = useStandby();
   const [filter, setFilter] = useState<QueryFilter>(filterFromURL);
   const [search, setSearch] = useState(filter.q);
   const [list, setList] = useState<List>({ kind: 'loading' });
@@ -232,7 +234,7 @@ export function Journal() {
 
   return (
     <>
-      <PageHeader title="Журнал" subtitle="Запити з усіх пристроїв мережі" />
+      <PageHeader title="Журнал" subtitle={`Запити з усіх пристроїв мережі${nodeSuffix(standby)}`} />
 
       <div class="filters">
         <label class="input search-input">

@@ -138,6 +138,15 @@ func (c OverrideChange) override(now time.Time) (*DeviceOverride, error) {
 	return &DeviceOverride{Mode: c.Mode, Until: now.Add(d).UTC().Truncate(time.Second)}, nil
 }
 
+// lasts checks an override from a file: whether it still lasts at now, or why it is not one.
+func (o DeviceOverride) lasts(now time.Time) (bool, error) {
+	if (o.Mode != rulefile.ModeBlocked && o.Mode != rulefile.ProfileKids) || o.Until.Sub(now) > maxOverride+time.Hour {
+		return false, ErrBadOverride
+	}
+
+	return now.Before(o.Until), nil
+}
+
 // activeOverride is the device's override while it lasts.
 func (d *storedDevice) activeOverride(now time.Time) *DeviceOverride {
 	if d.Override == nil || !now.Before(d.Override.Until) {

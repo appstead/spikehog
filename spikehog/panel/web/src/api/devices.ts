@@ -2,6 +2,7 @@ import {
   asRecord, asString, field, isBool, isNumber, isRecord, isString, listField, oneOf, optionalString, optionalTime, request,
   timeField,
 } from './client';
+import { isKnownBackup } from './backup';
 
 export const deviceKinds = [
   'phone', 'tablet', 'laptop', 'desktop', 'tv', 'console', 'speaker', 'camera', 'iot', 'other',
@@ -303,7 +304,7 @@ export interface DevicesFileSummary {
 
 /** A devices file, or a full backup: an import takes its devices alone. */
 export function summarizeDevicesFile(v: unknown): DevicesFileSummary | null {
-  if (!isRecord(v) || v.version !== 1 || (v.format !== 'spikehog-devices' && v.format !== 'spikehog-backup')) {
+  if (!isRecord(v) || !((v.format === 'spikehog-devices' && v.version === 1) || isKnownBackup(v))) {
     return null;
   }
 

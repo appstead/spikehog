@@ -103,6 +103,12 @@ Device names come with it (the DHCP host name).
 
 ## 3. Standby spikehog
 
+**Done.** `GET /api/sync` (`panel/sync.go`) answers a token of the new `sync` scope with the backup document
+and a hash; a standby (`panel/standby.go`, Settings → Резервний сервер) pins the primary's CA at pairing,
+polls every 5 minutes and restores as a mirror (what the primary lacks, it loses; preferences stay its own).
+The backup format is now version 2 (quarantine mode, kids overrides); version 1 still restores. The primary
+keeps its standbys in memory, so after a restart one shows again at its next sync. Pause is not synced.
+
 **Why.** If the board running spikehog dies, the whole network loses DNS. A second install (a NAS, an old laptop)
 that the router hands out as the second DNS server keeps the network up.
 
