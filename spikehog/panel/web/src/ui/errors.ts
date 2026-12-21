@@ -47,6 +47,7 @@ export function errorText(err: unknown): string {
     case 'bad_iot_allow':
     case 'bad_telegram':
     case 'bad_ntfy':
+    case 'bad_report_time':
     case 'bad_channel':
     case 'not_configured':
     case 'notify_failed':

@@ -71,7 +71,7 @@ describe('NotificationsCard', () => {
   it('switches an event off, and needs a channel for it', async () => {
     const calls = fakeApi({
       'GET /api/notifications': ok(notificationsBody({ telegram: { chatId: '42' } })),
-      'PUT /api/notifications': ok(notificationsBody({ telegram: { chatId: '42' }, events: { newDevice: false, threat: true, dnsDown: true, anomaly: true } })),
+      'PUT /api/notifications': ok(notificationsBody({ telegram: { chatId: '42' }, events: { newDevice: false, threat: true, dnsDown: true, anomaly: true, report: true } })),
       'DELETE /api/notifications': ok(notificationsBody()),
     });
     card();
@@ -79,12 +79,39 @@ describe('NotificationsCard', () => {
     fireEvent.click(await screen.findByRole('switch', { name: 'Новий пристрій у мережі' }));
     expect(await screen.findByText('Збережено.')).toBeTruthy();
     expect(calls.find((c) => c.key === 'PUT /api/notifications')?.body).toEqual({
-      events: { newDevice: false, threat: true, dnsDown: true, anomaly: true },
+      events: { newDevice: false, threat: true, dnsDown: true, anomaly: true, report: true },
     });
 
     fireEvent.click(screen.getByRole('button', { name: 'Вимкнути Telegram' }));
     expect(await screen.findByText('Telegram вимкнено.')).toBeTruthy();
     expect(calls.find((c) => c.key === 'DELETE /api/notifications')?.body).toEqual({ channel: 'telegram' });
     expect(screen.getByRole<HTMLButtonElement>('switch', { name: 'Заблоковано загрозу' }).disabled).toBe(true);
+  });
+  it('sends the weekly report on the day and hour picked', async () => {
+    const calls = fakeApi({
+      'GET /api/notifications': ok(notificationsBody({ ntfy: { server: 'ntfy.sh' } })),
+      'PUT /api/notifications': ok(notificationsBody({ ntfy: { server: 'ntfy.sh' }, report: { weekday: 0, hour: 9 } })),
+    });
+    card();
+
+    const day = await screen.findByLabelText<HTMLSelectElement>('День звіту');
+    expect(day.value).toBe('1');
+    expect(screen.getByLabelText<HTMLSelectElement>('Година звіту').value).toBe('9');
+
+    fireEvent.change(day, { target: { value: '0' } });
+    expect(await screen.findByText('Збережено.')).toBeTruthy();
+    expect(calls.find((c) => c.key === 'PUT /api/notifications')?.body).toEqual({ report: { weekday: 0, hour: 9 } });
+  });
+
+  it('hides the report time while the report is off', async () => {
+    fakeApi({
+      'GET /api/notifications': ok(
+        notificationsBody({ ntfy: { server: 'ntfy.sh' }, events: { newDevice: true, threat: true, dnsDown: true, anomaly: true, report: false } }),
+      ),
+    });
+    card();
+
+    expect(await screen.findByRole('switch', { name: 'Тижневий звіт' })).toBeTruthy();
+    expect(screen.queryByLabelText('День звіту')).toBeNull();
   });
 });

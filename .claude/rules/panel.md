@@ -57,8 +57,8 @@ password, sessions, and the endpoints the web UI needs. It runs as its own proce
 - Panel state lives in `Config.PanelDir()` (`auth.json`, `tokens.json`, `rules.json`, `devices.json`,
   `settings.yml`, `preferences.json` — the panel's own choices, which restart nothing; `notify.json` — the
   notification channels, whose secrets no answer, log or backup carries; `anomalies.json` — the findings
-  of the anomaly passes and their mutes; `setup-code` while no password is set), written with
-  `writeFileAtomic` (fsynced) and mode `0600`.
+  of the anomaly passes and their mutes; `report.json` — when the weekly report last went out (`report.go`);
+  `setup-code` while no password is set), written with `writeFileAtomic` (fsynced) and mode `0600`.
 - `tls/` holds the panel's own CA and certificate (`tlscert.go`). The CA key is a secret: never in a
   backup, an answer or a log; only its certificate (`GET /api/tls/ca.crt`, with a session) and its
   fingerprint leave the machine. Its name constraints keep it to local names and private addresses.

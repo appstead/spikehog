@@ -1532,3 +1532,33 @@
 .https-guide dd {
   margin: 0 0 var(--space-sm);
 }
+
+/* ---- overview: the week */
+
+.week-stats {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--space-md);
+  margin: 0;
+}
+
+.week-stats div {
+  min-width: 0;
+}
+
+.week-stats dt {
+  font: var(--text-caption);
+  color: var(--color-text-secondary);
+}
+
+.week-stats dd {
+  margin: 0;
+  font: var(--text-body-strong);
+  color: var(--color-text-primary);
+}
+
+@media (max-width: 720px) {
+  .week-stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

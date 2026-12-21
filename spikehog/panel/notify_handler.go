@@ -19,9 +19,10 @@ func (s *Server) notifyRoutes(r chi.Router) {
 
 // notifyView is GET /api/notifications: which channels are set up, without their secrets.
 type notifyView struct {
-	Telegram *telegramView `json:"telegram"`
-	Ntfy     *ntfyView     `json:"ntfy"`
-	Events   NotifyEvents  `json:"events"`
+	Telegram *telegramView  `json:"telegram"`
+	Ntfy     *ntfyView      `json:"ntfy"`
+	Events   NotifyEvents   `json:"events"`
+	Report   ReportSchedule `json:"report"`
 }
 
 type telegramView struct {
@@ -34,7 +35,7 @@ type ntfyView struct {
 }
 
 func viewOfNotify(cfg NotifyConfig) notifyView {
-	v := notifyView{Events: cfg.Events}
+	v := notifyView{Events: cfg.Events, Report: cfg.Report}
 
 	if cfg.Telegram != nil {
 		v.Telegram = &telegramView{ChatID: cfg.Telegram.ChatID}
@@ -52,6 +53,7 @@ type notifyChange struct {
 	Telegram *TelegramChannel `json:"telegram"`
 	Ntfy     *NtfyChannel     `json:"ntfy"`
 	Events   *NotifyEvents    `json:"events"`
+	Report   *ReportSchedule  `json:"report"`
 }
 
 type channelBody struct {
@@ -99,6 +101,14 @@ func (s *Server) handleChangeNotifications(w http.ResponseWriter, r *http.Reques
 			cfg.Events = *body.Events
 		}
 
+		if body.Report != nil {
+			if err := body.Report.valid(); err != nil {
+				return err
+			}
+
+			cfg.Report = *body.Report
+		}
+
 		return nil
 	})
 
@@ -107,6 +117,8 @@ func (s *Server) handleChangeNotifications(w http.ResponseWriter, r *http.Reques
 		writeError(w, http.StatusUnprocessableEntity, "bad_telegram", err.Error())
 	case errors.Is(err, ErrBadNtfy):
 		writeError(w, http.StatusUnprocessableEntity, "bad_ntfy", err.Error())
+	case errors.Is(err, ErrBadReportTime):
+		writeError(w, http.StatusUnprocessableEntity, "bad_report_time", err.Error())
 	case err != nil:
 		s.serverError(w, "save notification settings", err)
 	default:

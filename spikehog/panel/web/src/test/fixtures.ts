@@ -105,8 +105,28 @@ export function overviewRoutes(): Record<string, FakeReply> {
     'GET /api/devices': ok(devicesBody()),
     'GET /api/lists': ok(listsBody),
     'GET /api/anomalies': ok(anomaliesBody()),
+    'GET /api/report': ok(reportBody()),
   };
 }
+
+/** The week to 21 December 9:00 UTC: a busy network, a threat on the tablet, one new phone. */
+export const reportBody = (over: Record<string, unknown> = {}) => ({
+  from: '2026-12-14T09:00:00Z',
+  to: '2026-12-21T09:00:00Z',
+  partial: false,
+  queries: 214_530,
+  blocked: 25_744,
+  threats: 3,
+  topBlocked: [
+    { domain: 'googleads.g.doubleclick.net', queries: 4210 },
+    { domain: 'app-measurement.com', queries: 2875 },
+  ],
+  threatDevices: [{ id: 'a1b2c3d4e5f6', name: 'Планшет', ip: '192.168.0.131', count: 3 }],
+  newDevices: [{ id: 'f6e5d4c3b2a1', ip: '192.168.0.150' }],
+  newDeviceCount: 1,
+  anomalies: 0,
+  ...over,
+});
 
 /** A DGA finding on the tablet, 5 minutes ago. */
 export const dgaFinding = {
@@ -147,6 +167,7 @@ export const checkBody = (over: Record<string, unknown> = {}) => ({
 export const notificationsBody = (over: Record<string, unknown> = {}) => ({
   telegram: null,
   ntfy: null,
-  events: { newDevice: true, threat: true, dnsDown: true, anomaly: true },
+  events: { newDevice: true, threat: true, dnsDown: true, anomaly: true, report: true },
+  report: { weekday: 1, hour: 9 },
   ...over,
 });

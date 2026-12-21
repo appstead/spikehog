@@ -79,19 +79,20 @@ func NewServer(cfg Config, deps Deps) *Server {
 
 	s := &Server{
 		Ops: &Ops{
-			cfg:        cfg,
-			blocky:     deps.Blocky,
-			queries:    deps.Queries,
-			rules:      deps.Rules,
-			devices:    deps.Devices,
-			activity:   &activityCache{ttl: activityTTL},
-			refresher:  &listRefresher{},
-			settings:   &settingsStore{paths: blockyconf.Paths{ConfigDir: cfg.ConfigDir, DataDir: cfg.DataDir}},
-			neighbours: neighbours,
-			applyWait:  applyWait,
-			notify:     newNotifier(cfg.PanelDir(), deps.Log),
-			anomalies:  newAnomalyStore(cfg.PanelDir()),
-			log:        deps.Log,
+			cfg:         cfg,
+			blocky:      deps.Blocky,
+			queries:     deps.Queries,
+			rules:       deps.Rules,
+			devices:     deps.Devices,
+			activity:    &activityCache{ttl: activityTTL},
+			refresher:   &listRefresher{},
+			settings:    &settingsStore{paths: blockyconf.Paths{ConfigDir: cfg.ConfigDir, DataDir: cfg.DataDir}},
+			neighbours:  neighbours,
+			applyWait:   applyWait,
+			notify:      newNotifier(cfg.PanelDir(), deps.Log),
+			anomalies:   newAnomalyStore(cfg.PanelDir()),
+			reportState: newReportState(cfg.PanelDir()),
+			log:         deps.Log,
 		},
 		auth:          deps.Auth,
 		tokens:        deps.Tokens,
@@ -190,6 +191,7 @@ func (s *Server) sessionRoutes(r chi.Router) {
 	r.Route("/notifications", s.notifyRoutes)
 	r.Route("/iot", s.iotRoutes)
 	r.Route("/anomalies", s.anomalyRoutes)
+	r.Get("/report", s.handleReport)
 	r.Route("/passkeys", s.passkeyRoutes)
 	r.Get("/tls/ca.crt", s.handleCACert)
 }

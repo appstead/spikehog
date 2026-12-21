@@ -28,6 +28,8 @@ const (
 	// notifyBodyLimit bounds how much of a channel's answer is read: only its status matters.
 	notifyBodyLimit = 4 << 10
 	maxNtfyURL      = 256
+	// defaultReportHour: the weekly report goes out on Monday morning unless the user picks another time.
+	defaultReportHour = 9
 )
 
 // Notification channels, as the API names them.
@@ -71,6 +73,8 @@ type NotifyEvents struct {
 	Threat    bool `json:"threat"`
 	DNSDown   bool `json:"dnsDown"`
 	Anomaly   bool `json:"anomaly"`
+	// Report is the weekly report, sent at NotifyConfig.Report.
+	Report bool `json:"report"`
 }
 
 // NotifyConfig is panel/notify.json.
@@ -78,6 +82,7 @@ type NotifyConfig struct {
 	Telegram *TelegramChannel `json:"telegram,omitempty"`
 	Ntfy     *NtfyChannel     `json:"ntfy,omitempty"`
 	Events   NotifyEvents     `json:"events"`
+	Report   ReportSchedule   `json:"report"`
 }
 
 func (c NotifyConfig) configured() bool { return c.Telegram != nil || c.Ntfy != nil }
@@ -92,6 +97,8 @@ func (c NotifyConfig) wants(e notifyEvent) bool {
 		return c.Events.DNSDown
 	case eventAnomaly:
 		return c.Events.Anomaly
+	case eventReport:
+		return c.Events.Report
 	case eventTest:
 		return true
 	}
@@ -267,7 +274,11 @@ func (s *notifyStore) Get() (NotifyConfig, error) {
 }
 
 func (s *notifyStore) read() (NotifyConfig, error) {
-	cfg := NotifyConfig{Events: NotifyEvents{NewDevice: true, Threat: true, DNSDown: true, Anomaly: true}}
+	// a file from before an event existed keeps its default: json leaves fields it does not name alone
+	cfg := NotifyConfig{
+		Events: NotifyEvents{NewDevice: true, Threat: true, DNSDown: true, Anomaly: true, Report: true},
+		Report: ReportSchedule{Weekday: int(time.Monday), Hour: defaultReportHour},
+	}
 
 	raw, err := os.ReadFile(s.path)
 	switch {

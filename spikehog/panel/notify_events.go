@@ -17,6 +17,7 @@ const (
 	eventThreat
 	eventDNS
 	eventAnomaly
+	eventReport
 	eventTest
 )
 

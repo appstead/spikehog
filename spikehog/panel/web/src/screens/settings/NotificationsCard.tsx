@@ -1,10 +1,10 @@
-import { Send, Trash2 } from 'lucide-preact';
+import { ChevronDown, Send, Trash2 } from 'lucide-preact';
 import { useState } from 'preact/hooks';
 
 import { ApiError } from '../../api/client';
 import type { ErrorCode } from '../../api/client';
 import { changeNotifications, getNotifications, removeChannel, testChannel } from '../../api/notifications';
-import type { Channel, Notifications, NotificationsChange, NotifyEvents } from '../../api/notifications';
+import type { Channel, Notifications, NotificationsChange, NotifyEvents, ReportSchedule } from '../../api/notifications';
 import { useLoad } from '../../lib/useLoad';
 import { errorText } from '../../ui/errors';
 import { LoadError, Skeleton } from '../../ui/Page';
@@ -28,7 +28,21 @@ const eventRows: readonly { readonly key: keyof NotifyEvents; readonly title: st
   { key: 'newDevice', title: 'Новий пристрій у мережі', text: 'Його назва або адреса.' },
   { key: 'threat', title: 'Заблоковано загрозу', text: 'Фішинг або шкідливе ПЗ: який пристрій і куди звертався, раз на добу.' },
   { key: 'anomaly', title: 'Підозріла активність', text: 'Пристрій поводиться як заражений: шукає неіснуючі сайти, передає дані через DNS або засипає запитами.' },
+  { key: 'report', title: 'Тижневий звіт', text: 'Запити, блокування, загрози, нові пристрої й підозріла активність за тиждень.' },
 ];
+
+/** Monday first, as the week goes in Ukraine; the values are Date.getDay's. */
+const weekdays: readonly { readonly value: number; readonly label: string }[] = [
+  { value: 1, label: 'Понеділок' },
+  { value: 2, label: 'Вівторок' },
+  { value: 3, label: 'Середа' },
+  { value: 4, label: 'Четвер' },
+  { value: 5, label: 'П’ятниця' },
+  { value: 6, label: 'Субота' },
+  { value: 0, label: 'Неділя' },
+];
+
+const hours = Array.from({ length: 24 }, (_, h) => h);
 
 /** Settings → notifications: Telegram and ntfy, and which events to send. */
 export function NotificationsCard() {
@@ -91,6 +105,13 @@ export function NotificationsCard() {
               />
             </SettingRow>
           ))}
+          {n.events.report && (
+            <ReportTimeRow
+              schedule={n.report}
+              disabled={busy || (n.telegram === null && n.ntfy === null)}
+              onChange={(report) => void run('telegram', () => changeNotifications({ report }), 'Збережено.')}
+            />
+          )}
           <p class="setting-text">
             Якщо вимкнеться сам комп’ютер зі spikehog, сповістити він не зможе: для цього потрібна зовнішня перевірка, наприклад
             ping-монітор на роутері.
@@ -111,6 +132,57 @@ export function NotificationsCard() {
       </div>
       {body}
     </section>
+  );
+}
+
+function ReportTimeRow({
+  schedule,
+  disabled,
+  onChange,
+}: {
+  readonly schedule: ReportSchedule;
+  readonly disabled: boolean;
+  readonly onChange: (s: ReportSchedule) => void;
+}) {
+  return (
+    <SettingRow title="Коли надсилати звіт" text="За годинником комп’ютера зі spikehog.">
+      <span class="report-time">
+        <label class="select">
+          <span class="sr-only">День звіту</span>
+          <select
+            value={schedule.weekday}
+            disabled={disabled}
+            onChange={(e) => {
+              onChange({ ...schedule, weekday: Number(e.currentTarget.value) });
+            }}
+          >
+            {weekdays.map((d) => (
+              <option key={d.value} value={d.value}>
+                {d.label}
+              </option>
+            ))}
+          </select>
+          <ChevronDown size={16} aria-hidden="true" />
+        </label>
+        <label class="select">
+          <span class="sr-only">Година звіту</span>
+          <select
+            value={schedule.hour}
+            disabled={disabled}
+            onChange={(e) => {
+              onChange({ ...schedule, hour: Number(e.currentTarget.value) });
+            }}
+          >
+            {hours.map((h) => (
+              <option key={h} value={h}>
+                {`${String(h).padStart(2, '0')}:00`}
+              </option>
+            ))}
+          </select>
+          <ChevronDown size={16} aria-hidden="true" />
+        </label>
+      </span>
+    </SettingRow>
   );
 }
 

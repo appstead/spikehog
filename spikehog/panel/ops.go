@@ -30,6 +30,9 @@ type Ops struct {
 	notify *notifier
 	// anomalies are the findings of the anomaly passes (anomaly*.go).
 	anomalies *anomalyStore
+	// reportCache and reportState: the weekly report (report.go).
+	reportCache reportCache
+	reportState *reportState
 	// settingsSaved runs after settings.yml changed: the HTTPS certificate follows the local names.
 	settingsSaved func()
 	log           *slog.Logger

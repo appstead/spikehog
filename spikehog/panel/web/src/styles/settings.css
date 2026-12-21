@@ -498,6 +498,12 @@
   user-select: all;
 }
 
+.report-time {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-sm);
+}
+
 .local-name-row {
   grid-template-columns: minmax(0, 1fr) auto auto;
 }

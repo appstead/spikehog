@@ -26,6 +26,7 @@ import { errorText } from '../../ui/errors';
 import { LoadError, PageHeader, Skeleton } from '../../ui/Page';
 import { applyRule } from '../../ui/ruleActions';
 import { ActivityChart } from './ActivityChart';
+import { WeekCard } from './WeekCard';
 
 /** The overview refreshes itself this often; Blocky's statistics move by the minute. */
 const pollMs = 60_000;
@@ -157,6 +158,8 @@ export function Overview() {
           )}
         </section>
       </div>
+
+      <WeekCard />
     </>
   );
 }

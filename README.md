@@ -409,6 +409,13 @@ site), and *Показувати знову* on the overview undoes those. The p
 - **A new device joined the network**, by its name or the host name the router gave it, and its address.
 - **A threat was blocked**: a device asked for a phishing or malware domain. Once per device and domain
   a day.
+- **The weekly report**: queries and the blocked share, threats and the devices they came from, the
+  domains blocked most, new devices and unusual behaviour, for the last 7 days. It goes out once a week, on
+  Monday at 9:00 unless you pick another day and hour, by the clock of the spikehog machine (its `TZ`,
+  which the installer sets). The overview shows the same week. Its numbers are the journal's for the last
+  7 days; when the journal keeps fewer days (*Налаштування → Журнал*), the report says it is partial. A
+  week of a busy network (a million queries) takes about a second to count on a recent computer and a few
+  seconds on a Raspberry Pi.
 
 Each kind sends at most 10 messages an hour. For Telegram, create a bot with
 [@BotFather](https://t.me/BotFather), write to it once, and give the panel its token and your chat id.
