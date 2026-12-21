@@ -8,7 +8,7 @@
 # Environment overrides:
 #   SPIKEHOG_VERSION     release to install (set by spikehog/install.sh)
 #   SPIKEHOG_ARCHIVE     a local spikehog-<version>-darwin-<arch>.tar.gz to install instead of downloading
-#   SPIKEHOG_PANEL_PORT  the web panel's port (default 8080)
+#   SPIKEHOG_PANEL_PORT  the web panel's port (default: the installed panel's, else 8080)
 #   SPIKEHOG_YES=1       answer "yes" to every question (non-interactive)
 #   SPIKEHOG_ALLOW_PUBLIC=1  install even when this Mac's address is not a home-network one
 
@@ -16,7 +16,7 @@ set -eu
 
 SPIKEHOG_VERSION=${SPIKEHOG_VERSION:-}
 SPIKEHOG_ARCHIVE=${SPIKEHOG_ARCHIVE:-}
-SPIKEHOG_PANEL_PORT=${SPIKEHOG_PANEL_PORT:-8080}
+SPIKEHOG_PANEL_PORT=${SPIKEHOG_PANEL_PORT:-}
 SPIKEHOG_YES=${SPIKEHOG_YES:-0}
 SPIKEHOG_ALLOW_PUBLIC=${SPIKEHOG_ALLOW_PUBLIC:-0}
 
@@ -66,11 +66,6 @@ ask() {
 
 SUDO=''
 [ "$(id -u)" -eq 0 ] || SUDO=sudo
-
-case $SPIKEHOG_PANEL_PORT in
-  '' | *[!0-9]* | 0*) die "SPIKEHOG_PANEL_PORT '$SPIKEHOG_PANEL_PORT' is not a port number" ;;
-esac
-[ "$SPIKEHOG_PANEL_PORT" -le 65535 ] || die "SPIKEHOG_PANEL_PORT $SPIKEHOG_PANEL_PORT is not a port number"
 
 # ---------- pure helpers (install_test.sh covers them)
 
@@ -252,6 +247,19 @@ stop_services() {
       $SUDO launchctl bootout "system/$label" || warn "could not stop $label"
     fi
   done
+}
+
+# choose_panel_port <plist>: SPIKEHOG_PANEL_PORT as given, else the installed job's port, else 8080.
+choose_panel_port() {
+  if [ -z "$SPIKEHOG_PANEL_PORT" ] && [ -f "$1" ]; then
+    listen=$(plutil -extract EnvironmentVariables.SPIKEHOG_PANEL_LISTEN raw -o - "$1" 2> /dev/null) || listen=''
+    SPIKEHOG_PANEL_PORT=${listen##*:}
+  fi
+  SPIKEHOG_PANEL_PORT=${SPIKEHOG_PANEL_PORT:-8080}
+  case $SPIKEHOG_PANEL_PORT in
+    *[!0-9]* | 0* | ??????*) die "SPIKEHOG_PANEL_PORT '$SPIKEHOG_PANEL_PORT' is not a port number" ;;
+  esac
+  [ "$SPIKEHOG_PANEL_PORT" -le 65535 ] || die "SPIKEHOG_PANEL_PORT $SPIKEHOG_PANEL_PORT is not a port number"
 }
 
 # panel_hosts <plist>: the job's SPIKEHOG_PANEL_HOSTS, kept across a reinstall; nothing when there is no job.
@@ -527,6 +535,7 @@ if [ "${SPIKEHOG_INSTALL_SOURCED:-0}" != 1 ]; then
   case ${1:-install} in
     install)
       check_platform
+      choose_panel_port "$DAEMONS/$PANEL_LABEL.plist"
       need_sudo
       detect_network
       check_laptop
