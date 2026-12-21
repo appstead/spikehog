@@ -52,41 +52,12 @@ type restoreResult struct {
 
 // handleBackup serves GET /api/backup as a file to download.
 func (s *Server) handleBackup(w http.ResponseWriter, _ *http.Request) {
-	now := time.Now().UTC()
-	b := backupFile{
-		Format: backupFormat, Version: backupVersion, CreatedAt: now,
-		Rules: []backupRule{}, Devices: s.devices.Customized(), Settings: &settingsChange{},
-	}
-
-	for _, r := range s.rules.Stored() {
-		b.Rules = append(b.Rules, backupRule{Domain: r.Domain, Action: r.Action, AddedAt: r.AddedAt})
-	}
-
-	if b.Devices == nil {
-		b.Devices = []BackupDevice{}
-	}
-
-	raw, err := blockyconf.ReadSettings(s.settings.paths)
+	b, err := s.Backup(time.Now())
 	if err != nil {
-		s.serverError(w, "read settings", err)
+		s.serverError(w, "make the backup", err)
 
 		return
 	}
-
-	if st, err := blockyconf.ParseSettings(raw); err != nil {
-		s.log.Warn("Server.handleBackup: the saved settings are invalid and are left out", "error", err)
-	} else {
-		b.Settings = changeFromSettings(st)
-	}
-
-	prefs, err := s.prefs.Get()
-	if err != nil {
-		s.serverError(w, "read preferences", err)
-
-		return
-	}
-
-	b.Preferences = &prefs
 
 	body, err := json.MarshalIndent(b, "", "  ")
 	if err != nil {
@@ -96,8 +67,45 @@ func (s *Server) handleBackup(w http.ResponseWriter, _ *http.Request) {
 	}
 
 	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Content-Disposition", `attachment; filename="spikehog-backup-`+now.Format(time.DateOnly)+`.json"`)
+	w.Header().Set("Content-Disposition",
+		`attachment; filename="spikehog-backup-`+b.CreatedAt.Format(time.DateOnly)+`.json"`)
 	_, _ = w.Write(body)
+}
+
+// Backup is what the panel keeps that a new install cannot find again by itself.
+func (o *Ops) Backup(now time.Time) (backupFile, error) {
+	b := backupFile{
+		Format: backupFormat, Version: backupVersion, CreatedAt: now.UTC(),
+		Rules: []backupRule{}, Devices: o.devices.Customized(), Settings: &settingsChange{},
+	}
+
+	for _, r := range o.rules.Stored() {
+		b.Rules = append(b.Rules, backupRule{Domain: r.Domain, Action: r.Action, AddedAt: r.AddedAt})
+	}
+
+	if b.Devices == nil {
+		b.Devices = []BackupDevice{}
+	}
+
+	raw, err := blockyconf.ReadSettings(o.settings.paths)
+	if err != nil {
+		return b, fmt.Errorf("read settings: %w", err)
+	}
+
+	if st, err := blockyconf.ParseSettings(raw); err != nil {
+		o.log.Warn("Ops.Backup: the saved settings are invalid and are left out", "error", err)
+	} else {
+		b.Settings = changeFromSettings(st)
+	}
+
+	prefs, err := o.prefs.Get()
+	if err != nil {
+		return b, fmt.Errorf("read preferences: %w", err)
+	}
+
+	b.Preferences = &prefs
+
+	return b, nil
 }
 
 // changeFromSettings spells settings the way PUT /api/settings takes them.
@@ -147,75 +155,112 @@ func changeFromSettings(st blockyconf.Settings) *settingsChange {
 	return c
 }
 
-// handleRestore serves POST /api/backup: puts a backup in place. Everything is checked before anything
-// is written, so only a disk failure can leave it half done.
+// BackupRefusedError is a backup the panel will not put in place; Code is the API's error code.
+type BackupRefusedError struct {
+	Code   string
+	Reason string
+}
+
+func (e *BackupRefusedError) Error() string { return e.Reason }
+
+func refused(code, reason string) error { return &BackupRefusedError{Code: code, Reason: reason} }
+
+// handleRestore serves POST /api/backup: puts a backup in place.
 func (s *Server) handleRestore(w http.ResponseWriter, r *http.Request) {
 	b, ok := readBackup(w, r)
 	if !ok {
 		return
 	}
 
-	s.settings.mu.Lock()
-	defer s.settings.mu.Unlock()
+	res, err := s.Restore(b, clientAddr(r))
+	if ref, ok := errors.AsType[*BackupRefusedError](err); ok {
+		writeError(w, http.StatusUnprocessableEntity, ref.Code, ref.Reason)
 
-	settings, settingsChanged, ok := s.restoredSettings(w, b.Settings)
-	if !ok {
 		return
 	}
 
-	if !s.restoreRules(w, b.Rules) {
+	if err != nil {
+		s.serverError(w, "restore the backup", err)
+
 		return
 	}
 
-	if _, err := s.devices.Import(b.Devices); err != nil {
-		s.serverError(w, "restore devices", err)
+	writeJSON(w, http.StatusOK, res)
+}
 
-		return
+// Restore puts a backup in place. Everything is checked before anything is written, so only a disk failure
+// can leave it half done.
+func (o *Ops) Restore(b backupFile, actor string) (restoreResult, error) {
+	if err := checkBackup(b); err != nil {
+		return restoreResult{}, err
+	}
+
+	o.settings.mu.Lock()
+	defer o.settings.mu.Unlock()
+
+	settings, settingsChanged, err := o.restoredSettings(b.Settings)
+	if err != nil {
+		return restoreResult{}, err
+	}
+
+	if err := o.restoreRules(b.Rules); err != nil {
+		return restoreResult{}, err
+	}
+
+	if _, err := o.devices.Import(b.Devices); err != nil {
+		return restoreResult{}, fmt.Errorf("restore devices: %w", err)
 	}
 
 	if settingsChanged {
-		if err := writeFileAtomic(s.settings.paths.Settings(), settings, secretFileMode); err != nil {
-			s.serverError(w, "restore settings", err)
-
-			return
+		if err := writeFileAtomic(o.settings.paths.Settings(), settings, secretFileMode); err != nil {
+			return restoreResult{}, fmt.Errorf("restore settings: %w", err)
 		}
 
-		s.settingsSaved()
+		o.settingsSaved()
 	}
 
-	if b.Preferences != nil {
-		// HTTPS depends on this machine's CA being trusted, not the one the backup was made with
-		restored := *b.Preferences
-		cur, err := s.prefs.Get()
-		if err != nil { // HTTPS only stays off: the side that cannot lock anyone out
-			s.log.Warn("Server.handleRestore: current preferences unreadable; HTTPS only is off", "error", err)
-		}
-		restored.HTTPSOnly, restored.HSTS = cur.HTTPSOnly, cur.HSTS
-
-		if err := s.prefs.Set(restored); err != nil {
-			s.serverError(w, "restore preferences", err)
-
-			return
-		}
+	if err := o.restorePreferences(b.Preferences); err != nil {
+		return restoreResult{}, err
 	}
 
-	if _, err := s.syncProfiles(); err != nil {
-		s.serverError(w, "write profiles", err)
-
-		return
+	if _, err := o.syncProfiles(); err != nil {
+		return restoreResult{}, fmt.Errorf("write profiles: %w", err)
 	}
 
 	// the background sync tries again within a minute; the devices are restored either way
-	if _, err := s.syncCategoriesLocked(); err != nil {
-		s.log.Error("Server.handleRestore: giving the DNS server the categories failed", "error", err)
+	if _, err := o.syncCategoriesLocked(); err != nil {
+		o.log.Error("Ops.Restore: giving the DNS server the categories failed", "error", err)
 	}
 
-	s.log.Info("backup restored", "rules", len(b.Rules), "devices", len(b.Devices),
-		"settingsChanged", settingsChanged, "client", clientAddr(r))
-	writeJSON(w, http.StatusOK, restoreResult{Rules: len(b.Rules), Devices: len(b.Devices), Settings: settingsChanged})
+	o.log.Info("backup restored", "rules", len(b.Rules), "devices", len(b.Devices),
+		"settingsChanged", settingsChanged, "client", actor)
+
+	return restoreResult{Rules: len(b.Rules), Devices: len(b.Devices), Settings: settingsChanged}, nil
 }
 
-// readBackup decodes a backup and checks what can be checked without the stores.
+// restorePreferences keeps this machine's HTTPS choices: they depend on its own CA being trusted.
+func (o *Ops) restorePreferences(p *Preferences) error {
+	if p == nil {
+		return nil
+	}
+
+	restored := *p
+
+	cur, err := o.prefs.Get()
+	if err != nil { // HTTPS only stays off: the side that cannot lock anyone out
+		o.log.Warn("Ops.Restore: current preferences unreadable; HTTPS only is off", "error", err)
+	}
+
+	restored.HTTPSOnly, restored.HSTS = cur.HTTPSOnly, cur.HSTS
+
+	if err := o.prefs.Set(restored); err != nil {
+		return fmt.Errorf("restore preferences: %w", err)
+	}
+
+	return nil
+}
+
+// readBackup decodes a backup from a request.
 func readBackup(w http.ResponseWriter, r *http.Request) (backupFile, bool) {
 	var b backupFile
 
@@ -234,19 +279,20 @@ func readBackup(w http.ResponseWriter, r *http.Request) (backupFile, bool) {
 		return b, false
 	}
 
-	if b.Format != backupFormat || b.Version != backupVersion {
-		writeError(w, http.StatusUnprocessableEntity, codeBadBackup, "not a spikehog backup of a known version")
+	return b, true
+}
 
-		return b, false
+// checkBackup checks what can be checked without the stores.
+func checkBackup(b backupFile) error {
+	if b.Format != backupFormat || b.Version != backupVersion {
+		return refused(codeBadBackup, "not a spikehog backup of a known version")
 	}
 
 	if err := checkBackupDevices(b.Devices); err != nil {
-		writeError(w, http.StatusUnprocessableEntity, codeBadBackup, err.Error())
-
-		return b, false
+		return refused(codeBadBackup, err.Error())
 	}
 
-	return b, true
+	return nil
 }
 
 // checkBackupDevices says what is wrong with devices from a file, before anything is written.
@@ -265,43 +311,38 @@ func checkBackupDevices(devs []BackupDevice) error {
 }
 
 // restoredSettings checks the backup's settings with Blocky's loader. changed is false when there are
-// none, or they are what is saved: then the DNS server need not restart. Callers hold s.settings.mu.
-func (s *Server) restoredSettings(w http.ResponseWriter, change *settingsChange) ([]byte, bool, bool) {
+// none, or they are what is saved: then the DNS server need not restart. Callers hold o.settings.mu.
+func (o *Ops) restoredSettings(change *settingsChange) ([]byte, bool, error) {
 	if change == nil {
-		return nil, false, true
+		return nil, false, nil
 	}
 
 	// a restore replaces the saved settings, so its change applies to config.yml alone
-	base, _ := s.loadWith(nil)
+	base, _ := o.loadWith(nil)
 
 	next, code, err := applyChange(baseOf(nil, base), *change)
 	if err != nil {
-		writeError(w, http.StatusUnprocessableEntity, code, "settings: "+err.Error())
-
-		return nil, false, false
+		return nil, false, refused(code, "settings: "+err.Error())
 	}
 
-	if _, err := s.loadWith(next); err != nil {
-		s.log.Warn("Server.handleRestore: Blocky would reject the backup's settings", "error", err)
-		writeError(w, http.StatusUnprocessableEntity, codeBadSettings, "the DNS server cannot run with these settings")
+	if _, err := o.loadWith(next); err != nil {
+		o.log.Warn("Ops.Restore: Blocky would reject the backup's settings", "error", err)
 
-		return nil, false, false
+		return nil, false, refused(codeBadSettings, "the DNS server cannot run with these settings")
 	}
 
-	current, err := blockyconf.ReadSettings(s.settings.paths)
+	current, err := blockyconf.ReadSettings(o.settings.paths)
 	if err != nil {
-		s.serverError(w, "read settings", err)
-
-		return nil, false, false
+		return nil, false, fmt.Errorf("read settings: %w", err)
 	}
 
-	return next, !bytes.Equal(current, next), true
+	return next, !bytes.Equal(current, next), nil
 }
 
 // restoreRules replaces the panel's rules unless the backup has none listed.
-func (s *Server) restoreRules(w http.ResponseWriter, in []backupRule) bool {
+func (o *Ops) restoreRules(in []backupRule) error {
 	if in == nil {
-		return true
+		return nil
 	}
 
 	rules := make([]Rule, 0, len(in))
@@ -309,19 +350,15 @@ func (s *Server) restoreRules(w http.ResponseWriter, in []backupRule) bool {
 		rules = append(rules, Rule{Domain: r.Domain, Action: r.Action, AddedAt: r.AddedAt})
 	}
 
-	err := s.rules.Replace(rules)
+	err := o.rules.Replace(rules)
 
 	switch {
 	case errors.Is(err, ErrBadDomain), errors.Is(err, ErrTooBroad), errors.Is(err, ErrTooManyRules),
 		errors.Is(err, errUnknownAction):
-		writeError(w, http.StatusUnprocessableEntity, codeBadBackup, "rule: "+err.Error())
-
-		return false
+		return refused(codeBadBackup, "rule: "+err.Error())
 	case err != nil:
-		s.serverError(w, "restore rules", err)
-
-		return false
+		return fmt.Errorf("restore rules: %w", err)
 	}
 
-	return true
+	return nil
 }
