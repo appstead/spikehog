@@ -9,4 +9,6 @@ const (
 	DataDir = "/app/data"
 	// Platform tells the web UI which commands run spikehog's maintenance here.
 	Platform = "docker"
+	// InstallDir is empty: an image is updated by pulling another, which the panel cannot do.
+	InstallDir = ""
 )

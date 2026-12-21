@@ -2,6 +2,7 @@
 paths:
   - "spikehog/install.sh"
   - "spikehog/build-archive.sh"
+  - "spikehog/update.sh"
   - "spikehog/macos/**"
   - "spikehog/linux/**"
   - "spikehog/Dockerfile"
@@ -49,6 +50,19 @@ paths:
   name literal paths.
 - Test in a privileged container with systemd as PID 1 (Debian with `systemd-resolved`): fresh install,
   reinstall, a setting changed in the panel, `kill -9`, a restart, `uninstall`, reinstall, `uninstall --purge`.
+
+## Updater (`spikehog/update.sh`, installed as `bin/spikehog-update`)
+
+- Native installs only. It runs as root, started by `spikehog-update.path` (systemd) or the launchd job
+  `io.github.appstead.spikehog.update` when the panel writes `data/panel/update-request`; the panel never
+  gains a privilege. The image is updated by the installer: the panel gets no Docker socket.
+- The request is untrusted (the service account writes it): moved out of `data/` first (no links), only
+  `X.Y.Z` newer than `VERSION` taken, its text never echoed. Downloads come only from the project's
+  releases over HTTPS and must match `SHA256SUMS`; `SPIKEHOG_UPDATE_*` overrides exist for tests only.
+- Root's own state (`update/status.json`, `update/previous/`, the macOS log) lives in `/opt/spikehog/update`,
+  never in `data/`. A release whose health checks fail is replaced by the previous one.
+- Gate: `sh spikehog/update_test.sh` (fake releases on disk, stubbed `systemctl`/`launchctl`). `install_test.sh`
+  and `macos/install_test.sh` check that the units, the job, the archive and the panel name the same paths.
 
 ## Image (`spikehog/Dockerfile`)
 

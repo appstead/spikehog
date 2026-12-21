@@ -1,0 +1,27 @@
+# Installs the release the web panel asked for, and puts the previous one back if it does not come up.
+# Started by spikehog-update.path. Installed by spikehog/install.sh (native mode).
+[Unit]
+Description=spikehog update
+Documentation=https://github.com/appstead/spikehog
+
+[Service]
+Type=oneshot
+# root: it replaces the programs in /opt/spikehog/bin and restarts the services. From the panel it takes one
+# version string (spikehog/update.sh says how it is checked).
+ExecStart=/opt/spikehog/bin/spikehog-update
+TimeoutStartSec=20min
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/opt/spikehog
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native

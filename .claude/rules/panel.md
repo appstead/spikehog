@@ -58,10 +58,14 @@ password, sessions, and the endpoints the web UI needs. It runs as its own proce
   `settings.yml`, `preferences.json` — the panel's own choices, which restart nothing; `notify.json` — the
   notification channels, whose secrets no answer, log or backup carries; `anomalies.json` — the findings
   of the anomaly passes and their mutes; `report.json` — when the weekly report last went out (`report.go`);
-  `setup-code` while no password is set), written with `writeFileAtomic` (fsynced) and mode `0600`.
+  `update-request` — the release `spikehog-update` is asked to install (`update.go`, native installs only;
+  root reads it, so it holds one `X.Y.Z` and nothing else); `setup-code` while no password is set), written with `writeFileAtomic` (fsynced) and mode `0600`.
 - `tls/` holds the panel's own CA and certificate (`tlscert.go`). The CA key is a secret: never in a
   backup, an answer or a log; only its certificate (`GET /api/tls/ca.crt`, with a session) and its
   fingerprint leave the machine. Its name constraints keep it to local names and private addresses.
+- The release check (`update.go`) is one request a day to the project's GitHub releases, without
+  credentials or anything about the install; `updateCheckOff` in `preferences.json` stops it. The panel reads
+  the updater's outcome from `<InstallDir>/update/status.json` (root's) and checks every field it shows.
 - Cookies are `Secure` on a TLS request. "HTTPS only" and HSTS (`preferences.json`) can be turned on only
   over TLS, and the redirect (`https.go`) works only while the HTTPS server serves; `allow-http` undoes them.
 - Passkeys (`passkeys.go`, `passkeys.json`): public keys only, each tied to the host name it was made on

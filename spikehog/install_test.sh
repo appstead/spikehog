@@ -314,6 +314,14 @@ ui=$(cat "$here/panel/web/src/lib/platform.ts")
 contains "UI: panel as the service account" "$ui" "sudo -u $SERVICE_USER $NATIVE_DIR/bin/spikehog-panel"
 contains "UI: restart" "$ui" "sudo systemctl restart spikehog-dns"
 contains "archive: units" "$(cat "$here/build-archive.sh")" "spikehog/linux/spikehog-dns.service spikehog/linux/spikehog-panel.service"
+# the updater: the path unit watches the file the panel writes and update.sh reads, and runs update.sh
+contains "update path: the panel's request" "$(cat "$units/spikehog-update.path")" "PathExists=$NATIVE_DIR/data/panel/update-request"
+contains "update.sh reads that request" "$(cat "$here/update.sh")" 'REQUEST=$DIR/data/panel/update-request'
+contains "update unit: the updater" "$(cat "$units/spikehog-update.service")" "ExecStart=$NATIVE_DIR/bin/spikehog-update"
+lacks "update unit: runs as root" "$(cat "$units/spikehog-update.service")" "User="
+contains "archive: the updater" "$(cat "$here/build-archive.sh")" 'spikehog/update.sh "$root/bin/spikehog-update"'
+contains "archive: update units" "$(cat "$here/build-archive.sh")" "spikehog/linux/spikehog-update.path"
+contains "Go: the panel writes that request" "$(cat "$here/panel/update.go")" '"update-request"'
 
 # ---- upgrade_lists: an older config.yml gets HaGeZi's "*.domain" lists; everything else in it is kept
 cfg=$work/upgrade-config.yml

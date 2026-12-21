@@ -519,6 +519,15 @@ curl -fsSL https://raw.githubusercontent.com/appstead/spikehog/main/spikehog/ins
 `docker compose pull && docker compose up -d` in `/opt/spikehog` only refreshes the version already
 installed.
 
+The panel looks for a new release once a day (one request to GitHub's release list, nothing about your
+network; Settings → Оновлення turns it off) and says when one is out. On a native install (macOS, Linux
+without Docker) **Оновити** there installs it: `spikehog-update`, a small root job that watches for the
+panel's request, downloads that release from this project's GitHub releases, checks it against the
+release's `SHA256SUMS`, swaps the programs and restarts the services. If the new release does not pass its
+health checks, the previous one is put back. The panel itself never runs as root; under Docker it shows
+the installer command instead, since it has no access to Docker. The last outcome is in
+`/opt/spikehog/update/status.json` (and `update.log` there on macOS; `journalctl -u spikehog-update` on Linux).
+
 Uninstall (keeps `/opt/spikehog/config`; add `--purge` to delete it and the query log too; a native install
 loses its launchd or systemd services, and with `--purge` its `_spikehog` or `spikehog` account), then set
 the router's DHCP DNS back to automatic:

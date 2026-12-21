@@ -534,3 +534,9 @@
 .notify-form .input {
   width: 100%;
 }
+
+.update-actions {
+  display: flex;
+  gap: var(--space-sm);
+  margin: var(--space-sm) 0;
+}

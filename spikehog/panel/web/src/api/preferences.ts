@@ -8,6 +8,8 @@ export interface Preferences {
   readonly httpsOnly: boolean;
   /** Browsers keep to HTTPS for a year (HSTS); it needs httpsOnly. */
   readonly hsts: boolean;
+  /** No daily look at the project's releases. */
+  readonly updateCheckOff: boolean;
 }
 
 export function parsePreferences(v: unknown): Preferences {
@@ -17,6 +19,7 @@ export function parsePreferences(v: unknown): Preferences {
     hideAddresses: field(o, 'hideAddresses', isBool),
     httpsOnly: field(o, 'httpsOnly', isBool),
     hsts: field(o, 'hsts', isBool),
+    updateCheckOff: field(o, 'updateCheckOff', isBool),
   };
 }
 

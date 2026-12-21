@@ -33,6 +33,11 @@ type Ops struct {
 	// reportCache and reportState: the weekly report (report.go).
 	reportCache reportCache
 	reportState *reportState
+	// prefs are the panel's own choices, shared with Server; updates is the release check (update.go).
+	prefs   *preferencesStore
+	updates *updateChecker
+	// release is the running release (the build's version).
+	release string
 	// settingsSaved runs after settings.yml changed: the HTTPS certificate follows the local names.
 	settingsSaved func()
 	log           *slog.Logger

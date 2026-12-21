@@ -12,7 +12,7 @@ afterEach(() => {
 });
 
 const fingerprint = 'AB:CD:EF:01';
-const prefs = { hideAddresses: false, httpsOnly: false, hsts: false };
+const prefs = { hideAddresses: false, httpsOnly: false, hsts: false, updateCheckOff: false };
 
 describe('HttpsCard on plain HTTP', () => {
   it('offers the certificate and the HTTPS address, and keeps "HTTPS only" for a page on HTTPS', async () => {
@@ -51,6 +51,6 @@ describe('changePreferences', () => {
 
     await changePreferences({ hideAddresses: true });
 
-    expect(calls.find((c) => c.key === 'PUT /api/preferences')?.body).toEqual({ hideAddresses: true, httpsOnly: true, hsts: false });
+    expect(calls.find((c) => c.key === 'PUT /api/preferences')?.body).toEqual({ hideAddresses: true, httpsOnly: true, hsts: false, updateCheckOff: false });
   });
 });

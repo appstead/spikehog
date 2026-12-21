@@ -77,6 +77,7 @@ func NewServer(cfg Config, deps Deps) *Server {
 		neighbours = systemNeighbours
 	}
 
+	prefs := newPreferencesStore(cfg.PanelDir())
 	s := &Server{
 		Ops: &Ops{
 			cfg:         cfg,
@@ -92,6 +93,9 @@ func NewServer(cfg Config, deps Deps) *Server {
 			notify:      newNotifier(cfg.PanelDir(), deps.Log),
 			anomalies:   newAnomalyStore(cfg.PanelDir()),
 			reportState: newReportState(cfg.PanelDir()),
+			prefs:       prefs,
+			updates:     newUpdateChecker(releasesURL),
+			release:     version,
 			log:         deps.Log,
 		},
 		auth:          deps.Auth,
@@ -102,7 +106,7 @@ func NewServer(cfg Config, deps Deps) *Server {
 		sessions:      NewSessions(cfg.SessionTTL),
 		limiter:       NewLoginLimiter(),
 		mcpLimiter:    NewLoginLimiter(),
-		prefs:         newPreferencesStore(cfg.PanelDir()),
+		prefs:         prefs,
 		ui:            deps.UI,
 		tls:           deps.TLS,
 	}
@@ -192,6 +196,8 @@ func (s *Server) sessionRoutes(r chi.Router) {
 	r.Route("/iot", s.iotRoutes)
 	r.Route("/anomalies", s.anomalyRoutes)
 	r.Get("/report", s.handleReport)
+	r.Get("/update", s.handleUpdate)
+	r.Post("/update", s.handleStartUpdate)
 	r.Route("/passkeys", s.passkeyRoutes)
 	r.Get("/tls/ca.crt", s.handleCACert)
 }

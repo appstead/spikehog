@@ -39,6 +39,8 @@ NATIVE_DIR=/opt/spikehog
 SERVICE_USER=spikehog
 UNITS=/etc/systemd/system
 UNIT_NAMES='spikehog-dns.service spikehog-panel.service'
+# the updater the panel starts (spikehog/update.sh): it runs as root, so its state lives outside data/
+UPDATE_UNITS='spikehog-update.path spikehog-update.service'
 
 # ---------- output helpers
 
@@ -710,6 +712,7 @@ install_native() {
   for b in spikehog spikehog-dns spikehog-panel; do
     $ROOT install -m 755 "$WORK/spikehog/bin/$b" "$NATIVE_DIR/bin/$b" || die "could not install $NATIVE_DIR/bin/$b"
   done
+  install_updater
   install_config
   save_installer
   $ROOT cp "$WORK/spikehog/VERSION" "$NATIVE_DIR/VERSION"
@@ -729,6 +732,22 @@ start_native() {
   $ROOT systemctl enable --quiet $UNIT_NAMES || die "could not enable the spikehog services"
   # shellcheck disable=SC2086
   $ROOT systemctl restart $UNIT_NAMES || die "could not start spikehog; see: journalctl -u spikehog-dns -u spikehog-panel"
+  if [ -f "$UNITS/spikehog-update.path" ]; then
+    $ROOT systemctl enable --quiet --now spikehog-update.path || warn "updates from the panel are off: spikehog-update.path did not start"
+  fi
+}
+
+# install_updater: spikehog-update and its units, so the panel can update spikehog without root of its own.
+# An archive without them (an older release) leaves the panel showing the installer command instead.
+install_updater() {
+  [ -f "$WORK/spikehog/bin/spikehog-update" ] && [ -f "$WORK/spikehog/systemd/spikehog-update.path" ] || return 0
+  $ROOT install -m 755 "$WORK/spikehog/bin/spikehog-update" "$NATIVE_DIR/bin/spikehog-update" \
+    || die "could not install $NATIVE_DIR/bin/spikehog-update"
+  $ROOT mkdir -p "$NATIVE_DIR/update"
+  $ROOT chmod 755 "$NATIVE_DIR/update"
+  for u in $UPDATE_UNITS; do
+    $ROOT install -m 644 "$WORK/spikehog/systemd/$u" "$UNITS/$u" || die "could not install $UNITS/$u"
+  done
 }
 
 # panel_port: the panel's port: 8080, or SPIKEHOG_PANEL_LISTEN's from `systemctl edit spikehog-panel`.
@@ -766,12 +785,14 @@ uninstall_native() {
   SPIKEHOG_DIR=$NATIVE_DIR
   info "stopping spikehog"
   # shellcheck disable=SC2086
-  $ROOT systemctl disable --now $UNIT_NAMES 2> /dev/null || true
-  $ROOT rm -f /etc/systemd/system/spikehog-dns.service /etc/systemd/system/spikehog-panel.service
+  $ROOT systemctl disable --now spikehog-update.path $UNIT_NAMES 2> /dev/null || true
+  $ROOT rm -f /etc/systemd/system/spikehog-dns.service /etc/systemd/system/spikehog-panel.service \
+    /etc/systemd/system/spikehog-update.path /etc/systemd/system/spikehog-update.service
   $ROOT systemctl daemon-reload
-  $ROOT rm -rf /opt/spikehog/bin
+  $ROOT rm -rf /opt/spikehog/bin /opt/spikehog/update
   [ "$1" = --purge ] || return 0
-  $ROOT rm -rf /etc/systemd/system/spikehog-dns.service.d /etc/systemd/system/spikehog-panel.service.d
+  $ROOT rm -rf /etc/systemd/system/spikehog-dns.service.d /etc/systemd/system/spikehog-panel.service.d \
+    /etc/systemd/system/spikehog-update.service.d
   if id "$SERVICE_USER" > /dev/null 2>&1; then
     $ROOT userdel "$SERVICE_USER" || warn "could not remove the service account $SERVICE_USER"
   fi

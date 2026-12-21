@@ -42,6 +42,8 @@ type Config struct {
 	// AllowedHosts are host names the panel answers to besides IP addresses and local names
 	// (SPIKEHOG_PANEL_HOSTS, comma-separated, lower case); "*.example.com" allows its subdomains.
 	AllowedHosts []string
+	// InstallDir is a native install's directory (layout.InstallDir); empty in the image.
+	InstallDir string
 }
 
 // ConfigFromEnv reads the configuration from environment variables, falling back
@@ -56,6 +58,7 @@ func ConfigFromEnv() Config {
 		DNSAddr:      envOr("SPIKEHOG_DNS_ADDR", defaultDNSAddr),
 		SessionTTL:   defaultSessionTTL,
 		AllowedHosts: parseHostList(os.Getenv("SPIKEHOG_PANEL_HOSTS")),
+		InstallDir:   layout.InstallDir,
 	}
 }
 

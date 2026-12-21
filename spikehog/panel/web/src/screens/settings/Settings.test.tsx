@@ -3,7 +3,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { fakeApi, session } from '../../test/fakeApi';
 import type { FakeReply } from '../../test/fakeApi';
-import { fail, notificationsBody, ok, settingsBody, systemBody } from '../../test/fixtures';
+import { fail, notificationsBody, ok, settingsBody, systemBody, updateBody } from '../../test/fixtures';
 import { Toasts } from '../../ui/toast';
 import { Settings } from './Settings';
 
@@ -34,8 +34,9 @@ const page = () =>
 const routes = () => ({
   'GET /api/settings': ok(settingsBody()),
   'GET /api/system': ok(systemBody),
+  'GET /api/update': ok(updateBody()),
   'GET /api/session': session({ authenticated: true }),
-  'GET /api/preferences': ok({ hideAddresses: false, httpsOnly: false, hsts: false }),
+  'GET /api/preferences': ok({ hideAddresses: false, httpsOnly: false, hsts: false, updateCheckOff: false }),
   'GET /api/tokens': ok({ tokens: [] }),
   'GET /api/notifications': ok(notificationsBody()),
   'GET /api/passkeys': ok({ items: [], here: { host: 'localhost', available: true } }),
@@ -146,7 +147,7 @@ describe('Settings', () => {
   });
 
   it('hides device addresses in the journal without touching the DNS server', async () => {
-    const calls = fakeApi({ ...routes(), 'PUT /api/preferences': ok({ hideAddresses: true, httpsOnly: false, hsts: false }) });
+    const calls = fakeApi({ ...routes(), 'PUT /api/preferences': ok({ hideAddresses: true, httpsOnly: false, hsts: false, updateCheckOff: false }) });
     page();
 
     const toggle = await screen.findByRole('switch', { name: 'Приховувати адреси пристроїв' });
@@ -160,7 +161,7 @@ describe('Settings', () => {
     await vi.waitFor(() => {
       expect(toggle.getAttribute('aria-checked')).toBe('true');
     });
-    expect(calls.find((c) => c.key === 'PUT /api/preferences')?.body).toEqual({ hideAddresses: true, httpsOnly: false, hsts: false });
+    expect(calls.find((c) => c.key === 'PUT /api/preferences')?.body).toEqual({ hideAddresses: true, httpsOnly: false, hsts: false, updateCheckOff: false });
     expect(calls.some((c) => c.key === 'PUT /api/settings')).toBe(false);
   });
 

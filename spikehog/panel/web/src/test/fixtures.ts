@@ -171,3 +171,15 @@ export const notificationsBody = (over: Record<string, unknown> = {}) => ({
   report: { weekday: 1, hour: 9 },
   ...over,
 });
+
+/** GET /api/update: a native install one release behind, never updated from the panel. */
+export const updateBody = (over: Record<string, unknown> = {}) => ({
+  current: '0.3.0',
+  latest: '0.4.0',
+  available: true,
+  checkedAt: '2026-12-21T09:00:00Z',
+  checkOff: false,
+  updater: true,
+  pending: false,
+  ...over,
+});

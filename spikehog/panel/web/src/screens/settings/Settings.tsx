@@ -33,6 +33,7 @@ import { HttpsCard } from './HttpsCard';
 import { LocalNamesCard } from './LocalNamesCard';
 import { NotificationsCard } from './NotificationsCard';
 import { PasskeysCard } from './PasskeysCard';
+import { UpdateCard } from './UpdateCard';
 
 /** While the DNS server restarts with new settings the screen asks this often. */
 const applyPollMs = 1500;
@@ -132,6 +133,7 @@ export function Settings() {
               reload();
             }}
           />
+          <UpdateCard />
         </div>
       </div>
       <div class="settings-wide">

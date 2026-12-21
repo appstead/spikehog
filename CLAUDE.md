@@ -45,7 +45,7 @@ Run from the repository root.
 | compile | `go build ./... && go vet ./spikehog/...` |
 | test | `go test -race ./spikehog/...` · one test: `go test ./spikehog/panel -run TestLoginLockout` · Blocky code: `make test` |
 | web | `cd spikehog/panel/web && npm run check` (tsc, eslint, vitest) and `npm run build` |
-| shell | `sh -n spikehog/install.sh && shellcheck -s sh spikehog/install.sh` (and `spikehog/build-archive.sh`, `spikehog/macos/*.sh`, `spikehog/integrations/**/*.sh`) · `sh spikehog/install_test.sh && sh spikehog/macos/install_test.sh && sh spikehog/integrations/claude-code/skills/spikehog-install/preflight_test.sh` |
+| shell | `sh -n spikehog/install.sh && shellcheck -s sh spikehog/install.sh` (and `spikehog/build-archive.sh`, `spikehog/update.sh`, `spikehog/macos/*.sh`, `spikehog/integrations/**/*.sh`) · `sh spikehog/install_test.sh && sh spikehog/update_test.sh && sh spikehog/macos/install_test.sh && sh spikehog/integrations/claude-code/skills/spikehog-install/preflight_test.sh` |
 | build | `docker build -f spikehog/Dockerfile -t spikehog:dev .` |
 
 Upstream CI (`makefile.yml`) runs build, test, race, docker-build, e2e-test, goreleaser, lint and
@@ -72,9 +72,10 @@ spikehog/
   Dockerfile           multi-arch scratch image
   docker-compose.yml   the service(s), host networking, data volume
   install.sh           one-command installer (POSIX sh): Docker, or native with systemd; on macOS it hands over to macos/install.sh
+  update.sh            spikehog-update: installs the release the panel asks for on a native install, as root; rolls back
   build-archive.sh     the native release archives (macOS, Linux)
   macos/               native macOS install: install.sh, launchd plists
-  linux/               native Linux install: the systemd units (install.sh installs them)
+  linux/               native Linux install: the systemd units, incl. spikehog-update.path (install.sh installs them)
   panel/               web panel: auth, sessions, Blocky client, HTTP API, embedded UI (ui/dist, else ui/fallback)
   panel/web/           the UI's source: Preact + TypeScript, Vite; tokens.css from the Penpot tokens
   cmd/spikehog-panel/  panel binary: serve · healthcheck · reset-password · setup-code · ca-fingerprint · allow-http

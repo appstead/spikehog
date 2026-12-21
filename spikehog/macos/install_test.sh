@@ -78,6 +78,15 @@ for label in $DNS_LABEL $PANEL_LABEL; do
   grep -q "<string>$SERVICE_USER</string>" "$here/$label.plist" || fail "$label.plist does not run as $SERVICE_USER"
 done
 
+# ---- the updater job: root, the panel's request, its log where only root writes
+plist=$here/$UPDATE_LABEL.plist
+grep -q "<string>$UPDATE_LABEL</string>" "$plist" || fail "$UPDATE_LABEL.plist has another Label"
+grep -q "<key>UserName</key>" "$plist" && fail "$UPDATE_LABEL.plist must run as root"
+grep -q "<string>$DIR/data/panel/update-request</string>" "$plist" || fail "$UPDATE_LABEL.plist does not watch the panel's request"
+grep -q "<string>$DIR/bin/spikehog-update</string>" "$plist" || fail "$UPDATE_LABEL.plist does not run spikehog-update"
+grep -q "<string>$LOGS/" "$plist" && fail "$UPDATE_LABEL.plist logs where the service account writes"
+grep -q "$UPDATE_LABEL.plist" "$here/../build-archive.sh" || fail "build-archive.sh does not ship $UPDATE_LABEL.plist"
+
 # ---- the panel job's environment: a reinstall keeps SPIKEHOG_PANEL_HOSTS (plutil exists only on macOS)
 if command -v plutil > /dev/null 2>&1; then
   work=$(mktemp -d)

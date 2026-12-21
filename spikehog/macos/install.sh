@@ -26,6 +26,8 @@ LOGS=/Library/Logs/spikehog
 DAEMONS=/Library/LaunchDaemons
 DNS_LABEL=io.github.appstead.spikehog.dns
 PANEL_LABEL=io.github.appstead.spikehog.panel
+# the updater the panel starts (spikehog/update.sh): it runs as root, so its state and log live outside data/
+UPDATE_LABEL=io.github.appstead.spikehog.update
 SERVICE_USER=_spikehog
 FIREWALL=/usr/libexec/ApplicationFirewall/socketfilterfw
 RELEASES=https://github.com/appstead/spikehog/releases/download
@@ -244,7 +246,7 @@ ensure_user() {
 loaded() { $SUDO launchctl print "system/$1" > /dev/null 2>&1; }
 
 stop_services() {
-  for label in $PANEL_LABEL $DNS_LABEL; do
+  for label in $UPDATE_LABEL $PANEL_LABEL $DNS_LABEL; do
     if loaded "$label"; then
       info "stopping $label"
       $SUDO launchctl bootout "system/$label" || warn "could not stop $label"
@@ -309,6 +311,14 @@ install_files() {
   for f in spikehog spikehog-dns spikehog-panel; do
     $SUDO install -m 755 -o root -g wheel "$src/bin/$f" "$DIR/bin/$f"
   done
+  # an archive without the updater (an older release) leaves the panel showing the installer command
+  if [ -f "$src/bin/spikehog-update" ] && [ -f "$src/launchd/$UPDATE_LABEL.plist" ]; then
+    $SUDO install -m 755 -o root -g wheel "$src/bin/spikehog-update" "$DIR/bin/spikehog-update"
+    $SUDO mkdir -p "$DIR/update"
+    $SUDO chown root:wheel "$DIR/update"
+    $SUDO chmod 755 "$DIR/update"
+    $SUDO install -m 644 -o root -g wheel "$src/launchd/$UPDATE_LABEL.plist" "$DAEMONS/$UPDATE_LABEL.plist"
+  fi
 
   # never overwrite the user's own config on a reinstall
   for f in config.yml allowlist.txt denylist.txt; do
@@ -351,6 +361,11 @@ start_services() {
     $SUDO launchctl enable "system/$label"
     $SUDO launchctl bootstrap system "$DAEMONS/$label.plist" || die "launchd did not start $label; see $LOGS"
   done
+  if [ -f "$DAEMONS/$UPDATE_LABEL.plist" ]; then
+    $SUDO launchctl enable "system/$UPDATE_LABEL"
+    $SUDO launchctl bootstrap system "$DAEMONS/$UPDATE_LABEL.plist" \
+      || warn "updates from the panel are off: launchd did not load $UPDATE_LABEL"
+  fi
 }
 
 # The application firewall asks about, or blocks, unsigned programs that accept connections.
@@ -477,7 +492,7 @@ uninstall() {
   purge=${1:-}
   need_sudo
   stop_services
-  for label in $DNS_LABEL $PANEL_LABEL; do
+  for label in $DNS_LABEL $PANEL_LABEL $UPDATE_LABEL; do
     $SUDO rm -f "$DAEMONS/$label.plist"
   done
   if $FIREWALL --getglobalstate 2> /dev/null | grep -q 'enabled'; then
@@ -493,7 +508,7 @@ uninstall() {
     $SUDO rm -f "$DIR/.pmset-backup"
     ok "restored the Mac's sleep settings"
   fi
-  $SUDO rm -rf "$DIR/bin"
+  $SUDO rm -rf "$DIR/bin" "$DIR/update"
   if [ "$purge" = --purge ]; then
     $SUDO rm -rf "$DIR" "$LOGS"
     dscl . -read "/Users/$SERVICE_USER" > /dev/null 2>&1 && $SUDO dscl . -delete "/Users/$SERVICE_USER"

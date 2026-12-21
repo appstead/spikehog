@@ -14,7 +14,7 @@ afterEach(() => {
 
 describe('HttpsCard on HTTPS', () => {
   it('turns "HTTPS only" on from a page this browser opened over HTTPS, and HSTS after it', async () => {
-    let saved = { hideAddresses: true, httpsOnly: false, hsts: false };
+    let saved = { hideAddresses: true, httpsOnly: false, hsts: false, updateCheckOff: false };
     const calls = fakeApi({
       'GET /api/session': session({ authenticated: true, https: { port: 8443, fingerprint: 'AB:CD' } }),
       'GET /api/preferences': () => ok(saved),
@@ -38,7 +38,7 @@ describe('HttpsCard on HTTPS', () => {
     fireEvent.click(screen.getByRole('switch', { name: 'Лише HTTPS' }));
 
     expect(await screen.findByText('Тепер лише HTTPS.')).toBeTruthy();
-    expect(calls.find((c) => c.key === 'PUT /api/preferences')?.body).toEqual({ hideAddresses: true, httpsOnly: true, hsts: false });
+    expect(calls.find((c) => c.key === 'PUT /api/preferences')?.body).toEqual({ hideAddresses: true, httpsOnly: true, hsts: false, updateCheckOff: false });
     expect(screen.getByRole<HTMLButtonElement>('switch', { name: 'HSTS' }).disabled).toBe(false);
   });
 });

@@ -9,6 +9,7 @@ describe('commandsFor', () => {
       resetPassword: 'sudo -u spikehog /opt/spikehog/bin/spikehog-panel reset-password',
       restart: 'sudo systemctl restart spikehog-dns',
       allowHTTP: 'sudo -u spikehog /opt/spikehog/bin/spikehog-panel allow-http',
+      update: 'curl -fsSL https://raw.githubusercontent.com/appstead/spikehog/main/spikehog/install.sh | sh',
     });
   });
 

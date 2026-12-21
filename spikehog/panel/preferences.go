@@ -19,6 +19,8 @@ type Preferences struct {
 	HTTPSOnly bool `json:"httpsOnly"`
 	// HSTS tells browsers to use HTTPS alone for a year; it needs HTTPSOnly.
 	HSTS bool `json:"hsts"`
+	// UpdateCheckOff stops the daily look at the project's releases (update.go).
+	UpdateCheckOff bool `json:"updateCheckOff"`
 }
 
 // prefsCacheTTL: every request reads the preferences (httpsOnly); a file edited by hand shows within it.
