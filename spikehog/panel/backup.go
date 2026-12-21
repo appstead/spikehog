@@ -139,6 +139,11 @@ func changeFromSettings(st blockyconf.Settings) *settingsChange {
 		c.NRD = &level
 	}
 
+	if len(st.LocalNames) > 0 {
+		suffix, names := localNamesOf(st)
+		c.LocalSuffix, c.LocalNames = &suffix, &names
+	}
+
 	return c
 }
 
@@ -174,6 +179,8 @@ func (s *Server) handleRestore(w http.ResponseWriter, r *http.Request) {
 
 			return
 		}
+
+		s.settingsSaved()
 	}
 
 	if b.Preferences != nil {

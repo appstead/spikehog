@@ -30,6 +30,7 @@ import { SettingRow, Toggle } from '../../ui/SettingRow';
 import { showToast } from '../../ui/toast';
 import { AssistantsCard } from './AssistantsCard';
 import { HttpsCard } from './HttpsCard';
+import { LocalNamesCard } from './LocalNamesCard';
 import { NotificationsCard } from './NotificationsCard';
 import { PasskeysCard } from './PasskeysCard';
 
@@ -49,6 +50,8 @@ const settingsProblems: Partial<Record<ErrorCode, string>> = {
   bad_upstream:
     'Не вдалося прочитати адресу сервера. Приклади: 1.1.1.1, https://dns.example/dns-query, tcp-tls:dns.example:853.',
   bad_settings: 'DNS-сервер не зможе працювати з такими налаштуваннями.',
+  bad_local_name:
+    'Ім’я не підходить: потрібна адреса з домашньої мережі (192.168.x.x, 10.x.x.x, 172.16–31.x.x, fd…) і ім’я з латинських літер, цифр і дефісів.',
 };
 
 function settingsErrorText(err: unknown): string {
@@ -104,6 +107,7 @@ export function Settings() {
         <>
           <ProviderCard settings={state.data} busy={busy} save={save} />
           <BlockingCard settings={state.data} busy={busy} save={save} />
+          <LocalNamesCard settings={state.data} busy={busy} save={save} />
         </>
       );
       break;

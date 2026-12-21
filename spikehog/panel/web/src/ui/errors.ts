@@ -65,6 +65,7 @@ export function errorText(err: unknown): string {
     case 'config_unreadable':
     case 'bad_settings':
     case 'bad_upstream':
+    case 'bad_local_name':
     case 'bad_backup':
     case 'bad_devices':
     case 'too_large':

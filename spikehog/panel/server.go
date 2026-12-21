@@ -77,7 +77,7 @@ func NewServer(cfg Config, deps Deps) *Server {
 		neighbours = systemNeighbours
 	}
 
-	return &Server{
+	s := &Server{
 		Ops: &Ops{
 			cfg:        cfg,
 			blocky:     deps.Blocky,
@@ -104,6 +104,21 @@ func NewServer(cfg Config, deps Deps) *Server {
 		prefs:         newPreferencesStore(cfg.PanelDir()),
 		ui:            deps.UI,
 		tls:           deps.TLS,
+	}
+	s.settingsSaved = s.refreshCertificate
+
+	return s
+}
+
+// refreshCertificate reissues the HTTPS certificate when its names changed: a local name for this machine
+// is trusted at once, not at the next hourly refresh.
+func (s *Server) refreshCertificate() {
+	if s.tls == nil {
+		return
+	}
+
+	if err := s.tls.Refresh(); err != nil {
+		s.log.Error("Server.refreshCertificate: the certificate keeps its names", "error", err)
 	}
 }
 

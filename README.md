@@ -248,6 +248,23 @@ open. Then **Увійти з passkey** on the login page.
 - `reset-password` on the machine removes every passkey along with the password; a backup does not carry
   them. The key itself stays on your phone or computer until you delete it in its password settings.
 
+## Local names
+
+`http://nas.lan` instead of `http://192.168.0.10`: *Налаштування → Локальні імена → Додати* gives a device on
+the home network a name, and every device that uses spikehog finds it by that name a few seconds later,
+once the DNS server has restarted with it.
+
+- All names share one suffix, chosen on the same card: `.lan`, `.home.arpa` or `.internal`. None of them
+  can ever be a real domain on the internet; `.local` is left out, since phones and computers ask for it
+  over mDNS, not DNS. Changing the suffix renames every name.
+- A name is one word of Latin letters, digits and hyphens; the address must be a private one (`192.168.x.x`,
+  `10.x.x.x`, `172.16–31.x.x` or IPv6 `fd…`). Give the device a fixed address in the router (a DHCP
+  reservation), or the name will point at whoever gets that address next.
+- A name for the spikehog machine itself (`spikehog.lan` → its address) is added to the panel's HTTPS
+  certificate at once: `https://spikehog.lan:8443` opens without a warning.
+- Names are kept in `settings.yml` as Blocky's `customDNS.mapping` with a 5-minute TTL, and go into a
+  backup. Names in `customDNS` of your own `config.yml` keep working; the panel does not show them.
+
 ## Kids devices
 
 The kids profile blocks adult sites and encrypted DNS servers and forces safe search. On top of it, each
@@ -570,7 +587,7 @@ exception is a single entry in Blocky's resolver chain (`server/server.go`) for 
 
 The panel's web UI: first-run wizard (password, router setup, check), overview, journal with allow/block in
 one click, lists and own rules, devices with the kids profile, settings (DNS provider, block answer, list
-refresh, journal retention, password, tokens for AI assistants). Settings changed in the panel are kept in the data volume
+refresh, journal retention, local names, password, tokens for AI assistants). Settings changed in the panel are kept in the data volume
 (`/app/data/panel/settings.yml`) and override the same keys of `config/config.yml`; the DNS server restarts
 with them by itself in a couple of seconds. Planned: a phishing resolver with
 Ukrainian feeds (CERT-UA) and look-alike detection for local brands, and an Android app.

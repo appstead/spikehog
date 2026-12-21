@@ -38,7 +38,9 @@ const (
 	blockTypeCustom   = "custom"
 
 	codeBadSettings = "bad_settings"
-	codeBadUpstream = "bad_upstream"
+	// codeBadLocalName: a local name or its address cannot be used.
+	codeBadLocalName = "bad_local_name"
+	codeBadUpstream  = "bad_upstream"
 
 	maxCustomServers   = 4
 	maxServerLength    = 256
@@ -78,6 +80,9 @@ type settingsView struct {
 	BypassAvailable bool `json:"bypassAvailable"`
 	// NRD is the newly registered domains level: off, generated, all, or custom (config.yml's own group).
 	NRD string `json:"nrd"`
+	// LocalSuffix and LocalNames are the names the panel gives addresses on the home network (nas.lan).
+	LocalSuffix string      `json:"localSuffix"`
+	LocalNames  []LocalName `json:"localNames"`
 	// LogBytes is the query log's size on disk.
 	LogBytes int64  `json:"logBytes"`
 	Apply    string `json:"apply"`
@@ -94,6 +99,9 @@ type settingsChange struct {
 	LogRetentionDays *int     `json:"logRetentionDays,omitempty"`
 	BlockBypass      *bool    `json:"blockBypass,omitempty"`
 	NRD              *string  `json:"nrd,omitempty"`
+	// LocalNames replace every local name; with LocalSuffix alone, the saved names move to that suffix.
+	LocalNames  *[]LocalName `json:"localNames,omitempty"`
+	LocalSuffix *string      `json:"localSuffix,omitempty"`
 }
 
 // settingsStore serializes changes to the panel's settings.yml.
@@ -236,6 +244,7 @@ func (o *Ops) ChangeSettings(ctx context.Context, change settingsChange) (settin
 	}
 
 	o.log.Info("Ops.ChangeSettings: settings saved; the DNS server restarts with them")
+	o.settingsSaved()
 
 	view, err := o.settingsView(ctx, next)
 	if err != nil {
@@ -318,6 +327,10 @@ func applyChange(base settingsBase, change settingsChange) ([]byte, string, erro
 
 	if err := groupsChange(&st, base, change); err != nil {
 		return nil, codeBadSettings, err
+	}
+
+	if err := localNamesChange(&st, change.LocalNames, change.LocalSuffix); err != nil {
+		return nil, codeBadLocalName, err
 	}
 
 	b, err := st.Marshal()
@@ -438,7 +451,7 @@ func (o *Ops) load(userConfig, settings []byte) (*config.Config, error) {
 		return nil, fmt.Errorf("%w: %w", errBadSettings, err)
 	}
 
-	o.settings.rememberView(settingsKey(userConfig, settings), viewOf(cfg))
+	o.settings.rememberView(settingsKey(userConfig, settings), viewOf(cfg, settings))
 
 	return cfg, nil
 }
@@ -470,30 +483,40 @@ func (o *Ops) loadedView(settings []byte) (settingsView, error) {
 		return view, nil
 	}
 
+	shown := settings
+
 	cfg, err := o.load(userConfig, settings)
 	if errors.Is(err, errBadSettings) {
 		o.log.Warn("Ops.settingsView: the saved settings are invalid; showing config.yml", "error", err)
 
+		shown = nil
 		cfg, err = o.load(userConfig, nil)
 	}
 	if err != nil {
 		return settingsView{}, err
 	}
 
-	view := viewOf(cfg)
+	view := viewOf(cfg, shown)
 	o.settings.rememberView(key, view)
 
 	return view, nil
 }
 
-// viewOf is what the settings screen shows of a config Blocky loaded.
-func viewOf(cfg *config.Config) settingsView {
+// viewOf is what the settings screen shows of a config Blocky loaded with settings. Local names come from
+// settings: config.yml's own customDNS entries are not the panel's to edit.
+func viewOf(cfg *config.Config, settings []byte) settingsView {
 	servers := make([]string, 0, len(cfg.Upstreams.Groups[upstreamDefaultGroup]))
 	for _, u := range cfg.Upstreams.Groups[upstreamDefaultGroup] {
 		servers = append(servers, u.String())
 	}
 
+	// unreadable settings were replaced by config.yml alone (loadedView), so they show no names either
+	st, _ := blockyconf.ParseSettings(settings)
+	suffix, names := localNamesOf(st)
+
 	return settingsView{
+		LocalSuffix:      suffix,
+		LocalNames:       names,
 		Provider:         providerOf(servers),
 		Servers:          servers,
 		BlockType:        blockTypeOf(cfg.Blocking.BlockType),

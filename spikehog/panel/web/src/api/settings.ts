@@ -1,4 +1,17 @@
-import { asRecord, asString, field, isBool, isNumber, listField, oneOf, request } from './client';
+import { asRecord, asString, field, isBool, isNumber, isString, listField, oneOf, request } from './client';
+
+/** Suffixes local names end in; none is ever a public domain. */
+export const localSuffixes = ['lan', 'home.arpa', 'internal'] as const;
+export type LocalSuffix = (typeof localSuffixes)[number];
+
+/** A name on the home network: name is the label before the suffix (nas for nas.lan). */
+export interface LocalName {
+  readonly name: string;
+  readonly address: string;
+}
+
+/** At most this many local names. */
+export const maxLocalNames = 100;
 
 export const providers = ['secure', 'cloudflare', 'google', 'custom'] as const;
 export type Provider = (typeof providers)[number];
@@ -37,6 +50,8 @@ export interface Settings {
   /** False when config.yml has no doh list group (one from before 0.4). */
   readonly bypassAvailable: boolean;
   readonly nrd: NRDLevel;
+  readonly localSuffix: LocalSuffix;
+  readonly localNames: readonly LocalName[];
   readonly logBytes: number;
   readonly apply: ApplyState;
 }
@@ -52,6 +67,10 @@ export interface SettingsChange {
   readonly logRetentionDays?: number;
   readonly blockBypass?: boolean;
   readonly nrd?: Exclude<NRDLevel, 'custom'>;
+  /** Replaces every local name. */
+  readonly localNames?: readonly LocalName[];
+  /** Alone, moves the saved names to this suffix. */
+  readonly localSuffix?: LocalSuffix;
 }
 
 /** At most this many own servers. */
@@ -71,9 +90,17 @@ export function parseSettings(v: unknown): Settings {
     blockBypass: field(o, 'blockBypass', isBool),
     bypassAvailable: field(o, 'bypassAvailable', isBool),
     nrd: field(o, 'nrd', oneOf(nrdLevels)),
+    localSuffix: field(o, 'localSuffix', oneOf(localSuffixes)),
+    localNames: listField(o, 'localNames', parseLocalName),
     logBytes: field(o, 'logBytes', isNumber),
     apply: field(o, 'apply', oneOf(applyStates)),
   };
+}
+
+function parseLocalName(v: unknown): LocalName {
+  const o = asRecord(v);
+
+  return { name: field(o, 'name', isString), address: field(o, 'address', isString) };
 }
 
 export async function getSettings(): Promise<Settings> {

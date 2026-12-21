@@ -30,7 +30,9 @@ type Ops struct {
 	notify *notifier
 	// anomalies are the findings of the anomaly passes (anomaly*.go).
 	anomalies *anomalyStore
-	log       *slog.Logger
+	// settingsSaved runs after settings.yml changed: the HTTPS certificate follows the local names.
+	settingsSaved func()
+	log           *slog.Logger
 }
 
 // ErrBadDuration: a pause must last 1 minute to maxPause.

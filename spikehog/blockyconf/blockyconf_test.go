@@ -329,3 +329,35 @@ func TestNRDIsAListGroupForEveryKidsClientName(t *testing.T) {
 		t.Errorf("no settings: NRD = %v", out.NRD)
 	}
 }
+
+func TestLocalNamesAreCustomDNSMappingsWithAShortTTL(t *testing.T) {
+	in := Settings{LocalNames: map[string]string{"nas.lan": "192.168.0.10", "printer.lan": "fd00::20"}}
+
+	b, err := in.Marshal()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var doc struct {
+		CustomDNS struct {
+			CustomTTL string            `yaml:"customTTL"`
+			Mapping   map[string]string `yaml:"mapping"`
+		} `yaml:"customDNS"`
+	}
+	if err := yaml.Unmarshal(b, &doc); err != nil {
+		t.Fatal(err)
+	}
+	if doc.CustomDNS.CustomTTL != "5m" || !reflect.DeepEqual(doc.CustomDNS.Mapping, in.LocalNames) {
+		t.Errorf("customDNS = %+v", doc.CustomDNS)
+	}
+
+	out, err := ParseSettings(b)
+	if err != nil || !reflect.DeepEqual(out.LocalNames, in.LocalNames) {
+		t.Errorf("parsed back = %v (%v)", out.LocalNames, err)
+	}
+
+	none, err := Settings{LocalNames: map[string]string{}}.Marshal()
+	if err != nil || strings.Contains(string(none), "customDNS") {
+		t.Errorf("no names still write customDNS, which would override config.yml's TTL:\n%s", none)
+	}
+}

@@ -45,7 +45,9 @@ password, sessions, and the endpoints the web UI needs. It runs as its own proce
   `panel/settings.yml` (format and paths: `spikehog/blockyconf`), checked first with Blocky's own loader
   (`loadBlockyConfig`); custom upstreams must answer a test query first (`upstream_probe.go`: miekg/dns,
   not Blocky's `resolver` package, which doubles the panel's memory). `spikehog-dns` restarts Blocky with
-  them. Never make the panel restart Blocky
+  them. Local names are `customDNS.mapping` there (`localnames.go`: private addresses, one of the
+  suffixes `checkHost` and the CA already trust); a save also reissues the HTTPS certificate. Never make
+  the panel restart Blocky
   itself (no docker socket). `GET /api/lists` reads its denylist groups;
   a list refresh (`POST /api/lists/refresh`) runs in the background, one at a time, since Blocky answers
   only when every download is done.

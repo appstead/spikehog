@@ -150,8 +150,9 @@ func loadTLS(cfg panel.Config, log *slog.Logger) *panel.PanelTLS {
 		return nil
 	}
 
-	certs, err := panel.LoadTLS(cfg.PanelDir(), func() panel.HostNames { return panel.SystemHostNames(cfg.AllowedHosts) },
-		log)
+	names := func() panel.HostNames { return panel.WithOwnLocalNames(cfg, panel.SystemHostNames(cfg.AllowedHosts)) }
+
+	certs, err := panel.LoadTLS(cfg.PanelDir(), names, log)
 	if err != nil {
 		log.Error("panel HTTPS is off: the certificate cannot be made", "error", err)
 

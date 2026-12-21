@@ -35,7 +35,14 @@ type Settings struct {
 	// NRD are the lists of the NRDGroup of newly registered domains; nil leaves it out. Its name goes into
 	// DefaultGroups apart, and every kids client name gets it (nrdClients).
 	NRD []string
+	// LocalNames are customDNS.mapping entries: a full name (nas.lan) to one address. Blocky merges them with
+	// config.yml's own mapping name by name.
+	LocalNames map[string]string
 }
+
+// localNamesTTL is customDNS.customTTL with local names: devices see a changed address within minutes
+// rather than Blocky's default hour.
+const localNamesTTL = "5m"
 
 // NRDGroup is the list group of newly registered domains.
 const NRDGroup = "nrd"
@@ -68,6 +75,12 @@ type settingsDoc struct {
 	QueryLog *struct {
 		LogRetentionDays int `yaml:"logRetentionDays"`
 	} `yaml:"queryLog,omitempty"`
+	CustomDNS *customDNSDoc `yaml:"customDNS,omitempty"`
+}
+
+type customDNSDoc struct {
+	CustomTTL string            `yaml:"customTTL"`
+	Mapping   map[string]string `yaml:"mapping"`
 }
 
 type blockingDoc struct {
@@ -128,6 +141,10 @@ func ParseSettings(b []byte) (Settings, error) {
 		s.LogRetentionDays = &d.QueryLog.LogRetentionDays
 	}
 
+	if d.CustomDNS != nil && len(d.CustomDNS.Mapping) > 0 {
+		s.LocalNames = d.CustomDNS.Mapping
+	}
+
 	return s, nil
 }
 
@@ -178,6 +195,10 @@ func (s Settings) Marshal() ([]byte, error) {
 		d.QueryLog = &struct {
 			LogRetentionDays int `yaml:"logRetentionDays"`
 		}{LogRetentionDays: *s.LogRetentionDays}
+	}
+
+	if len(s.LocalNames) > 0 {
+		d.CustomDNS = &customDNSDoc{CustomTTL: localNamesTTL, Mapping: s.LocalNames}
 	}
 
 	body, err := yaml.Marshal(d)

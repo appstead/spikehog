@@ -91,6 +91,9 @@ type settingsInput struct {
 	LogRetentionDays *int     `json:"logRetentionDays,omitempty" jsonschema:"how many days the journal keeps, 1 to 365"`
 	BlockBypass      *bool    `json:"blockBypass,omitempty"      jsonschema:"block encrypted DNS servers for all devices"`
 	NRD              *string  `json:"nrd,omitempty"              jsonschema:"block new domains: off, generated, all"`
+
+	LocalNames  *[]LocalName `json:"localNames,omitempty"  jsonschema:"all local names: label + private IP"`
+	LocalSuffix *string      `json:"localSuffix,omitempty" jsonschema:"local names' suffix: lan, home.arpa or internal"`
 }
 
 func (s *Server) addMCPManageTools(srv *mcp.Server) {

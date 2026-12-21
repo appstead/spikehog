@@ -128,6 +128,8 @@ export const settingsBody = (over: Record<string, unknown> = {}) => ({
   blockBypass: false,
   bypassAvailable: true,
   nrd: 'off',
+  localSuffix: 'lan',
+  localNames: [],
   logBytes: 43_000_000,
   apply: 'applied',
   ...over,
