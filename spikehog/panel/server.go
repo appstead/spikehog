@@ -261,22 +261,36 @@ func (s *Server) checkSetupCode(w http.ResponseWriter, addr, code string) bool {
 		return true
 	}
 
+	s.refuse(w, addr, refusal{
+		status: http.StatusForbidden, code: "bad_setup_code",
+		message: "wrong setup code; `spikehog-panel setup-code` on the server shows it",
+		log:     "Server.handleSetup: wrong setup code",
+	})
+
+	return false
+}
+
+// refusal is how a wrong password or setup code is answered and logged.
+type refusal struct {
+	status  int
+	code    string
+	message string
+	log     string
+}
+
+// refuse counts a wrong secret against the client's limit and answers it; the failure that uses up the
+// client's attempts locks it out instead.
+func (s *Server) refuse(w http.ResponseWriter, addr string, why refusal) {
 	left, lockedFor := s.limiter.Fail(addr)
-	s.log.Warn("Server.handleSetup: wrong setup code", "client", addr, "attemptsLeft", left)
+	s.log.Warn(why.log, "client", addr, "attemptsLeft", left)
 
 	if left == 0 {
 		writeLocked(w, lockedFor)
 
-		return false
+		return
 	}
 
-	writeJSON(w, http.StatusForbidden, loginError{
-		Error:        "bad_setup_code",
-		Message:      "wrong setup code; `spikehog-panel setup-code` on the server shows it",
-		AttemptsLeft: &left,
-	})
-
-	return false
+	writeJSON(w, why.status, loginError{Error: why.code, Message: why.message, AttemptsLeft: &left})
 }
 
 type loginError struct {
@@ -307,17 +321,9 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if !s.auth.Verify(body.Password) {
-		left, lockedFor := s.limiter.Fail(addr)
-		s.log.Warn("panel login failed", "client", addr, "attemptsLeft", left)
-
-		if left == 0 {
-			writeLocked(w, lockedFor)
-
-			return
-		}
-
-		writeJSON(w, http.StatusUnauthorized, loginError{
-			Error: "wrong_password", Message: "wrong password", AttemptsLeft: &left,
+		s.refuse(w, addr, refusal{
+			status: http.StatusUnauthorized, code: "wrong_password", message: "wrong password",
+			log: "panel login failed",
 		})
 
 		return
@@ -364,17 +370,9 @@ func (s *Server) handlePassword(w http.ResponseWriter, r *http.Request) {
 
 	switch err := s.auth.Change(body.Current, body.Next); {
 	case errors.Is(err, errWrongPassword):
-		left, lockedFor := s.limiter.Fail(addr)
-		s.log.Warn("panel password change: wrong current password", "client", addr, "attemptsLeft", left)
-
-		if left == 0 {
-			writeLocked(w, lockedFor)
-
-			return
-		}
-
-		writeJSON(w, http.StatusUnauthorized, loginError{
-			Error: "wrong_password", Message: "current password is wrong", AttemptsLeft: &left,
+		s.refuse(w, addr, refusal{
+			status: http.StatusUnauthorized, code: "wrong_password", message: "current password is wrong",
+			log: "panel password change: wrong current password",
 		})
 
 		return
