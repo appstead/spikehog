@@ -15,7 +15,8 @@ password, sessions, and the endpoints the web UI needs. It runs as its own proce
   platform's maintenance commands (`web/src/lib/platform.ts`), never hard-coded docker ones.
 - JSON only, under `/api/`. Errors are `{"error": "<stable_code>", "message": "<English text>"}`; the UI
   branches on `error`, never on `message`, and shows its own Ukrainian text.
-- Every new endpoint goes inside the `requireSession` group unless it is part of logging in.
+- Every new endpoint goes inside the `requireSession` group unless it is part of logging in (`/api/login`,
+  `/api/login/passkey/begin`, `/api/login/passkey`).
 - `checkHost` (`hosts.go`) wraps every route but `/healthz`: keep new routes behind it.
 - `/mcp` (`mcp.go`) is the one door without a session: an access token from `tokens.go` (bearer), wrong
   tokens throttled by their own `LoginLimiter`, 404 while no token exists. Its tools call `Ops`, like the
@@ -61,6 +62,10 @@ password, sessions, and the endpoints the web UI needs. It runs as its own proce
   fingerprint leave the machine. Its name constraints keep it to local names and private addresses.
 - Cookies are `Secure` on a TLS request. "HTTPS only" and HSTS (`preferences.json`) can be turned on only
   over TLS, and the redirect (`https.go`) works only while the HTTPS server serves; `allow-http` undoes them.
+- Passkeys (`passkeys.go`, `passkeys.json`): public keys only, each tied to the host name it was made on
+  (the WebAuthn relying party is the request's own host, never an IP address; HTTPS or `localhost`). A passkey
+  login goes through `LoginLimiter` like a password; adding one asks for the password again; `reset-password`
+  deletes them; a backup does not carry them.
 - Access tokens for AI assistants (`tokens.go`) are stored as SHA-256 hashes; the secret is shown once,
   in the `POST /api/tokens` answer. `reset-password` revokes them all.
 - The password is a bcrypt hash; it is never logged, echoed or returned. Session tokens are stored as

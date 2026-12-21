@@ -38,6 +38,7 @@ const routes = () => ({
   'GET /api/preferences': ok({ hideAddresses: false, httpsOnly: false, hsts: false }),
   'GET /api/tokens': ok({ tokens: [] }),
   'GET /api/notifications': ok(notificationsBody()),
+  'GET /api/passkeys': ok({ items: [], here: { host: 'localhost', available: true } }),
 });
 
 const backup = {

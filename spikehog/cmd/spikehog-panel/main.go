@@ -2,7 +2,7 @@
 //
 //	spikehog-panel                  run the panel
 //	spikehog-panel healthcheck      exit 0 if the panel answers (docker HEALTHCHECK)
-//	spikehog-panel reset-password   forget the password and revoke the access tokens; prints a new setup code
+//	spikehog-panel reset-password   forget the password, revoke the access tokens and passkeys; prints a new setup code
 //	spikehog-panel setup-code       print the one-time code the first password needs (exit 1 once a password is set)
 //	spikehog-panel ca-fingerprint   print the SHA-256 fingerprint of the panel's HTTPS certificate authority
 //	spikehog-panel allow-http       turn "HTTPS only" off, when HTTPS stopped working
@@ -239,6 +239,11 @@ func newServer(cfg panel.Config, certs *panel.PanelTLS, log *slog.Logger) (*pane
 		return nil, nil, err
 	}
 
+	passkeys, err := panel.LoadPasskeys(cfg.PanelDir(), log)
+	if err != nil {
+		return nil, nil, err
+	}
+
 	queries, err := panel.NewQueryLog(cfg.QueryLogPath())
 	if err != nil {
 		return nil, nil, err
@@ -259,15 +264,16 @@ func newServer(cfg panel.Config, certs *panel.PanelTLS, log *slog.Logger) (*pane
 	}
 
 	srv := panel.NewServer(cfg, panel.Deps{
-		Auth:    auth,
-		Tokens:  tokens,
-		Blocky:  panel.NewBlocky(cfg.BlockyURL),
-		Queries: queries,
-		Rules:   rules,
-		Devices: devices,
-		UI:      panel.UI(),
-		Log:     log,
-		TLS:     certs,
+		Auth:     auth,
+		Tokens:   tokens,
+		Passkeys: passkeys,
+		Blocky:   panel.NewBlocky(cfg.BlockyURL),
+		Queries:  queries,
+		Rules:    rules,
+		Devices:  devices,
+		UI:       panel.UI(),
+		Log:      log,
+		TLS:      certs,
 	})
 
 	return srv, func() { _ = queries.Close() }, nil
@@ -283,8 +289,8 @@ func resetPassword(cfg panel.Config, out io.Writer) error {
 		return err
 	}
 
-	_, err = fmt.Fprintf(out, "Password removed and access tokens revoked. Open the panel and set a new password "+
-		"with the setup code %s\n", code)
+	_, err = fmt.Fprintf(out, "Password removed, access tokens and passkeys revoked. Open the panel and set a new "+
+		"password with the setup code %s\n", code)
 
 	return err
 }

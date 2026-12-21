@@ -54,6 +54,14 @@ export function errorText(err: unknown): string {
     case 'anomaly_not_found':
     case 'https_required':
     case 'https_off':
+    case 'passkey_unavailable':
+    case 'no_passkey':
+    case 'passkey_rejected':
+    case 'passkey_expired':
+    case 'bad_passkey':
+    case 'bad_passkey_name':
+    case 'too_many_passkeys':
+    case 'passkey_not_found':
     case 'config_unreadable':
     case 'bad_settings':
     case 'bad_upstream':

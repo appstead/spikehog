@@ -143,6 +143,8 @@ type harness struct {
 	tokens *Tokens
 	// logs is what the server logged.
 	logs *logBuffer
+	// base replaces srv.URL in requests: the server under another host name (see at).
+	base string
 }
 
 // logBuffer collects log lines from the server's goroutines.
@@ -235,9 +237,15 @@ func newHarnessWith(t *testing.T, configure func(*Config)) *harness {
 		t.Fatal(err)
 	}
 
+	passkeys, err := LoadPasskeys(cfg.PanelDir(), slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+
 	s := NewServer(cfg, Deps{
 		Auth:       auth,
 		Tokens:     tokens,
+		Passkeys:   passkeys,
 		Blocky:     NewBlocky(blockySrv.URL),
 		Queries:    queries,
 		Rules:      rules,
@@ -269,7 +277,12 @@ type result struct {
 func (h *harness) request(method, path, contentType, body string, header http.Header) result {
 	h.t.Helper()
 
-	req, err := http.NewRequestWithContext(h.t.Context(), method, h.srv.URL+path, strings.NewReader(body))
+	base := h.srv.URL
+	if h.base != "" {
+		base = h.base
+	}
+
+	req, err := http.NewRequestWithContext(h.t.Context(), method, base+path, strings.NewReader(body))
 	if err != nil {
 		h.t.Fatal(err)
 	}

@@ -26,6 +26,10 @@ const routes = () => ({
   'GET /api/preferences': ok({ hideAddresses: false, httpsOnly: false, hsts: false }),
   'GET /api/notifications': ok(notificationsBody({ ntfy: { server: 'ntfy.sh' } })),
   'GET /api/tokens': ok({ tokens: [{ id: 't1', name: 'Claude Code', scope: 'read', createdAt: '2026-12-14T10:00:00Z' }] }),
+  'GET /api/passkeys': ok({
+    items: [{ id: 'k1', name: 'iPhone', host: 'nas.local', createdAt: '2026-12-14T10:00:00Z' }],
+    here: { host: 'localhost', available: true },
+  }),
 });
 
 /** axe's rules that need a layout jsdom lacks (contrast is checked on the tokens instead). */

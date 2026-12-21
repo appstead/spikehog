@@ -94,8 +94,8 @@ spikehog/
 - **Blocky's files stay unedited unless a feature cannot work otherwise.** `git merge upstream/main` must
   stay conflict-free. Details: `.claude/rules/fork.md`.
 - **Blocky's HTTP API is reached only through the panel.** It has no auth (anyone could switch blocking
-  off), so it listens on localhost; every panel endpoint except `/healthz`, `/api/session`, `/api/setup`
-  and `/api/login` requires a session; `/mcp` (for AI assistants) requires an access token instead, and
+  off), so it listens on localhost; every panel endpoint except `/healthz`, `/api/session`, `/api/setup`,
+  `/api/login` and `/api/login/passkey[/begin]` (WebAuthn, `panel/passkeys_handler.go`) requires a session; `/mcp` (for AI assistants) requires an access token instead, and
   does not exist while no token does. The first password needs the one-time setup code
   (`panel/setup-code`), and every route but `/healthz` refuses unknown `Host` names (DNS rebinding).
   Reference: `spikehog/panel/server.go`, `spikehog/panel/mcp.go`, `spikehog/panel/hosts.go`.

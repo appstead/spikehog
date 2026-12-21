@@ -31,6 +31,7 @@ import { showToast } from '../../ui/toast';
 import { AssistantsCard } from './AssistantsCard';
 import { HttpsCard } from './HttpsCard';
 import { NotificationsCard } from './NotificationsCard';
+import { PasskeysCard } from './PasskeysCard';
 
 /** While the DNS server restarts with new settings the screen asks this often. */
 const applyPollMs = 1500;
@@ -119,6 +120,7 @@ export function Settings() {
           {state.kind === 'ok' && <JournalCard settings={state.data} busy={busy} save={save} onCleared={reload} />}
           <NotificationsCard />
           <PasswordCard />
+          <PasskeysCard />
           <HttpsCard />
           <SystemCard
             onRestored={() => {

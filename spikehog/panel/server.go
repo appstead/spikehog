@@ -37,8 +37,13 @@ type Server struct {
 
 	auth     *Auth
 	tokens   *Tokens
-	sessions *Sessions
-	limiter  *LoginLimiter
+	passkeys *Passkeys
+	// passkeyLogins and passkeyRegs are the open WebAuthn challenges; logins from anyone cannot crowd out
+	// a registration.
+	passkeyLogins *ceremonies
+	passkeyRegs   *ceremonies
+	sessions      *Sessions
+	limiter       *LoginLimiter
 	// mcpLimiter throttles wrong access tokens, apart from wrong passwords.
 	mcpLimiter *LoginLimiter
 	prefs      *preferencesStore
@@ -49,12 +54,13 @@ type Server struct {
 
 // Deps are the parts the server is built from.
 type Deps struct {
-	Auth    *Auth
-	Tokens  *Tokens
-	Blocky  *Blocky
-	Queries *QueryLog
-	Rules   *Rules
-	Devices *Devices
+	Auth     *Auth
+	Tokens   *Tokens
+	Passkeys *Passkeys
+	Blocky   *Blocky
+	Queries  *QueryLog
+	Rules    *Rules
+	Devices  *Devices
 	// Neighbours overrides the host's neighbour table (tests).
 	Neighbours func() (map[string]string, error)
 	// UI is the built web UI, index.html at its root.
@@ -87,14 +93,17 @@ func NewServer(cfg Config, deps Deps) *Server {
 			anomalies:  newAnomalyStore(cfg.PanelDir()),
 			log:        deps.Log,
 		},
-		auth:       deps.Auth,
-		tokens:     deps.Tokens,
-		sessions:   NewSessions(cfg.SessionTTL),
-		limiter:    NewLoginLimiter(),
-		mcpLimiter: NewLoginLimiter(),
-		prefs:      newPreferencesStore(cfg.PanelDir()),
-		ui:         deps.UI,
-		tls:        deps.TLS,
+		auth:          deps.Auth,
+		tokens:        deps.Tokens,
+		passkeys:      deps.Passkeys,
+		passkeyLogins: newCeremonies(),
+		passkeyRegs:   newCeremonies(),
+		sessions:      NewSessions(cfg.SessionTTL),
+		limiter:       NewLoginLimiter(),
+		mcpLimiter:    NewLoginLimiter(),
+		prefs:         newPreferencesStore(cfg.PanelDir()),
+		ui:            deps.UI,
+		tls:           deps.TLS,
 	}
 }
 
@@ -111,6 +120,8 @@ func (s *Server) Handler() http.Handler {
 		r.Get("/session", s.handleSession)
 		r.Post("/setup", s.handleSetup)
 		r.Post("/login", s.handleLogin)
+		r.Post("/login/passkey/begin", s.handlePasskeyLoginBegin)
+		r.Post("/login/passkey", s.handlePasskeyLogin)
 		r.Post("/logout", s.handleLogout)
 
 		r.Group(s.sessionRoutes)
@@ -164,6 +175,7 @@ func (s *Server) sessionRoutes(r chi.Router) {
 	r.Route("/notifications", s.notifyRoutes)
 	r.Route("/iot", s.iotRoutes)
 	r.Route("/anomalies", s.anomalyRoutes)
+	r.Route("/passkeys", s.passkeyRoutes)
 	r.Get("/tls/ca.crt", s.handleCACert)
 }
 
@@ -278,6 +290,10 @@ type refusal struct {
 	log     string
 }
 
+func wrongPassword(message, log string) refusal {
+	return refusal{status: http.StatusUnauthorized, code: "wrong_password", message: message, log: log}
+}
+
 // refuse counts a wrong secret against the client's limit and answers it; the failure that uses up the
 // client's attempts locks it out instead.
 func (s *Server) refuse(w http.ResponseWriter, addr string, why refusal) {
@@ -321,10 +337,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if !s.auth.Verify(body.Password) {
-		s.refuse(w, addr, refusal{
-			status: http.StatusUnauthorized, code: "wrong_password", message: "wrong password",
-			log: "panel login failed",
-		})
+		s.refuse(w, addr, wrongPassword("wrong password", "panel login failed"))
 
 		return
 	}
@@ -370,10 +383,7 @@ func (s *Server) handlePassword(w http.ResponseWriter, r *http.Request) {
 
 	switch err := s.auth.Change(body.Current, body.Next); {
 	case errors.Is(err, errWrongPassword):
-		s.refuse(w, addr, refusal{
-			status: http.StatusUnauthorized, code: "wrong_password", message: "current password is wrong",
-			log: "panel password change: wrong current password",
-		})
+		s.refuse(w, addr, wrongPassword("current password is wrong", "panel password change: wrong current password"))
 
 		return
 	case errors.Is(err, ErrWeakPassword):

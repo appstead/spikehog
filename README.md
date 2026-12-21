@@ -234,6 +234,20 @@ Locked out anyway? On the machine run `docker exec spikehog-panel /app/spikehog-
 both off. `SPIKEHOG_PANEL_TLS_LISTEN` moves HTTPS to another address (`:9443`) or turns it off (`off`). A
 backup does not carry these two switches or the CA: each machine keeps its own.
 
+## Passkeys
+
+Log in with Face ID, Touch ID, Windows Hello or a security key instead of typing the password: a passkey
+cannot be guessed, and a fake page cannot catch it. Add one in **Налаштування → Passkey → Додати**; the
+panel asks for its password once more, so nobody can slip in a passkey of their own from a session left
+open. Then **Увійти з passkey** on the login page.
+
+- A passkey belongs to the name you opened the panel by: browsers allow passkeys only for names, over HTTPS
+  (see [HTTPS for the panel](#https-for-the-panel)), so open `https://<machine name>.local:8443`, not
+  `https://192.168.1.20:8443`. A passkey made there does not work on another name of the same machine.
+- The password stays as a way in. A refused passkey counts against the same limit as a wrong password.
+- `reset-password` on the machine removes every passkey along with the password; a backup does not carry
+  them. The key itself stays on your phone or computer until you delete it in its password settings.
+
 ## Kids devices
 
 The kids profile blocks adult sites and encrypted DNS servers and forces safe search. On top of it, each
@@ -544,7 +558,7 @@ exception is a single entry in Blocky's resolver chain (`server/server.go`) for 
 | Path | |
 |---|---|
 | [`spikehog/config/`](spikehog/config) | default config and list files |
-| [`spikehog/panel/`](spikehog/panel), [`spikehog/cmd/spikehog-panel/`](spikehog/cmd/spikehog-panel) | the web panel: password, sessions, HTTPS with its own local CA, pause, statistics, query log, rules, blocklists and their refresh, devices and their profiles, access tokens and `/mcp` for AI assistants; the only way into Blocky's API from the network |
+| [`spikehog/panel/`](spikehog/panel), [`spikehog/cmd/spikehog-panel/`](spikehog/cmd/spikehog-panel) | the web panel: password and passkeys, sessions, HTTPS with its own local CA, pause, statistics, query log, rules, blocklists and their refresh, devices and their profiles, access tokens and `/mcp` for AI assistants; the only way into Blocky's API from the network |
 | [`spikehog/rulesresolver/`](spikehog/rulesresolver), [`spikehog/rulefile/`](spikehog/rulefile) | applies the rules and device profiles made in the panel inside the DNS server within a second, without reloading the blocklists; the kids profile adds the 18+ list and safe search, a kids device's categories add their lists, and its schedule turns its internet off; answers the canary domains that turn Firefox's DoH and iCloud Private Relay off |
 | [`spikehog/neigh/`](spikehog/neigh) | reads the host's neighbour table, so a device is known by its MAC address across IPv4, IPv6 and DHCP changes |
 | [`spikehog/blockyconf/`](spikehog/blockyconf), [`spikehog/cmd/spikehog-dns/`](spikehog/cmd/spikehog-dns) | starts the DNS server with `config.yml` plus the panel's settings and restarts it when they change; back on `config.yml` alone if it cannot run with them |
