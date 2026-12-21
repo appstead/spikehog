@@ -42,7 +42,9 @@ type Server struct {
 	// mcpLimiter throttles wrong access tokens, apart from wrong passwords.
 	mcpLimiter *LoginLimiter
 	prefs      *preferencesStore
-	ui         fs.FS
+	// tls is the panel's certificate; nil when HTTPS is off.
+	tls *PanelTLS
+	ui  fs.FS
 }
 
 // Deps are the parts the server is built from.
@@ -58,6 +60,8 @@ type Deps struct {
 	// UI is the built web UI, index.html at its root.
 	UI  fs.FS
 	Log *slog.Logger
+	// TLS is the panel's certificate; nil when HTTPS is off.
+	TLS *PanelTLS
 }
 
 // NewServer wires the panel together.
@@ -90,13 +94,14 @@ func NewServer(cfg Config, deps Deps) *Server {
 		mcpLimiter: NewLoginLimiter(),
 		prefs:      newPreferencesStore(cfg.PanelDir()),
 		ui:         deps.UI,
+		tls:        deps.TLS,
 	}
 }
 
 // Handler returns the root HTTP handler.
 func (s *Server) Handler() http.Handler {
 	r := chi.NewRouter()
-	r.Use(securityHeaders, s.checkHost)
+	r.Use(securityHeaders, s.checkHost, s.httpsOnly)
 
 	r.Get("/healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("ok")) })
 
@@ -159,6 +164,7 @@ func (s *Server) sessionRoutes(r chi.Router) {
 	r.Route("/notifications", s.notifyRoutes)
 	r.Route("/iot", s.iotRoutes)
 	r.Route("/anomalies", s.anomalyRoutes)
+	r.Get("/tls/ca.crt", s.handleCACert)
 }
 
 // ---- session & auth
@@ -169,6 +175,9 @@ type sessionInfo struct {
 	MinPasswordLength int  `json:"minPasswordLength"`
 	// Platform is layout.Platform: the UI shows that platform's commands (setup code, password reset).
 	Platform string `json:"platform"`
+	// HTTPS is the panel's HTTPS port and CA fingerprint; null when it is off. The fingerprint is public: a
+	// user compares it with the installer's before trusting the CA.
+	HTTPS *httpsInfo `json:"https"`
 }
 
 func (s *Server) handleSession(w http.ResponseWriter, r *http.Request) {
@@ -177,6 +186,7 @@ func (s *Server) handleSession(w http.ResponseWriter, r *http.Request) {
 		Authenticated:     s.sessions.Valid(sessionToken(r), s.auth.Version()),
 		MinPasswordLength: MinPasswordLength,
 		Platform:          layout.Platform,
+		HTTPS:             s.httpsInfo(),
 	})
 }
 

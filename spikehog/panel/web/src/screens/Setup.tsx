@@ -3,17 +3,21 @@ import { useState } from 'preact/hooks';
 
 import { ApiError, optionalNumber } from '../api/client';
 import { setup } from '../api/session';
+import type { Session } from '../api/session';
 import { passwordProblem, passwordStrength, strengthLabel } from '../lib/password';
 import { useCommands } from '../lib/platform';
 import { clock } from '../lib/plural';
 import type { PasswordProblem } from '../lib/password';
 import { Alert } from '../ui/Alert';
 import { errorText } from '../ui/errors';
+import { SetupHttpsNote } from '../ui/HttpsNote';
 import { PasswordField } from '../ui/PasswordField';
 import { Wizard } from '../ui/Wizard';
 
 export type SetupProps = {
   readonly minPasswordLength: number;
+  /** The panel's HTTPS; null when it is off. */
+  readonly https: Session['https'];
   readonly onDone: () => void;
   /** Someone else set the password first: the panel asks for it instead. */
   readonly onAlreadySetUp: () => void;
@@ -52,7 +56,7 @@ function failureProblem(err: unknown, minPasswordLength: number): Problem {
   return { text: errorText(err), field: 'password' };
 }
 
-export function Setup({ minPasswordLength, onDone, onAlreadySetUp }: SetupProps) {
+export function Setup({ minPasswordLength, https, onDone, onAlreadySetUp }: SetupProps) {
   const commands = useCommands();
   const [code, setCode] = useState('');
   const [password, setPassword] = useState('');
@@ -106,6 +110,8 @@ export function Setup({ minPasswordLength, onDone, onAlreadySetUp }: SetupProps)
             змінив налаштування.
           </p>
         </div>
+
+        {https !== null && <SetupHttpsNote https={https} />}
 
         <div class="field">
           <label class="field-label" for="setup-code">

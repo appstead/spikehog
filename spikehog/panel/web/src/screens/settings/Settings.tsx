@@ -6,7 +6,7 @@ import { maxBackupBytes, backupURL, restoreBackup, summarizeBackup } from '../..
 import type { BackupSummary } from '../../api/backup';
 import { ApiError, optionalNumber } from '../../api/client';
 import type { ErrorCode } from '../../api/client';
-import { getPreferences, setPreferences } from '../../api/preferences';
+import { changePreferences, getPreferences } from '../../api/preferences';
 import { clearQueries } from '../../api/queries';
 import { changePassword, getSession } from '../../api/session';
 import { changeSettings, getSettings, maxCustomServers } from '../../api/settings';
@@ -29,6 +29,7 @@ import { Segmented } from '../../ui/Segmented';
 import { SettingRow, Toggle } from '../../ui/SettingRow';
 import { showToast } from '../../ui/toast';
 import { AssistantsCard } from './AssistantsCard';
+import { HttpsCard } from './HttpsCard';
 import { NotificationsCard } from './NotificationsCard';
 
 /** While the DNS server restarts with new settings the screen asks this often. */
@@ -118,6 +119,7 @@ export function Settings() {
           {state.kind === 'ok' && <JournalCard settings={state.data} busy={busy} save={save} onCleared={reload} />}
           <NotificationsCard />
           <PasswordCard />
+          <HttpsCard />
           <SystemCard
             onRestored={() => {
               setGeneration((g) => g + 1);
@@ -451,7 +453,7 @@ function HideAddressesRow() {
   const change = async (hideAddresses: boolean) => {
     setBusy(true);
     try {
-      replace(await setPreferences({ hideAddresses }));
+      replace(await changePreferences({ hideAddresses }));
     } catch (err) {
       showToast({ tone: 'error', text: errorText(err) });
     } finally {

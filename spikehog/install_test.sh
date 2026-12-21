@@ -165,10 +165,17 @@ unset -f curl
 
 # ---- the setup code: shown on a fresh install, absent once a password is set
 # PANEL_CODE: what `spikehog-panel setup-code` prints; "set" fails as it does once a password is set
+# PANEL_FP: what `spikehog-panel ca-fingerprint` prints; empty fails as it does with HTTPS off
 docker() {
+  if [ "$4" = ca-fingerprint ]; then
+    [ -n "$PANEL_FP" ] || return 1
+    printf '%s\n' "$PANEL_FP"
+    return 0
+  fi
   [ "$PANEL_CODE" != set ] || { echo "a password is already set" >&2; return 1; }
   printf '%s\n' "$PANEL_CODE"
 }
+PANEL_FP=''
 PANEL_CODE=ABCDE-FGHJK
 read_setup_code
 eq "setup code read" "ABCDE-FGHJK" "$SETUP_CODE"
@@ -186,6 +193,24 @@ lacks "reinstall says nothing about a code" "$(next_steps)" "setup code"
 PANEL_CODE=$(printf 'AB\033[31mCD')
 read_setup_code
 eq "control characters are not printed" "" "$SETUP_CODE"
+
+# ---- the CA fingerprint: printed with the HTTPS address, to check when a device is told to trust the CA
+read_ca_fingerprint
+eq "HTTPS off: no fingerprint" "" "$CA_FINGERPRINT"
+lacks "HTTPS off: no HTTPS address" "$(next_steps)" "https://"
+PANEL_FP=AB:CD:EF:01:23:45:67:89:AB:CD:EF:01:23:45:67:89:AB:CD:EF:01:23:45:67:89:AB:CD:EF:01:23:45:67:89
+read_ca_fingerprint
+eq "fingerprint read" "$PANEL_FP" "$CA_FINGERPRINT"
+out=$(next_steps)
+contains "HTTPS address on the LAN IP" "$out" "https://192.168.1.20:8443"
+contains "fingerprint shown" "$out" "$PANEL_FP"
+PANEL_FP=$(printf 'AB:CD\033[31m')
+read_ca_fingerprint
+eq "control characters in the fingerprint are not printed" "" "$CA_FINGERPRINT"
+PANEL_FP=AB:CD
+read_ca_fingerprint
+eq "a cut-short fingerprint is not printed" "" "$CA_FINGERPRINT"
+PANEL_FP=''
 unset -f docker
 
 # ---- choose_mode: native or Docker; never both

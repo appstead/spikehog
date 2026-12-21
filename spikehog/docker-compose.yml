@@ -27,7 +27,7 @@ services:
       # query log, cached copies of the blocklists, panel state
       - spikehog-data:/app/data
 
-  # Web panel on http://<this machine>:8080. DNS keeps working if it stops.
+  # Web panel on http://<this machine>:8080 and https://<this machine>:8443. DNS keeps working if it stops.
   panel:
     image: ${SPIKEHOG_IMAGE:-ghcr.io/appstead/spikehog:latest}
     container_name: spikehog-panel

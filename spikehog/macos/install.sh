@@ -410,6 +410,17 @@ read_setup_code() {
   esac
 }
 
+# CA_FINGERPRINT: the SHA-256 of the panel's own CA, to check when a device is told to trust it; empty when
+# HTTPS is off or the panel has not made it yet
+CA_FINGERPRINT=''
+read_ca_fingerprint() {
+  fp=$(sudo -u "$SERVICE_USER" "$DIR/bin/spikehog-panel" ca-fingerprint 2> /dev/null | tr -d ' \r\n') || fp=''
+  case $fp in
+    '' | *[!0-9A-F:]*) CA_FINGERPRINT='' ;;
+    *) if [ ${#fp} -eq 95 ]; then CA_FINGERPRINT=$fp; else CA_FINGERPRINT=''; fi ;;
+  esac
+}
+
 next_steps() {
   ip=${LAN_IP:-"<this Mac's IP>"}
   cat <<EOF
@@ -438,6 +449,15 @@ EOF
     cat <<EOF
 ${B}Open the panel${N}:
     http://${ip}:${SPIKEHOG_PANEL_PORT}
+
+EOF
+  fi
+  if [ -n "$CA_FINGERPRINT" ]; then
+    cat <<EOF
+${B}Safer over HTTPS${N}: https://${ip}:8443
+  spikehog signs it with a certificate of its own; Settings → HTTPS in the panel shows how to trust it on each
+  device. Install it only if its SHA-256 fingerprint is:
+    ${CA_FINGERPRINT}
 
 EOF
   fi
@@ -505,6 +525,7 @@ if [ "${SPIKEHOG_INSTALL_SOURCED:-0}" != 1 ]; then
       keep_awake
       wait_healthy
       read_setup_code
+      read_ca_fingerprint
       next_steps
       ;;
     uninstall) uninstall "${2:-}" ;;

@@ -56,6 +56,11 @@ password, sessions, and the endpoints the web UI needs. It runs as its own proce
   notification channels, whose secrets no answer, log or backup carries; `anomalies.json` — the findings
   of the anomaly passes and their mutes; `setup-code` while no password is set), written with
   `writeFileAtomic` (fsynced) and mode `0600`.
+- `tls/` holds the panel's own CA and certificate (`tlscert.go`). The CA key is a secret: never in a
+  backup, an answer or a log; only its certificate (`GET /api/tls/ca.crt`, with a session) and its
+  fingerprint leave the machine. Its name constraints keep it to local names and private addresses.
+- Cookies are `Secure` on a TLS request. "HTTPS only" and HSTS (`preferences.json`) can be turned on only
+  over TLS, and the redirect (`https.go`) works only while the HTTPS server serves; `allow-http` undoes them.
 - Access tokens for AI assistants (`tokens.go`) are stored as SHA-256 hashes; the secret is shown once,
   in the `POST /api/tokens` answer. `reset-password` revokes them all.
 - The password is a bcrypt hash; it is never logged, echoed or returned. Session tokens are stored as

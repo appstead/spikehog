@@ -152,6 +152,21 @@ contains "upgrade_doh leaves a file of the user's own" "$(upgrade_doh "$work/own
 eq "upgrade_doh does not edit it" "$(printf 'blocking:\n  clientGroupsBlock:\n    default: [ads]')" "$(cat "$work/own.yml")"
 rm -rf "$work"
 
+# ---- the CA fingerprint: read as the service account, printed with the HTTPS address
+sudo() { [ "$1 $2 $3 $4" = "-u $SERVICE_USER $DIR/bin/spikehog-panel ca-fingerprint" ] && printf '%s\n' "$FP"; }
+FP=AB:CD:EF:01:23:45:67:89:AB:CD:EF:01:23:45:67:89:AB:CD:EF:01:23:45:67:89:AB:CD:EF:01:23:45:67:89
+read_ca_fingerprint
+[ "$CA_FINGERPRINT" = "$FP" ] || fail "fingerprint not read: [$CA_FINGERPRINT]"
+LAN_IP=192.168.1.30 SETUP_CODE=''
+out=$(next_steps)
+contains "HTTPS address on the LAN IP" "$out" "https://192.168.1.30:8443"
+contains "fingerprint shown" "$out" "$FP"
+FP='not a fingerprint'
+read_ca_fingerprint
+[ -z "$CA_FINGERPRINT" ] || fail "a bad fingerprint was kept: [$CA_FINGERPRINT]"
+lacks "no HTTPS address without a fingerprint" "$(next_steps)" "https://"
+unset -f sudo
+
 if [ "$failures" -gt 0 ]; then
   printf '%s failure(s)\n' "$failures"
   exit 1

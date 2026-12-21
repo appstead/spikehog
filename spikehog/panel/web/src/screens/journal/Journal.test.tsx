@@ -44,7 +44,7 @@ const routes = () => ({
   'GET /api/queries': ok({ items: [blockedEntry, allowedEntry], nextCursor: '41' }),
   'GET /api/queries/counts': ok({ all: 120, blocked: 30, threats: 2, allowed: 90 }),
   'GET /api/devices': ok(devicesBody()),
-  'GET /api/preferences': ok({ hideAddresses: false }),
+  'GET /api/preferences': ok({ hideAddresses: false, httpsOnly: false, hsts: false }),
 });
 
 const page = () =>
@@ -73,7 +73,7 @@ describe('Journal', () => {
       ...routes(),
       'GET /api/devices': ok(devicesBody({ devices: [] })),
       'GET /api/queries': ok({ items: [blockedEntry, { ...allowedEntry, clientName: allowedEntry.clientIp }], nextCursor: null }),
-      'GET /api/preferences': ok({ hideAddresses: true }),
+      'GET /api/preferences': ok({ hideAddresses: true, httpsOnly: false, hsts: false }),
     });
     page();
 

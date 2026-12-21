@@ -1481,3 +1481,54 @@
   align-items: center;
   gap: var(--space-sm);
 }
+
+/* ---- https */
+
+.fingerprint {
+  display: block;
+  overflow-wrap: anywhere;
+  font: var(--text-mono);
+  color: var(--color-text-secondary);
+}
+
+.https-note {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+  margin-bottom: var(--space-md);
+  padding: var(--space-md);
+  border-radius: var(--radius-md);
+  background: var(--color-status-warning-soft);
+  color: var(--color-status-warning-text);
+}
+
+.https-note p {
+  margin: 0;
+}
+
+.https-state {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  margin: 0;
+  color: var(--color-status-warning-text);
+}
+
+.https-state-on {
+  color: var(--color-status-allowed-text);
+}
+
+.https-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-sm);
+  margin: var(--space-sm) 0;
+}
+
+.https-guide dt {
+  font-weight: 600;
+}
+
+.https-guide dd {
+  margin: 0 0 var(--space-sm);
+}

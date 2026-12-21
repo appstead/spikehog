@@ -8,6 +8,7 @@ describe('commandsFor', () => {
       setupCode: 'sudo -u spikehog /opt/spikehog/bin/spikehog-panel setup-code',
       resetPassword: 'sudo -u spikehog /opt/spikehog/bin/spikehog-panel reset-password',
       restart: 'sudo systemctl restart spikehog-dns',
+      allowHTTP: 'sudo -u spikehog /opt/spikehog/bin/spikehog-panel allow-http',
     });
   });
 

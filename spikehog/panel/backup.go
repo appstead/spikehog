@@ -177,7 +177,15 @@ func (s *Server) handleRestore(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if b.Preferences != nil {
-		if err := s.prefs.Set(*b.Preferences); err != nil {
+		// HTTPS depends on this machine's CA being trusted, not the one the backup was made with
+		restored := *b.Preferences
+		cur, err := s.prefs.Get()
+		if err != nil { // HTTPS only stays off: the side that cannot lock anyone out
+			s.log.Warn("Server.handleRestore: current preferences unreadable; HTTPS only is off", "error", err)
+		}
+		restored.HTTPSOnly, restored.HSTS = cur.HTTPSOnly, cur.HSTS
+
+		if err := s.prefs.Set(restored); err != nil {
 			s.serverError(w, "restore preferences", err)
 
 			return

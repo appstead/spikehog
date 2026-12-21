@@ -199,6 +199,41 @@ light or a dark theme.
 The panel is the only way into spikehog from the network. The DNS server's own API on port 4000
 has no password, so it listens on the spikehog machine only.
 
+## HTTPS for the panel
+
+The panel also answers on `https://<spikehog address>:8443`, so the password and the session cookie do
+not cross the Wi-Fi in the clear. No public certificate authority can sign a certificate for a home
+address, so spikehog makes its own: a small CA kept in `/app/data/panel/tls/` (mode 0600), and a certificate
+for the machine's names and addresses that it renews by itself. The installer prints the CA's SHA-256
+fingerprint, and the setup screen shows it too.
+
+The CA can only sign local names (`localhost`, the machine's name, `*.local`, `*.lan`, `*.home.arpa`,
+`*.internal`) and private addresses: trusting it cannot make a device accept a fake certificate for a
+real website, even if its key leaked.
+
+To trust it, sign in to the panel, open **Налаштування → HTTPS → Завантажити сертифікат** on each device
+and check the fingerprint before installing:
+
+- **iPhone, iPad**: open the file in Safari and allow the profile, install it in *Settings → General →
+  VPN & Device Management*, then turn it on in *Settings → General → About → Certificate Trust Settings*.
+- **Android**: *Settings → Security → Encryption & credentials → Install a certificate → CA certificate*
+  (the names differ between makers; search the settings for "certificate").
+- **Windows**: open the file → *Install Certificate* → *Local Machine* → *Trusted Root Certification
+  Authorities*. **macOS**: open it in Keychain Access (the *System* keychain) and set it to *Always Trust*.
+  **Firefox** keeps its own list: *Settings → Privacy & Security → Certificates → View Certificates →
+  Authorities → Import*.
+
+Once every device you use opens the HTTPS address without a warning, turn on **Лише HTTPS**: plain
+HTTP then only redirects (except `/healthz`). It can be turned on only from a page opened over HTTPS, and
+the redirect stops by itself if the HTTPS server cannot start. **HSTS** makes browsers refuse plain HTTP
+for a year; turn it on only after HTTPS has worked for a while, since a browser that stops trusting the
+certificate would be locked out.
+
+Locked out anyway? On the machine run `docker exec spikehog-panel /app/spikehog-panel allow-http`
+(native: `sudo -u spikehog /opt/spikehog/bin/spikehog-panel allow-http`, on a Mac with `_spikehog`): it turns
+both off. `SPIKEHOG_PANEL_TLS_LISTEN` moves HTTPS to another address (`:9443`) or turns it off (`off`). A
+backup does not carry these two switches or the CA: each machine keeps its own.
+
 ## Kids devices
 
 The kids profile blocks adult sites and encrypted DNS servers and forces safe search. On top of it, each
@@ -424,7 +459,8 @@ For a quick fix, set the router's DNS back to automatic. Then, on the machine:
 'sport = :53'` shows which). On a NAS, give spikehog its own address with a `macvlan` network.
 
 **The panel does not open.** Check that port 8080 is free and the panel container is up:
-`docker compose ps`, `docker compose logs panel`. DNS keeps working while the panel is down.
+`docker compose ps`, `docker compose logs panel`. DNS keeps working while the panel is down. If it
+opened over HTTPS only and stopped, see [HTTPS for the panel](#https-for-the-panel) for `allow-http`.
 
 **The panel says the host name is not allowed.** It answers only when opened by an IP address,
 `localhost`, a one-word name or a local name (`*.local`, `*.lan`, `*.home.arpa`, `*.internal`): this stops
@@ -494,8 +530,11 @@ optionally, a device's address) and `network-report` (24h or 7d).
 - Every change through a **Керування** token is logged with the token's name (`mcp write`). The tools that change
   something are marked as such, so clients like Claude Code ask you before calling them, and allowing a domain
   from the phishing or malware lists needs an explicit confirmation on top.
-- The panel is plain HTTP inside your network, like its password: keep tokens to devices you trust, and use
-  **Читання** unless you want the assistant to change things.
+- Over plain HTTP a token crosses the network in the clear, like the password: keep tokens to devices you
+  trust, and use **Читання** unless you want the assistant to change things. With
+  [HTTPS](#https-for-the-panel), use `https://<address>:8443/mcp` and let the client trust the CA (Node.js
+  clients such as `mcp-remote`: `NODE_EXTRA_CA_CERTS=/path/to/spikehog-ca.crt`, the file from the panel).
+  With **Лише HTTPS** on, the `http://` address answers only with a redirect.
 
 ## What spikehog adds
 
@@ -505,7 +544,7 @@ exception is a single entry in Blocky's resolver chain (`server/server.go`) for 
 | Path | |
 |---|---|
 | [`spikehog/config/`](spikehog/config) | default config and list files |
-| [`spikehog/panel/`](spikehog/panel), [`spikehog/cmd/spikehog-panel/`](spikehog/cmd/spikehog-panel) | the web panel: password, sessions, pause, statistics, query log, rules, blocklists and their refresh, devices and their profiles, access tokens and `/mcp` for AI assistants; the only way into Blocky's API from the network |
+| [`spikehog/panel/`](spikehog/panel), [`spikehog/cmd/spikehog-panel/`](spikehog/cmd/spikehog-panel) | the web panel: password, sessions, HTTPS with its own local CA, pause, statistics, query log, rules, blocklists and their refresh, devices and their profiles, access tokens and `/mcp` for AI assistants; the only way into Blocky's API from the network |
 | [`spikehog/rulesresolver/`](spikehog/rulesresolver), [`spikehog/rulefile/`](spikehog/rulefile) | applies the rules and device profiles made in the panel inside the DNS server within a second, without reloading the blocklists; the kids profile adds the 18+ list and safe search, a kids device's categories add their lists, and its schedule turns its internet off; answers the canary domains that turn Firefox's DoH and iCloud Private Relay off |
 | [`spikehog/neigh/`](spikehog/neigh) | reads the host's neighbour table, so a device is known by its MAC address across IPv4, IPv6 and DHCP changes |
 | [`spikehog/blockyconf/`](spikehog/blockyconf), [`spikehog/cmd/spikehog-dns/`](spikehog/cmd/spikehog-dns) | starts the DNS server with `config.yml` plus the panel's settings and restarts it when they change; back on `config.yml` alone if it cannot run with them |

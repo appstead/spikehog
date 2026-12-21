@@ -23,7 +23,7 @@ const routes = () => ({
   'GET /api/settings': ok(settingsBody()),
   'GET /api/system': ok(systemBody),
   'GET /api/check': ok(checkBody()),
-  'GET /api/preferences': ok({ hideAddresses: false }),
+  'GET /api/preferences': ok({ hideAddresses: false, httpsOnly: false, hsts: false }),
   'GET /api/notifications': ok(notificationsBody({ ntfy: { server: 'ntfy.sh' } })),
   'GET /api/tokens': ok({ tokens: [{ id: 't1', name: 'Claude Code', scope: 'read', createdAt: '2026-12-14T10:00:00Z' }] }),
 });

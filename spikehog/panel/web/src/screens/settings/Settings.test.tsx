@@ -35,7 +35,7 @@ const routes = () => ({
   'GET /api/settings': ok(settingsBody()),
   'GET /api/system': ok(systemBody),
   'GET /api/session': session({ authenticated: true }),
-  'GET /api/preferences': ok({ hideAddresses: false }),
+  'GET /api/preferences': ok({ hideAddresses: false, httpsOnly: false, hsts: false }),
   'GET /api/tokens': ok({ tokens: [] }),
   'GET /api/notifications': ok(notificationsBody()),
 });
@@ -145,7 +145,7 @@ describe('Settings', () => {
   });
 
   it('hides device addresses in the journal without touching the DNS server', async () => {
-    const calls = fakeApi({ ...routes(), 'PUT /api/preferences': ok({ hideAddresses: true }) });
+    const calls = fakeApi({ ...routes(), 'PUT /api/preferences': ok({ hideAddresses: true, httpsOnly: false, hsts: false }) });
     page();
 
     const toggle = await screen.findByRole('switch', { name: 'Приховувати адреси пристроїв' });
@@ -159,7 +159,7 @@ describe('Settings', () => {
     await vi.waitFor(() => {
       expect(toggle.getAttribute('aria-checked')).toBe('true');
     });
-    expect(calls.find((c) => c.key === 'PUT /api/preferences')?.body).toEqual({ hideAddresses: true });
+    expect(calls.find((c) => c.key === 'PUT /api/preferences')?.body).toEqual({ hideAddresses: true, httpsOnly: false, hsts: false });
     expect(calls.some((c) => c.key === 'PUT /api/settings')).toBe(false);
   });
 

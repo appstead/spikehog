@@ -13,7 +13,10 @@ import (
 )
 
 const (
-	defaultListen     = ":8080"
+	defaultListen    = ":8080"
+	defaultTLSListen = ":8443"
+	// TLSOff in SPIKEHOG_PANEL_TLS_LISTEN turns HTTPS off.
+	TLSOff            = "off"
 	defaultBlockyURL  = "http://127.0.0.1:4000"
 	defaultDNSAddr    = "127.0.0.1:53"
 	defaultSessionTTL = 30 * 24 * time.Hour
@@ -24,6 +27,8 @@ const (
 type Config struct {
 	// Listen is the address the panel listens on (SPIKEHOG_PANEL_LISTEN).
 	Listen string
+	// TLSListen is the address of the panel's HTTPS (SPIKEHOG_PANEL_TLS_LISTEN); TLSOff turns it off.
+	TLSListen string
 	// BlockyURL is the base URL of Blocky's HTTP API (SPIKEHOG_BLOCKY_URL).
 	BlockyURL string
 	// DataDir is the writable data directory shared with Blocky (SPIKEHOG_DATA_DIR).
@@ -44,6 +49,7 @@ type Config struct {
 func ConfigFromEnv() Config {
 	return Config{
 		Listen:       envOr("SPIKEHOG_PANEL_LISTEN", defaultListen),
+		TLSListen:    envOr("SPIKEHOG_PANEL_TLS_LISTEN", defaultTLSListen),
 		BlockyURL:    envOr("SPIKEHOG_BLOCKY_URL", defaultBlockyURL),
 		DataDir:      envOr("SPIKEHOG_DATA_DIR", layout.DataDir),
 		ConfigDir:    envOr("SPIKEHOG_CONFIG_DIR", layout.ConfigDir),

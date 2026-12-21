@@ -1,12 +1,14 @@
 import { platforms } from '../lib/platform';
 import type { Platform } from '../lib/platform';
-import { ApiError, asRecord, field, isBool, isNumber, oneOf, optionalNumber, request } from './client';
+import { ApiError, asRecord, field, isBool, isNumber, isString, oneOf, optionalNumber, request } from './client';
 
 export interface Session {
   readonly setupRequired: boolean;
   readonly authenticated: boolean;
   readonly minPasswordLength: number;
   readonly platform: Platform;
+  /** The panel's HTTPS port and the SHA-256 fingerprint of its CA; null when HTTPS is off. */
+  readonly https: { readonly port: number; readonly fingerprint: string } | null;
 }
 
 export function parseSession(v: unknown): Session {
@@ -17,7 +19,12 @@ export function parseSession(v: unknown): Session {
     authenticated: field(o, 'authenticated', isBool),
     minPasswordLength: field(o, 'minPasswordLength', isNumber),
     platform: field(o, 'platform', oneOf(platforms)),
+    https: o.https === undefined || o.https === null ? null : parseHTTPS(asRecord(o.https)),
   };
+}
+
+function parseHTTPS(o: Record<string, unknown>): { readonly port: number; readonly fingerprint: string } {
+  return { port: field(o, 'port', isNumber), fingerprint: field(o, 'fingerprint', isString) };
 }
 
 export async function getSession(): Promise<Session> {
