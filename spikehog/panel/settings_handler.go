@@ -279,15 +279,8 @@ func applyChange(base settingsBase, change settingsChange) ([]byte, string, erro
 		st = blockyconf.Settings{}
 	}
 
-	if change.Provider != nil {
-		ups, code, err := upstreamsFor(*change.Provider, change.Servers)
-		if err != nil {
-			return nil, code, err
-		}
-
-		st.Upstreams = ups
-	} else if change.Servers != nil {
-		return nil, codeBadSettings, errors.New("servers need provider custom")
+	if code, err := upstreamsChange(&st, change); err != nil {
+		return nil, code, err
 	}
 
 	if change.BlockType != nil {
@@ -333,6 +326,26 @@ func applyChange(base settingsBase, change settingsChange) ([]byte, string, erro
 	}
 
 	return b, "", nil
+}
+
+// upstreamsChange applies a change of provider and servers; it returns the error code with an error.
+func upstreamsChange(st *blockyconf.Settings, change settingsChange) (string, error) {
+	if change.Provider == nil {
+		if change.Servers != nil {
+			return codeBadSettings, errors.New("servers need provider custom")
+		}
+
+		return "", nil
+	}
+
+	ups, code, err := upstreamsFor(*change.Provider, change.Servers)
+	if err != nil {
+		return code, err
+	}
+
+	st.Upstreams = ups
+
+	return "", nil
 }
 
 // groupsChange applies the changes to the default groups: encrypted DNS bypass, then newly registered domains.
