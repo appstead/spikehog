@@ -7,7 +7,24 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"golang.org/x/crypto/bcrypt"
 )
+
+// The password file may leak with a backup of the disk: only a slow hash keeps it from being guessed.
+func TestTheStoredPasswordIsHashedAtFullCost(t *testing.T) {
+	a, err := LoadAuth(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Setup("correct horse battery"); err != nil {
+		t.Fatal(err)
+	}
+
+	if cost, err := bcrypt.Cost(a.hash); err != nil || cost < 12 {
+		t.Fatalf("bcrypt cost %d (%v), want at least 12", cost, err)
+	}
+}
 
 func TestAuthSetupVerifyPersist(t *testing.T) {
 	dir := t.TempDir()

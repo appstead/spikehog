@@ -98,6 +98,13 @@ if command -v plutil > /dev/null 2>&1; then
   set_panel_env "$plist" 8081 "panel.example.com,*.home.example" || fail "set_panel_env failed"
   eq "hosts read back" "panel.example.com,*.home.example" "$(panel_hosts "$plist")"
   eq "listen address" ":8081" "$(plutil -extract EnvironmentVariables.SPIKEHOG_PANEL_LISTEN raw -o - "$plist")"
+  # an update must not move the panel back to 8080, where another program may listen
+  eq "a reinstall keeps the port" 8081 "$(SPIKEHOG_PANEL_PORT='' && choose_panel_port "$plist" && echo "$SPIKEHOG_PANEL_PORT")"
+  eq "a port asked for wins" 9090 "$(SPIKEHOG_PANEL_PORT=9090 && choose_panel_port "$plist" && echo "$SPIKEHOG_PANEL_PORT")"
+  eq "no job yet: the default port" 8080 "$(SPIKEHOG_PANEL_PORT='' && choose_panel_port "$work/none.plist" && echo "$SPIKEHOG_PANEL_PORT")"
+  for bad in abc 080 70000; do
+    (SPIKEHOG_PANEL_PORT=$bad && choose_panel_port "$plist") > /dev/null 2>&1 && fail "port $bad must be refused"
+  done
   set_panel_env "$plist" 8080 "it's \"quoted\"" || fail "a value with quotes must be stored as is"
   eq "quotes stored as is" "it's \"quoted\"" "$(panel_hosts "$plist")"
   plutil -lint "$plist" > /dev/null || fail "the edited plist is not valid"

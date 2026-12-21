@@ -113,7 +113,7 @@ installer hands over to [`spikehog/macos/install.sh`](spikehog/macos/install.sh)
 
 1. checks the address (a private one, as on Linux), warns on a laptop (a Mac that sleeps or leaves home
    takes the network's DNS with it) and checks that ports 53 and 8080 are free (Internet Sharing,
-   dnsmasq or Docker Desktop can hold 53; `SPIKEHOG_PANEL_PORT=8081` moves the panel);
+   dnsmasq or Docker Desktop can hold 53; `SPIKEHOG_PANEL_PORT=8081` moves the panel, and updates keep it there);
 2. downloads the release's macOS archive and checks it against the release's `SHA256SUMS`;
 3. creates the hidden service account `_spikehog`, puts the programs into `/opt/spikehog/bin`, the config
    into `/opt/spikehog/config` (kept on a reinstall) and the data into `/opt/spikehog/data`;
