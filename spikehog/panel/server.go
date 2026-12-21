@@ -107,42 +107,7 @@ func (s *Server) Handler() http.Handler {
 		r.Post("/login", s.handleLogin)
 		r.Post("/logout", s.handleLogout)
 
-		r.Group(func(r chi.Router) {
-			r.Use(s.requireSession)
-
-			r.Get("/status", s.handleStatus)
-			r.Post("/pause", s.handlePause)
-			r.Post("/resume", s.handleResume)
-			r.Get("/stats", s.handleStats)
-			r.Post("/password", s.handlePassword)
-			r.Get("/queries", s.handleQueries)
-			r.Get("/queries/counts", s.handleQueryCounts)
-			r.Delete("/queries", s.handleClearQueries)
-			r.Get("/rules", s.handleListRules)
-			r.Post("/rules", s.handleSetRule)
-			r.Delete("/rules", s.handleRemoveRule)
-			r.Get("/lists", s.handleLists)
-			r.Post("/lists/refresh", s.handleRefreshLists)
-			r.Get("/devices", s.handleDevices)
-			r.Put("/devices", s.handleUpdateDevice)
-			r.Put("/devices/quarantine", s.handleSetQuarantine)
-			r.Get("/devices/export", s.handleExportDevices)
-			r.Post("/devices/import", s.handleImportDevices)
-			r.Get("/settings", s.handleSettings)
-			r.Put("/settings", s.handleChangeSettings)
-			r.Get("/preferences", s.handlePreferences)
-			r.Put("/preferences", s.handleSetPreferences)
-			r.Get("/backup", s.handleBackup)
-			r.Post("/backup", s.handleRestore)
-			r.Get("/system", s.handleSystem)
-			r.Get("/check", s.handleCheck)
-			r.Get("/check/browser", s.handleBrowserCheck)
-			r.Get("/tokens", s.handleTokens)
-			r.Post("/tokens", s.handleCreateToken)
-			r.Delete("/tokens", s.handleRevokeToken)
-			r.Route("/notifications", s.notifyRoutes)
-			r.Route("/iot", s.iotRoutes)
-		})
+		r.Group(s.sessionRoutes)
 
 		r.NotFound(func(w http.ResponseWriter, _ *http.Request) {
 			writeError(w, http.StatusNotFound, "not_found", "no such endpoint")
@@ -154,6 +119,44 @@ func (s *Server) Handler() http.Handler {
 	r.Handle("/*", s.uiHandler())
 
 	return r
+}
+
+// sessionRoutes are the endpoints that need a session.
+func (s *Server) sessionRoutes(r chi.Router) {
+	r.Use(s.requireSession)
+
+	r.Get("/status", s.handleStatus)
+	r.Post("/pause", s.handlePause)
+	r.Post("/resume", s.handleResume)
+	r.Get("/stats", s.handleStats)
+	r.Post("/password", s.handlePassword)
+	r.Get("/queries", s.handleQueries)
+	r.Get("/queries/counts", s.handleQueryCounts)
+	r.Delete("/queries", s.handleClearQueries)
+	r.Get("/rules", s.handleListRules)
+	r.Post("/rules", s.handleSetRule)
+	r.Delete("/rules", s.handleRemoveRule)
+	r.Get("/lists", s.handleLists)
+	r.Post("/lists/refresh", s.handleRefreshLists)
+	r.Get("/devices", s.handleDevices)
+	r.Put("/devices", s.handleUpdateDevice)
+	r.Put("/devices/quarantine", s.handleSetQuarantine)
+	r.Get("/devices/export", s.handleExportDevices)
+	r.Post("/devices/import", s.handleImportDevices)
+	r.Get("/settings", s.handleSettings)
+	r.Put("/settings", s.handleChangeSettings)
+	r.Get("/preferences", s.handlePreferences)
+	r.Put("/preferences", s.handleSetPreferences)
+	r.Get("/backup", s.handleBackup)
+	r.Post("/backup", s.handleRestore)
+	r.Get("/system", s.handleSystem)
+	r.Get("/check", s.handleCheck)
+	r.Get("/check/browser", s.handleBrowserCheck)
+	r.Get("/tokens", s.handleTokens)
+	r.Post("/tokens", s.handleCreateToken)
+	r.Delete("/tokens", s.handleRevokeToken)
+	r.Route("/notifications", s.notifyRoutes)
+	r.Route("/iot", s.iotRoutes)
 }
 
 // ---- session & auth
