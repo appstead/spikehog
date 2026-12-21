@@ -423,6 +423,7 @@ them in a backup.
 If the spikehog machine itself dies, nothing is left to send a message. For that, watch it from outside:
 an uptime check on the router, or a ping monitor on another always-on machine.
 
+## Files and commands
 
 In `/opt/spikehog`:
 
