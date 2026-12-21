@@ -51,6 +51,7 @@ export function errorText(err: unknown): string {
     case 'not_configured':
     case 'notify_failed':
     case 'device_not_found':
+    case 'anomaly_not_found':
     case 'config_unreadable':
     case 'bad_settings':
     case 'bad_upstream':

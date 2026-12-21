@@ -104,8 +104,18 @@ export function overviewRoutes(): Record<string, FakeReply> {
     'GET /api/queries/counts': ok({ all: 31905, blocked: 4382, threats: 27, allowed: 27523 }),
     'GET /api/devices': ok(devicesBody()),
     'GET /api/lists': ok(listsBody),
+    'GET /api/anomalies': ok(anomaliesBody()),
   };
 }
+
+/** A DGA finding on the tablet, 5 minutes ago. */
+export const dgaFinding = {
+  id: 'f00d', kind: 'dga', device: 'a1b2c3d4e5f6', ip: '192.168.0.131', name: 'Планшет', count: 64,
+  examples: ['qx7kz2mfa9.com', 'p3jwm4tt2c.net'],
+  first: new Date(Date.now() - 15 * 60_000).toISOString(), last: new Date(Date.now() - 5 * 60_000).toISOString(),
+};
+
+export const anomaliesBody = (items: readonly Record<string, unknown>[] = [], muted = 0) => ({ items, muted });
 
 export const settingsBody = (over: Record<string, unknown> = {}) => ({
   provider: 'secure',
@@ -135,6 +145,6 @@ export const checkBody = (over: Record<string, unknown> = {}) => ({
 export const notificationsBody = (over: Record<string, unknown> = {}) => ({
   telegram: null,
   ntfy: null,
-  events: { newDevice: true, threat: true, dnsDown: true },
+  events: { newDevice: true, threat: true, dnsDown: true, anomaly: true },
   ...over,
 });

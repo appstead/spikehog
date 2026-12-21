@@ -604,3 +604,99 @@ func (q *QueryLog) Domains(ctx context.Context, clients []string, since time.Tim
 
 	return out, nil
 }
+
+// maxWindowNames bounds the names one anomaly pass reads: a tunnel at full speed fills it in minutes.
+const maxWindowNames = 20000
+
+// windowNameLength: shorter names are read only when they got NXDOMAIN; a tunnel's names are long.
+const windowNameLength = 35
+
+// QueryWindow is what anomaly detection reads of the query log since a moment: the queries of every
+// client address, and the distinct names a client got NXDOMAIN for or that are long. Blocked queries and
+// the panel's probes are left out.
+type QueryWindow struct {
+	Queries map[string]int
+	Names   []WindowName
+}
+
+// WindowName is one client's name in a QueryWindow; NX: it got NXDOMAIN.
+type WindowName struct {
+	Client string
+	Name   string
+	NX     bool
+}
+
+// Window reads the QueryWindow since since.
+func (q *QueryLog) Window(ctx context.Context, since time.Time) (QueryWindow, error) {
+	w := QueryWindow{Queries: map[string]int{}}
+
+	if _, err := os.Stat(q.path); errors.Is(err, os.ErrNotExist) {
+		return w, nil
+	}
+
+	low, err := q.sinceRowid(ctx, since)
+	if err != nil {
+		return w, err
+	}
+
+	if err := q.windowQueries(ctx, low, w.Queries); err != nil {
+		return w, err
+	}
+
+	rows, err := q.db.QueryContext(ctx, `
+		SELECT client_ip, lower(rtrim(question_name, '.')) AS name, max(response_code = 'NXDOMAIN')
+		FROM log_entries
+		WHERE rowid >= ? AND response_type <> ? AND `+probesCondition+`
+		  AND (response_code = 'NXDOMAIN' OR length(question_name) >= ?)
+		GROUP BY client_ip, name
+		LIMIT ?`, append(append([]any{low, blockyBlocked}, probesArgs()...), windowNameLength, maxWindowNames)...)
+	if err != nil {
+		return w, fmt.Errorf("query log window: %w", err)
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var n WindowName
+		if err := rows.Scan(&n.Client, &n.Name, &n.NX); err != nil {
+			return w, fmt.Errorf("query log window: %w", err)
+		}
+
+		w.Names = append(w.Names, n)
+	}
+
+	if err := rows.Err(); err != nil {
+		return w, fmt.Errorf("query log window: %w", err)
+	}
+
+	return w, nil
+}
+
+func (q *QueryLog) windowQueries(ctx context.Context, low int64, into map[string]int) error {
+	rows, err := q.db.QueryContext(ctx, `
+		SELECT client_ip, count(*) FROM log_entries
+		WHERE rowid >= ? AND `+probesCondition+`
+		GROUP BY client_ip
+		LIMIT ?`, append(append([]any{low}, probesArgs()...), q.maxClients)...)
+	if err != nil {
+		return fmt.Errorf("query log window counts: %w", err)
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var (
+			client string
+			n      int
+		)
+		if err := rows.Scan(&client, &n); err != nil {
+			return fmt.Errorf("query log window counts: %w", err)
+		}
+
+		into[client] = n
+	}
+
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("query log window counts: %w", err)
+	}
+
+	return nil
+}

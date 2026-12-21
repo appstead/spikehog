@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen, within } from '@testing-library/pre
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { fakeApi } from '../../test/fakeApi';
-import { devicesBody, fail, ok, stranger, tablet } from '../../test/fixtures';
+import { anomaliesBody, devicesBody, dgaFinding, fail, ok, stranger, tablet } from '../../test/fixtures';
 import { Toasts } from '../../ui/toast';
 import { Devices } from './Devices';
 
@@ -262,5 +262,19 @@ describe('Devices', () => {
       expect(await screen.findByText(/Цей файл не вдалося імпортувати/)).toBeTruthy();
       expect(screen.getByRole('dialog')).toBeTruthy();
     });
+  });
+});
+
+describe('Devices: unusual behaviour', () => {
+  it('shows a finding on the card of its device only', async () => {
+    fakeApi({
+      'GET /api/devices': ok(devicesBody()),
+      'GET /api/anomalies': ok(anomaliesBody([dgaFinding])),
+    });
+    render(<Devices />);
+
+    const card = (await screen.findByText('Шукає сайти, яких не існує')).closest('li.device-card');
+    expect(card?.textContent).toContain('Планшет');
+    expect(screen.getAllByText('Шукає сайти, яких не існує')).toHaveLength(1);
   });
 });

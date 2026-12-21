@@ -70,6 +70,7 @@ type NotifyEvents struct {
 	NewDevice bool `json:"newDevice"`
 	Threat    bool `json:"threat"`
 	DNSDown   bool `json:"dnsDown"`
+	Anomaly   bool `json:"anomaly"`
 }
 
 // NotifyConfig is panel/notify.json.
@@ -89,6 +90,8 @@ func (c NotifyConfig) wants(e notifyEvent) bool {
 		return c.Events.Threat
 	case eventDNS:
 		return c.Events.DNSDown
+	case eventAnomaly:
+		return c.Events.Anomaly
 	case eventTest:
 		return true
 	}
@@ -264,7 +267,7 @@ func (s *notifyStore) Get() (NotifyConfig, error) {
 }
 
 func (s *notifyStore) read() (NotifyConfig, error) {
-	cfg := NotifyConfig{Events: NotifyEvents{NewDevice: true, Threat: true, DNSDown: true}}
+	cfg := NotifyConfig{Events: NotifyEvents{NewDevice: true, Threat: true, DNSDown: true, Anomaly: true}}
 
 	raw, err := os.ReadFile(s.path)
 	switch {

@@ -32,6 +32,20 @@ type logRow struct {
 // and time format rather than a copy of them.
 func writeBlockyLog(tb testing.TB, path string, now time.Time, rows []logRow) {
 	tb.Helper()
+	writeBlockyLogNX(tb, path, now, rows, nil)
+}
+
+// writeBlockyLogNX is writeBlockyLog with NXDOMAIN answers for the domains in nx.
+func writeBlockyLogNX(tb testing.TB, path string, now time.Time, rows []logRow, nx map[string]bool) {
+	tb.Helper()
+
+	code := func(domain string) string {
+		if nx[domain] {
+			return "NXDOMAIN"
+		}
+
+		return "NOERROR"
+	}
 
 	reader, err := NewQueryLog(path)
 	if err != nil {
@@ -63,7 +77,7 @@ func writeBlockyLog(tb testing.TB, path string, now time.Time, rows []logRow) {
 			DurationMs:     3,
 			ResponseReason: r.reason,
 			ResponseType:   r.respType,
-			ResponseCode:   "NOERROR",
+			ResponseCode:   code(r.domain),
 			QuestionType:   "A",
 			QuestionName:   r.domain + ".",
 			Answer:         "A (1.2.3.4)",

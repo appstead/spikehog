@@ -80,6 +80,7 @@ func NewServer(cfg Config, deps Deps) *Server {
 			neighbours: neighbours,
 			applyWait:  applyWait,
 			notify:     newNotifier(cfg.PanelDir(), deps.Log),
+			anomalies:  newAnomalyStore(cfg.PanelDir()),
 			log:        deps.Log,
 		},
 		auth:       deps.Auth,
@@ -157,6 +158,7 @@ func (s *Server) sessionRoutes(r chi.Router) {
 	r.Delete("/tokens", s.handleRevokeToken)
 	r.Route("/notifications", s.notifyRoutes)
 	r.Route("/iot", s.iotRoutes)
+	r.Route("/anomalies", s.anomalyRoutes)
 }
 
 // ---- session & auth

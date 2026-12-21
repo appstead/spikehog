@@ -7,6 +7,8 @@ export interface NotifyEvents {
   readonly newDevice: boolean;
   readonly threat: boolean;
   readonly dnsDown: boolean;
+  /** A device behaving unusually: many sites that do not exist, DNS tunnelling, a flood of queries. */
+  readonly anomaly: boolean;
 }
 
 /** Which channels are set up; the bot token and the ntfy topic never leave the server. */
@@ -33,6 +35,7 @@ function parseNotifications(v: unknown): Notifications {
       newDevice: field(e, 'newDevice', isBool),
       threat: field(e, 'threat', isBool),
       dnsDown: field(e, 'dnsDown', isBool),
+      anomaly: field(e, 'anomaly', isBool),
     },
   };
 }

@@ -857,6 +857,19 @@ func (d *Devices) NamesByIP() map[string]string {
 	return out
 }
 
+// IDsByIP maps IP addresses to the ids of the devices seen at them most recently.
+func (d *Devices) IDsByIP() map[string]string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
+	out := map[string]string{}
+	for addr, dev := range d.owners() {
+		out[addr] = dev.ID
+	}
+
+	return out
+}
+
 // owners maps every known address to the device seen at it most recently. Callers hold d.mu.
 func (d *Devices) owners() map[string]*storedDevice {
 	out := map[string]*storedDevice{}

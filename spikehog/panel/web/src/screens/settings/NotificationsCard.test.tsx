@@ -71,7 +71,7 @@ describe('NotificationsCard', () => {
   it('switches an event off, and needs a channel for it', async () => {
     const calls = fakeApi({
       'GET /api/notifications': ok(notificationsBody({ telegram: { chatId: '42' } })),
-      'PUT /api/notifications': ok(notificationsBody({ telegram: { chatId: '42' }, events: { newDevice: false, threat: true, dnsDown: true } })),
+      'PUT /api/notifications': ok(notificationsBody({ telegram: { chatId: '42' }, events: { newDevice: false, threat: true, dnsDown: true, anomaly: true } })),
       'DELETE /api/notifications': ok(notificationsBody()),
     });
     card();
@@ -79,7 +79,7 @@ describe('NotificationsCard', () => {
     fireEvent.click(await screen.findByRole('switch', { name: 'Новий пристрій у мережі' }));
     expect(await screen.findByText('Збережено.')).toBeTruthy();
     expect(calls.find((c) => c.key === 'PUT /api/notifications')?.body).toEqual({
-      events: { newDevice: false, threat: true, dnsDown: true },
+      events: { newDevice: false, threat: true, dnsDown: true, anomaly: true },
     });
 
     fireEvent.click(screen.getByRole('button', { name: 'Вимкнути Telegram' }));

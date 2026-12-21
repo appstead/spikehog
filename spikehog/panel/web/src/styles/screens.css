@@ -1442,3 +1442,42 @@
     animation: none;
   }
 }
+
+/* ---- anomalies */
+
+.anomaly-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-md);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.anomaly {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-sm);
+}
+
+.anomaly-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+  min-width: 0;
+}
+
+.anomaly-body p {
+  margin: 0;
+}
+
+.anomaly-examples {
+  overflow-wrap: anywhere;
+}
+
+.anomaly-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-sm);
+}

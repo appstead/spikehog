@@ -1,6 +1,8 @@
 import { ChevronDown, ChevronRight, Lock, Pencil, Search, ShieldCheck, Wifi } from 'lucide-preact';
 import { useState } from 'preact/hooks';
 
+import { getAnomalies } from '../../api/anomalies';
+import type { Anomalies } from '../../api/anomalies';
 import { deviceKinds, getDevices, maxDeviceName, updateDevice } from '../../api/devices';
 import type { Device, DeviceChange, DeviceKind, DeviceList, Profile } from '../../api/devices';
 import { ago, num, percent } from '../../lib/format';
@@ -8,6 +10,7 @@ import { plural } from '../../lib/plural';
 import { navigate } from '../../lib/router';
 import { useLoad } from '../../lib/useLoad';
 import { Alert } from '../../ui/Alert';
+import { AnomalyList } from '../../ui/Anomalies';
 import { DeviceIcon, deviceTitle, kindTitles } from '../../ui/DeviceIcon';
 import { errorText } from '../../ui/errors';
 import { LoadError, PageHeader, Skeleton } from '../../ui/Page';
@@ -59,6 +62,7 @@ async function save(d: Device, change: DeviceChange, done: string): Promise<bool
 
 export function Devices() {
   const [state, reload] = useLoad(getDevices, pollMs);
+  const [anomalies, reloadAnomalies] = useLoad(getAnomalies, pollMs);
   const [tab, setTab] = useState<Tab>('all');
   const [sort, setSort] = useState<Sort>('queries');
   const [search, setSearch] = useState('');
@@ -177,7 +181,14 @@ export function Devices() {
       ) : (
         <ul class="device-grid">
           {shown.map((d) => (
-            <DeviceCard key={d.id} device={d} clock={clock} onSaved={reload} />
+            <DeviceCard
+              key={d.id}
+              device={d}
+              clock={clock}
+              onSaved={reload}
+              anomalies={anomalies.kind === 'ok' ? anomaliesOf(anomalies.data, d) : null}
+              onAnomaliesChanged={reloadAnomalies}
+            />
           ))}
         </ul>
       )}
@@ -260,9 +271,23 @@ function shortMAC(mac: string): string {
   return parts.length === 6 ? `${parts.slice(0, 3).join(':')}:…:${parts[5] ?? ''}` : mac;
 }
 
-type CardProps = { readonly device: Device; readonly clock: DeviceList['clock']; readonly onSaved: () => void };
+type CardProps = {
+  readonly device: Device;
+  readonly clock: DeviceList['clock'];
+  readonly onSaved: () => void;
+  /** The device's findings; null when it has none or they could not be read. */
+  readonly anomalies: Anomalies | null;
+  readonly onAnomaliesChanged: () => void;
+};
 
-function DeviceCard({ device: d, clock, onSaved }: CardProps) {
+/** A device's findings: by its id, or by its address when the pass knew no device there. */
+function anomaliesOf(all: Anomalies, d: Device): Anomalies | null {
+  const items = all.items.filter((a) => (a.device === null ? d.addresses.includes(a.ip) : a.device === d.id));
+
+  return items.length === 0 ? null : { items, muted: all.muted };
+}
+
+function DeviceCard({ device: d, clock, onSaved, anomalies, onAnomaliesChanged }: CardProps) {
   const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState(false);
   const share = d.queriesDay === 0 ? 0 : d.blockedDay / d.queriesDay;
@@ -327,6 +352,7 @@ function DeviceCard({ device: d, clock, onSaved }: CardProps) {
       {d.profile === 'kids' && <DeviceCategories device={d} onSaved={onSaved} />}
       {d.profile === 'iot' && <DeviceIoTRow device={d} onSaved={onSaved} />}
       {d.quarantined && <QuarantineRow device={d} onSaved={onSaved} />}
+      {anomalies !== null && <AnomalyList data={anomalies} onChanged={onAnomaliesChanged} showDevice={false} />}
       <div class="device-foot">
         <label class={d.profile === 'kids' ? 'select select-small profile-kids' : 'select select-small'}>
           {d.profile === 'kids' ? <Lock size={14} aria-hidden="true" /> : <ShieldCheck size={14} aria-hidden="true" />}

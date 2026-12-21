@@ -28,7 +28,9 @@ type Ops struct {
 	profilesMu sync.Mutex
 	// notify tells the user about new devices, threats and a DNS server that stopped (notify*.go).
 	notify *notifier
-	log    *slog.Logger
+	// anomalies are the findings of the anomaly passes (anomaly*.go).
+	anomalies *anomalyStore
+	log       *slog.Logger
 }
 
 // ErrBadDuration: a pause must last 1 minute to maxPause.

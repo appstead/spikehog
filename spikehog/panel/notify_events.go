@@ -16,6 +16,7 @@ const (
 	eventNewDevice notifyEvent = iota
 	eventThreat
 	eventDNS
+	eventAnomaly
 	eventTest
 )
 

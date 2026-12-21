@@ -18,6 +18,7 @@ func (o *Ops) RunBackground(ctx context.Context) {
 	defer wg.Wait()
 
 	wg.Go(func() { o.watchDNS(ctx) })
+	wg.Go(func() { o.watchAnomalies(ctx) })
 
 	ticker := time.NewTicker(deviceSyncEvery)
 	defer ticker.Stop()

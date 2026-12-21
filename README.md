@@ -316,6 +316,24 @@ On a Raspberry Pi with 1 GB or less, prefer *Підозрілі*. A brand-new le
 the journal shows it as *Заблоковано · новий домен*, and *Дозволити для всіх пристроїв* lets it through.
 The DNS server restarts with the new setting, as with any other in Settings.
 
+## Unusual behaviour
+
+An infected device often shows itself in DNS first. Every 10 minutes the panel looks at the last 10 minutes
+of the journal, device by device, for three signs:
+
+| | |
+|---|---|
+| Шукає сайти, яких не існує | 50 or more sites that do not exist, and a quarter of the device's queries: malware looking for its server (DGA) |
+| Передавання даних через DNS | 50 or more long random names under one site: data sent out through DNS (some antivirus and VPN apps look the same) |
+| Незвично багато запитів | 1500 or more queries, and ten times what the device usually makes in 10 minutes (learnt over at least 6 hours of the last day) |
+
+Local names (`.lan`, `.local`, reverse lookups) and blocked queries do not count. A finding shows on the
+overview and on the device's card, with a link to the device's journal, and goes out as a notification
+(*Підозріла активність*). The thresholds are set high on purpose, and a finding is a hint rather than a
+verdict: *Приховати* hides it, *Це нормально* also stops that kind of finding for that device (and that
+site), and *Показувати знову* on the overview undoes those. The panel keeps findings for a week, in
+`panel/anomalies.json`.
+
 ## Notifications
 
 *Settings → Сповіщення* sends a message to Telegram, to [ntfy](https://ntfy.sh), or to both:

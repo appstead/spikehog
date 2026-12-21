@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/preact';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { fakeApi } from '../../test/fakeApi';
-import { fail, ok, overviewRoutes } from '../../test/fixtures';
+import { anomaliesBody, dgaFinding, fail, ok, overviewRoutes } from '../../test/fixtures';
 import { Toasts } from '../../ui/toast';
 import { Overview } from './Overview';
 
@@ -23,6 +23,21 @@ describe('Overview', () => {
     expect(screen.getByText('googleads.g.doubleclick.net')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Дозволити app-measurement.com' })).toBeTruthy();
     expect(await screen.findByText('1 новий за добу')).toBeTruthy();
+  });
+
+  it('shows a device that behaved unusually, and nothing when none did', async () => {
+    fakeApi({ ...overviewRoutes(), 'GET /api/anomalies': ok(anomaliesBody([dgaFinding])) });
+    render(<Overview />);
+
+    expect(await screen.findByText('Підозріла активність')).toBeTruthy();
+    expect(screen.getByText('Планшет · Шукає сайти, яких не існує')).toBeTruthy();
+
+    cleanup();
+    fakeApi(overviewRoutes());
+    render(<Overview />);
+
+    expect(await screen.findByText('31 905')).toBeTruthy();
+    expect(screen.queryByText('Підозріла активність')).toBeNull();
   });
 
   it('explains missing statistics instead of failing', async () => {

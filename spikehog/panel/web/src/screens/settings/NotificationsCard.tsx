@@ -27,6 +27,7 @@ const eventRows: readonly { readonly key: keyof NotifyEvents; readonly title: st
   { key: 'dnsDown', title: 'DNS-сервер не відповідає', text: 'І коли він знову запрацює. Без нього вся мережа без інтернету.' },
   { key: 'newDevice', title: 'Новий пристрій у мережі', text: 'Його назва або адреса.' },
   { key: 'threat', title: 'Заблоковано загрозу', text: 'Фішинг або шкідливе ПЗ: який пристрій і куди звертався, раз на добу.' },
+  { key: 'anomaly', title: 'Підозріла активність', text: 'Пристрій поводиться як заражений: шукає неіснуючі сайти, передає дані через DNS або засипає запитами.' },
 ];
 
 /** Settings → notifications: Telegram and ntfy, and which events to send. */
