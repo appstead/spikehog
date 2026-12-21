@@ -21,6 +21,8 @@ import (
 
 	"github.com/0xERR0R/blocky/spikehog/layout"
 	"github.com/0xERR0R/blocky/spikehog/rulefile"
+
+	"golang.org/x/crypto/bcrypt"
 )
 
 // fakeBlocky imitates the parts of Blocky's API the panel calls.
@@ -211,6 +213,7 @@ func newHarnessWith(t *testing.T, configure func(*Config)) *harness {
 	if err != nil {
 		t.Fatal(err)
 	}
+	auth.cost = bcrypt.MinCost // most tests log in; the real cost would take a quarter of a second in each
 
 	ui := fstest.MapFS{"index.html": {Data: []byte("<html>app</html>")}, "assets/app.js": {Data: []byte("js")}}
 	queries, err := NewQueryLog(cfg.QueryLogPath())

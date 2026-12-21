@@ -50,6 +50,8 @@ type Auth struct {
 	bcryptSlots chan struct{}
 	// compare is bcrypt.CompareHashAndPassword; tests count calls through it.
 	compare func(hash, password []byte) error
+	// cost is bcryptCost; tests that are not about passwords lower it.
+	cost int
 
 	mu      sync.Mutex
 	hash    []byte
@@ -64,6 +66,7 @@ func LoadAuth(dir string) (*Auth, error) {
 		path:        filepath.Join(dir, authFileName),
 		bcryptSlots: make(chan struct{}, maxConcurrentBcrypt),
 		compare:     bcrypt.CompareHashAndPassword,
+		cost:        bcryptCost,
 	}
 
 	a.mu.Lock()
@@ -192,7 +195,7 @@ func (a *Auth) store(password string) error {
 	}
 
 	a.bcryptSlots <- struct{}{}
-	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcryptCost)
+	hash, err := bcrypt.GenerateFromPassword([]byte(password), a.cost)
 	<-a.bcryptSlots
 	if err != nil {
 		return fmt.Errorf("hash password: %w", err)
