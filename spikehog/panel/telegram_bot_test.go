@@ -2,15 +2,19 @@ package panel
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/0xERR0R/blocky/spikehog/rulefile"
 )
 
 const testChat = -1001234
@@ -377,5 +381,64 @@ func TestButtonMessagesAreBounded(t *testing.T) {
 	}
 	if p := b.take(first[0].Data); p.state != pressGone {
 		t.Fatal("the oldest message is the one forgotten")
+	}
+}
+
+func TestAPressIsAnsweredOnceWhenTheOffsetCannotBeSaved(t *testing.T) {
+	h := loggedIn(t)
+	b := h.withBot()
+	id := quarantinedDevice(t, h)
+
+	// a directory in the file's place: neither read nor replaced
+	if err := os.Mkdir(h.ops.notify.bot.offsetPath, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	b.press(b.buttonsOf(t)["Дозволити"], testChat, 42)
+
+	if wait := h.ops.telegramRound(t.Context()); wait != botRetryWait {
+		t.Errorf("next round in %s, want a pause of %s", wait, botRetryWait)
+	}
+	if quarantined(h, id) {
+		t.Error("the press did nothing")
+	}
+	if got := h.ops.notify.bot.offset("123456789"); got != 2 {
+		t.Errorf("offset %d: the same press would come again", got)
+	}
+}
+
+func TestMoreTimeAddsToWhatTheDeviceHasAndRespectsAPause(t *testing.T) {
+	h := loggedIn(t)
+	id := kidsAtBedtime(t, h)
+	now := time.Date(2026, 12, 21, 22, 4, 0, 0, time.Local)
+	h.ops.devices.now = func() time.Time { return now }
+
+	press := func() (string, error) {
+		return h.ops.runButton(t.Context(), buttonAction{kind: buttonMoreTime, device: id}, now, "en")
+	}
+	set := func(mode string) {
+		t.Helper()
+
+		if _, err := h.ops.devices.Update(id, DeviceChange{Override: &OverrideChange{Mode: mode, Minutes: 120}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	set(rulefile.ProfileKids)
+
+	if done, err := press(); err != nil || !strings.Contains(done, "until 00:34") {
+		t.Errorf("on top of two hours: %q, %v", done, err)
+	}
+	if dev, _ := h.ops.devices.Get(id); !dev.Override.Until.Equal(now.Add(150 * time.Minute)) {
+		t.Errorf("until %v", dev.Override.Until)
+	}
+
+	set(rulefile.ModeBlocked)
+
+	if _, err := press(); !errors.Is(err, errDevicePaused) {
+		t.Errorf("a paused device: %v", err)
+	}
+	if dev, _ := h.ops.devices.Get(id); dev.Override.Mode != rulefile.ModeBlocked {
+		t.Error("the pause ended")
 	}
 }

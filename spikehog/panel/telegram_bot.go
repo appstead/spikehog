@@ -50,7 +50,11 @@ const (
 	pollUnreachable  = "unreachable"
 )
 
-var errUnknownButton = errors.New("unknown button")
+var (
+	errUnknownButton = errors.New("unknown button")
+	// errDevicePaused: more time would end a pause that somebody set on purpose.
+	errDevicePaused = errors.New("the device is paused")
+)
 
 type buttonKind int
 
@@ -197,6 +201,8 @@ type telegramBot struct {
 
 	mu      sync.Mutex
 	problem string
+	// handled is the offset as last saved, or as it should have been; empty until the first save.
+	handled botOffset
 }
 
 func newTelegramBot(panelDir string) *telegramBot {
@@ -215,6 +221,14 @@ type botOffset struct {
 
 // offset is the next update of bot to read; 0, Telegram's oldest, for another bot or without a file.
 func (b *telegramBot) offset(bot string) int64 {
+	b.mu.Lock()
+	kept := b.handled
+	b.mu.Unlock()
+
+	if kept.Bot == bot {
+		return kept.Offset
+	}
+
 	raw, err := os.ReadFile(b.offsetPath)
 	if err != nil {
 		return 0
@@ -228,7 +242,12 @@ func (b *telegramBot) offset(bot string) int64 {
 	return o.Offset
 }
 
+// saveOffset keeps the offset in memory too, so a press is answered once even when the disk takes nothing.
 func (b *telegramBot) saveOffset(bot string, offset int64) error {
+	b.mu.Lock()
+	b.handled = botOffset{Bot: bot, Offset: offset}
+	b.mu.Unlock()
+
 	raw, err := json.Marshal(botOffset{Bot: bot, Offset: offset})
 	if err != nil {
 		return fmt.Errorf("encode the update offset: %w", err)
@@ -455,6 +474,8 @@ func (o *Ops) telegramRound(ctx context.Context) time.Duration {
 	if len(updates) > 0 {
 		if err := n.bot.saveOffset(tg.botID(), offset); err != nil {
 			o.log.Error("Ops.telegramRound: the update offset is not saved", "error", err)
+
+			return botRetryWait
 		}
 	}
 
@@ -538,9 +559,14 @@ func (o *Ops) runButton(ctx context.Context, a buttonAction, now time.Time, lang
 
 		return tr(lang, "Лишено в карантині о ", "Kept in quarantine at ") + at + ".", nil
 	case buttonMoreTime:
-		more := &OverrideChange{Mode: rulefile.ProfileKids, Minutes: moreTimeMinutes}
-		_, err := o.UpdateDevice(ctx, a.device, DeviceChange{Override: more}, telegramActor)
-		until := now.Add(moreTimeMinutes * time.Minute).Format(clockFormat)
+		minutes, err := o.moreTime(a.device, now)
+		if err != nil {
+			return "", err
+		}
+
+		more := &OverrideChange{Mode: rulefile.ProfileKids, Minutes: minutes}
+		_, err = o.UpdateDevice(ctx, a.device, DeviceChange{Override: more}, telegramActor)
+		until := now.Add(time.Duration(minutes) * time.Minute).Format(clockFormat)
 
 		return fmt.Sprintf(tr(lang, "Додано 30 хв о %s, до %s.", "30 min added at %s, until %s."), at, until), err
 	}
@@ -548,8 +574,32 @@ func (o *Ops) runButton(ctx context.Context, a buttonAction, now time.Time, lang
 	return "", errUnknownButton
 }
 
+// moreTime is how many minutes from now the device's time without its schedule lasts with moreTimeMinutes on
+// top of what it has already.
+func (o *Ops) moreTime(id string, now time.Time) (int, error) {
+	dev, ok := o.devices.Get(id)
+	if !ok {
+		return 0, ErrDeviceNotFound
+	}
+
+	cur := dev.activeOverride(now)
+
+	switch {
+	case cur == nil:
+		return moreTimeMinutes, nil
+	case cur.Mode != rulefile.ProfileKids:
+		return 0, errDevicePaused
+	}
+
+	left := int((cur.Until.Sub(now) + time.Minute - 1) / time.Minute)
+
+	return min(left+moreTimeMinutes, int(maxOverride/time.Minute)), nil
+}
+
 func buttonFailure(err error, lang string) string {
 	switch {
+	case errors.Is(err, errDevicePaused):
+		return tr(lang, "Пристрій на паузі. Зніміть її в панелі.", "The device is paused. End the pause in the panel.")
 	case errors.Is(err, ErrDeviceNotFound):
 		return tr(lang, "Цього пристрою вже немає в панелі.", "This device is no longer in the panel.")
 	case errors.Is(err, ErrBadOverride):
