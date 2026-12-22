@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/preact';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
+import { setLang } from '../../i18n';
 import { fakeApi, session } from '../../test/fakeApi';
 import type { FakeReply } from '../../test/fakeApi';
 import { fail, notificationsBody, ok, settingsBody, systemBody, updateBody } from '../../test/fixtures';
@@ -21,6 +22,7 @@ afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
   vi.useRealTimers();
+  setLang('uk');
 });
 
 const page = () =>
@@ -89,6 +91,24 @@ describe('Settings', () => {
     await vi.waitFor(() => {
       expect(calls.filter((c) => c.key === 'GET /api/settings').length).toBeGreaterThan(settingsLoads);
     });
+  });
+
+  it('speaks English, the restore question and its outcome included', async () => {
+    setLang('en');
+    fakeApi({ ...routes(), 'POST /api/backup': ok({ rules: 2, devices: 1, settings: true }) });
+    page();
+
+    expect(await screen.findByRole('heading', { name: 'DNS provider' })).toBeTruthy();
+    expect(screen.getByText('Recommended')).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Notifications' })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Access for AI assistants' })).toBeTruthy();
+
+    chooseFile(JSON.stringify(backup));
+    const dialog = await screen.findByRole('dialog', { name: 'Restore from the backup?' });
+    expect(within(dialog).getByText(/names and profiles of 1 device and the DNS server settings restored/)).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Restore' }));
+
+    expect(await screen.findByText(/Restored from the backup: 2 rules, 1 device\. The DNS server restarts/)).toBeTruthy();
   });
 
   it('leaves devices out of the question when the backup has none', async () => {

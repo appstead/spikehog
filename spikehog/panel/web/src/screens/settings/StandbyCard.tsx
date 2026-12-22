@@ -5,8 +5,8 @@ import { useState } from 'preact/hooks';
 import { ApiError } from '../../api/client';
 import { getStandby, pairStandby, syncStandbyNow, unpairStandby } from '../../api/standby';
 import type { PrimaryInfo, StandbyView } from '../../api/standby';
+import { t } from '../../i18n';
 import { ago, durationWords } from '../../lib/format';
-import { plural } from '../../lib/plural';
 import { announceStandbyChange } from '../../lib/standby';
 import { useLoad } from '../../lib/useLoad';
 import { Alert } from '../../ui/Alert';
@@ -52,10 +52,9 @@ export function StandbyCard({ onCopied }: StandbyCardProps) {
     <section class="card panel-card" aria-labelledby="standby-title">
       <div class="card-head">
         <div>
-          <h2 id="standby-title">Резервний сервер</h2>
+          <h2 id="standby-title">{t('standbyCard.title')}</h2>
           <p>
-            Другий spikehog (NAS, старий ноутбук) підстраховує основний: роутер видає його другим DNS-сервером, і мережа
-            працює, навіть коли основний вимкнено.
+            {t('standbyCard.text')}
           </p>
         </div>
       </div>
@@ -78,10 +77,10 @@ function PairForm({ view, onPaired }: PairFormProps) {
     setProblem(null);
     try {
       const fingerprint = await pairStandby(address.trim(), token.trim());
-      showToast({ tone: 'success', text: 'Підключено: цей spikehog тепер резервний.' });
+      showToast({ tone: 'success', text: t('standbyCard.paired') });
       setToken('');
       await onPaired();
-      showToast({ tone: 'info', text: `Відбиток сертифіката основного: ${fingerprint.slice(0, 23)}…` });
+      showToast({ tone: 'info', text: t('standbyCard.fingerprint', { fingerprint: fingerprint.slice(0, 23) }) });
     } catch (err) {
       setProblem(err instanceof ApiError ? codeText(err.code) : errorText(err));
     } finally {
@@ -93,19 +92,16 @@ function PairForm({ view, onPaired }: PairFormProps) {
     <>
       {view.standbys.length > 0 && (
         <p class="setting-text">
-          Цей spikehog — основний: його копіюють {view.standbys.length}{' '}
-          {plural(view.standbys.length, 'резервний сервер', 'резервні сервери', 'резервних серверів')}. Стан — на Огляді.
+          {t('standbyCard.primary', { count: view.standbys.length })}
         </p>
       )}
       <form class="standby-form" onSubmit={(e) => void submit(e)}>
         <p class="setting-text">
-          Щоб зробити резервним цей spikehog: на основному створіть токен з доступом «Резервний сервер» (нижче, у
-          «Доступ для AI-асистентів») і вставте його сюди. Цей сервер копіюватиме правила, пристрої й налаштування DNS
-          кожні 5 хвилин, а свої замінить ними.
+          {t('standbyCard.how')}
         </p>
         <div class="field">
           <label class="field-label" for="standby-address">
-            Адреса основного spikehog
+            {t('standbyCard.address')}
           </label>
           <div class="input">
             <input
@@ -120,11 +116,11 @@ function PairForm({ view, onPaired }: PairFormProps) {
               }}
             />
           </div>
-          <p class="field-hint">IP-адреса або локальне ім’я; порт HTTPS, якщо не 8443: 192.168.0.42:8443.</p>
+          <p class="field-hint">{t('standbyCard.addressHint')}</p>
         </div>
         <div class="field">
           <label class="field-label" for="standby-token">
-            Токен
+            {t('standbyCard.token')}
           </label>
           <div class="input">
             <input
@@ -143,7 +139,7 @@ function PairForm({ view, onPaired }: PairFormProps) {
         {problem !== null && <Alert tone="error">{problem}</Alert>}
         <div class="update-actions">
           <button type="submit" class="button button-primary" disabled={busy}>
-            {busy ? 'Підключаємо…' : 'Зробити резервним'}
+            {busy ? t('standbyCard.pairing') : t('standbyCard.pair')}
           </button>
         </div>
       </form>
@@ -162,7 +158,7 @@ function Paired({ primary, onChanged }: PairedProps) {
     setBusy(true);
     try {
       await syncStandbyNow();
-      showToast({ tone: 'success', text: 'Синхронізовано.' });
+      showToast({ tone: 'success', text: t('standbyCard.synced') });
     } catch (err) {
       showToast({ tone: 'error', text: err instanceof ApiError ? codeText(err.code) : errorText(err) });
     } finally {
@@ -175,7 +171,7 @@ function Paired({ primary, onChanged }: PairedProps) {
     setBusy(true);
     try {
       await unpairStandby();
-      showToast({ tone: 'success', text: 'Цей spikehog знову самостійний.' });
+      showToast({ tone: 'success', text: t('standbyCard.alone') });
       await onChanged();
     } catch (err) {
       showToast({ tone: 'error', text: errorText(err) });
@@ -189,24 +185,23 @@ function Paired({ primary, onChanged }: PairedProps) {
     <>
       <div class="setting-row">
         <div>
-          <p class="setting-title">Копіює з {primary.address}</p>
+          <p class="setting-title">{t('standbyCard.copies', { address: primary.address })}</p>
           <p class="setting-text">
-            {primary.lastSync === null ? 'Ще не синхронізувався' : `Синхронізовано ${ago(primary.lastSync, now)}`}
-            {primary.release === null ? '' : ` · версія основного ${primary.release}`}
+            {primary.lastSync === null ? t('standbyCard.never') : t('standbyCard.syncedAgo', { ago: ago(primary.lastSync, now) })}
+            {primary.release === null ? '' : t('standbyCard.release', { release: primary.release })}
           </p>
         </div>
         <button type="button" class="button button-secondary" disabled={busy} onClick={() => void sync()}>
-          Синхронізувати зараз
+          {t('standbyCard.syncNow')}
         </button>
       </div>
       {primary.error !== null && <Alert tone="error">{codeText(primary.error)}</Alert>}
       {primary.clockSkewSec !== 0 && (
         <Alert tone="info">
-          Годинники серверів розходяться на {durationWords(Math.abs(primary.clockSkewSec))}. Розклади дитячих пристроїв
-          спрацюють на них у різний час — перевірте час на обох.
+          {t('standbyCard.skew', { duration: durationWords(Math.abs(primary.clockSkewSec)) })}
         </Alert>
       )}
-      <p class="setting-text">Відбиток сертифіката основного — має збігатися з показаним на ньому в Налаштуваннях → HTTPS:</p>
+      <p class="setting-text">{t('standbyCard.fingerprintHint')}</p>
       <code class="fingerprint">{primary.fingerprint}</code>
       <div class="update-actions">
         <button
@@ -217,21 +212,21 @@ function Paired({ primary, onChanged }: PairedProps) {
             setUnpairing(true);
           }}
         >
-          Від’єднати
+          {t('standbyCard.unpair')}
         </button>
       </div>
       {unpairing && (
         <ConfirmDialog
           icon={<Unplug size={20} />}
-          title="Від’єднати від основного?"
-          confirmLabel="Від’єднати"
+          title={t('standbyCard.unpairConfirm')}
+          confirmLabel={t('standbyCard.unpair')}
           busy={busy}
           onConfirm={() => void unpair()}
           onCancel={() => {
             setUnpairing(false);
           }}
         >
-          Цей spikehog стане самостійним: скопійовані правила й налаштування залишаться, але далі не оновлюватимуться.
+          {t('standbyCard.unpairText')}
         </ConfirmDialog>
       )}
     </>

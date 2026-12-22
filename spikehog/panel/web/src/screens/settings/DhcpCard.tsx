@@ -5,6 +5,8 @@ import { useState } from 'preact/hooks';
 import { ApiError } from '../../api/client';
 import { getDhcp, probeDhcp, setDhcp } from '../../api/dhcp';
 import type { DhcpInfo, DhcpProbe, DhcpSettings } from '../../api/dhcp';
+import { t, tRich } from '../../i18n';
+import type { Key } from '../../i18n';
 import { num } from '../../lib/format';
 import { useCommands } from '../../lib/platform';
 import { useLoad } from '../../lib/useLoad';
@@ -20,29 +22,37 @@ const defaultLeaseHours = 12;
 const maxLeaseHours = 168;
 
 // spikehog-dhcp's reasons for not serving, and for a check that could not run (dhcpconf)
-const problems: Readonly<Record<string, string>> = {
-  interface_missing: 'Мережевий інтерфейс зник або змінив адресу. Перевірте налаштування нижче.',
-  port_busy: 'Порт DHCP (67) зайнятий іншою програмою на цьому сервері.',
-  permission: 'Службі DHCP бракує дозволу слухати порт 67. Перевстановіть spikehog.',
-  bad_config: 'Збережені налаштування DHCP пошкоджені. Збережіть їх знову.',
-  socket: 'Мережа сервера відмовила службі DHCP. Вона спробує знову.',
+const problems: Readonly<Record<string, Key>> = {
+  interface_missing: 'dhcp.interfaceMissing',
+  port_busy: 'dhcp.portBusy',
+  permission: 'dhcp.permission',
+  bad_config: 'dhcp.badConfig',
+  socket: 'dhcp.socket',
 };
 
 function problemText(code: string): string {
-  return problems[code] ?? 'Служба DHCP не змогла запуститись.';
+  const key = problems[code];
+
+  return key === undefined ? t('dhcp.failed') : t(key);
 }
 
 // what each setting must be, for a field the panel refused
-const fieldHints: Readonly<Record<string, string>> = {
-  interface: 'Немає такого мережевого інтерфейсу.',
-  subnet: 'Мережа у вигляді 192.168.0.0/24, від /16 до /30.',
-  serverIp: 'Адреса цього сервера в мережі, поза діапазоном.',
-  router: 'Адреса роутера в мережі: не цей сервер і не з діапазону.',
-  rangeStart: 'Діапазон у межах мережі, від меншої адреси до більшої.',
-  rangeEnd: 'Діапазон у межах мережі, від меншої адреси до більшої.',
-  leaseSeconds: `Від 1 до ${String(maxLeaseHours)} годин.`,
-  reservations: 'Постійна адреса якогось пристрою не з цієї мережі. Приберіть її в картці пристрою.',
+const fieldHints: Readonly<Record<string, Key>> = {
+  interface: 'dhcp.hintInterface',
+  subnet: 'dhcp.hintSubnet',
+  serverIp: 'dhcp.hintServerIp',
+  router: 'dhcp.hintRouter',
+  rangeStart: 'dhcp.hintRange',
+  rangeEnd: 'dhcp.hintRange',
+  leaseSeconds: 'dhcp.hintLease',
+  reservations: 'dhcp.hintReservations',
 };
+
+function fieldText(field: string): string {
+  const key = fieldHints[field];
+
+  return key === undefined ? t('dhcp.checkSettings') : t(key, { max: maxLeaseHours });
+}
 
 type Mode = { kind: 'view' } | { kind: 'check' } | { kind: 'form'; override: boolean };
 
@@ -98,7 +108,7 @@ export function DhcpCard() {
   return (
     <section class="card panel-card" aria-labelledby="dhcp-title">
       <div class="card-head">
-        <h2 id="dhcp-title">DHCP-сервер</h2>
+        <h2 id="dhcp-title">{t('dhcp.title')}</h2>
       </div>
       {body}
     </section>
@@ -126,12 +136,11 @@ function DhcpState({ info, onSetUp, onEdit, onSaved }: StateProps) {
     return (
       <>
         <p class="setting-text">
-          Якщо роутер не дає вказати spikehog як DNS-сервер, spikehog може сам роздавати адреси в мережі замість
-          роутера. Тоді кожен пристрій отримує його як DNS автоматично, а в списку пристроїв з’являються їхні імена.
+          {t('dhcp.intro')}
         </p>
         <div class="update-actions">
           <button type="button" class="button button-primary button-small" onClick={onSetUp}>
-            Налаштувати DHCP
+            {t('dhcp.setUp')}
           </button>
         </div>
       </>
@@ -143,7 +152,7 @@ function DhcpState({ info, onSetUp, onEdit, onSaved }: StateProps) {
     try {
       onSaved(await setDhcp({ ...cfg, enabled: false }));
       setConfirming(false);
-      showToast({ tone: 'success', text: 'DHCP-сервер spikehog вимкнено.' });
+      showToast({ tone: 'success', text: t('dhcp.off') });
     } catch (err) {
       showToast({ tone: 'error', text: errorText(err) });
     } finally {
@@ -156,8 +165,7 @@ function DhcpState({ info, onSetUp, onEdit, onSaved }: StateProps) {
   if (!info.running) {
     state = (
       <Alert tone="error">
-        Служба DHCP не відповідає. Пристрої з адресою працюють до кінця оренди; перезапустіть spikehog:{' '}
-        <code>{commands.restart}</code>
+        {tRich('dhcp.notRunning', { command: <code>{commands.restart}</code> })}
       </Alert>
     );
   } else if (st !== null && !st.serving) {
@@ -165,8 +173,7 @@ function DhcpState({ info, onSetUp, onEdit, onSaved }: StateProps) {
   } else {
     state = (
       <p class="setting-text" role="status">
-        Роздає адреси {cfg.rangeStart} – {cfg.rangeEnd} на {hours(cfg.leaseSeconds)} год. Пристроїв з адресою зараз:{' '}
-        {num(info.leases)}.
+        {t('dhcp.serving', { from: cfg.rangeStart, to: cfg.rangeEnd, hours: hours(cfg.leaseSeconds), leases: num(info.leases) })}
       </p>
     );
   }
@@ -175,14 +182,13 @@ function DhcpState({ info, onSetUp, onEdit, onSaved }: StateProps) {
     <>
       {st?.conflict != null && (
         <Alert tone="error">
-          У мережі відповідає ще один DHCP-сервер ({st.conflict.server}). Два сервери роздають адреси, що конфліктують:
-          вимкніть DHCP на роутері.
+          {t('dhcp.conflict', { server: st.conflict.server })}
         </Alert>
       )}
       {state}
       <div class="update-actions">
         <button type="button" class="button button-secondary button-small" onClick={onEdit}>
-          Змінити
+          {t('dhcp.change')}
         </button>
         <button
           type="button"
@@ -191,23 +197,21 @@ function DhcpState({ info, onSetUp, onEdit, onSaved }: StateProps) {
             setConfirming(true);
           }}
         >
-          Вимкнути
+          {t('dhcp.turnOff')}
         </button>
       </div>
       {confirming && (
         <ConfirmDialog
           icon={<Power size={20} />}
-          title="Вимкнути DHCP-сервер spikehog?"
-          confirmLabel="Вимкнути"
+          title={t('dhcp.offConfirm')}
+          confirmLabel={t('dhcp.turnOff')}
           busy={busy}
           onConfirm={() => void turnOff()}
           onCancel={() => {
             setConfirming(false);
           }}
         >
-          Спершу ввімкніть DHCP на роутері (розділ LAN або DHCP Server) і вкажіть там адресу {cfg.serverIp} як DNS-сервер,
-          якщо роутер це дозволяє. Інакше нові пристрої не отримають адресу, а решта втратить її протягом{' '}
-          {hours(cfg.leaseSeconds)} год.
+          {t('dhcp.offText', { server: cfg.serverIp, hours: hours(cfg.leaseSeconds) })}
         </ConfirmDialog>
       )}
     </>
@@ -242,7 +246,7 @@ function DhcpCheck({ info, onClear, onCancel }: CheckProps) {
     } catch (err) {
       setFailure(
         err instanceof ApiError && err.code === 'dhcp_not_running'
-          ? 'Служба DHCP spikehog не відповіла. Перезапустіть spikehog і спробуйте ще раз.'
+          ? t('dhcp.noAnswer')
           : errorText(err),
       );
     } finally {
@@ -253,10 +257,10 @@ function DhcpCheck({ info, onClear, onCancel }: CheckProps) {
   if (iface === '') {
     return (
       <>
-        <Alert tone="error">Не вдалося визначити мережу сервера: немає маршруту за замовчуванням.</Alert>
+        <Alert tone="error">{t('dhcp.noRoute')}</Alert>
         <div class="update-actions">
           <button type="button" class="button button-secondary button-small" onClick={onCancel}>
-            Назад
+            {t('dhcp.back')}
           </button>
         </div>
       </>
@@ -266,30 +270,28 @@ function DhcpCheck({ info, onClear, onCancel }: CheckProps) {
   return (
     <>
       <p class="setting-text">
-        Спершу вимкніть DHCP у налаштуваннях роутера (розділ LAN або DHCP Server). Потім перевірте мережу: два DHCP-сервери
-        роздають адреси, що конфліктують, і пристрої втрачають інтернет.
+        {t('dhcp.routerFirst')}
       </p>
       {probe !== null && probe.servers.length > 0 && (
         <Alert tone="error">
-          У мережі вже працює DHCP-сервер ({probe.servers.join(', ')}) — найпевніше, роутер. Вимкніть на ньому DHCP і
-          перевірте ще раз.
+          {t('dhcp.found', { servers: probe.servers.join(', ') })}
         </Alert>
       )}
       {probe !== null && probe.servers.length === 0 && probe.error !== null && (
         <>
-          <Alert tone="info">Перевірка не вдалася: {problemText(probe.error)}</Alert>
+          <Alert tone="info">{t('dhcp.checkFailed', { reason: problemText(probe.error) })}</Alert>
           <SettingRow
-            title="DHCP на роутері вимкнено"
-            text="Продовжити без перевірки. Якщо DHCP на роутері ще працює, пристрої втратять інтернет."
+            title={t('dhcp.routerOff')}
+            text={t('dhcp.routerOffText')}
           >
-            <Toggle label="DHCP на роутері вимкнено" on={override} disabled={busy} onChange={setOverride} />
+            <Toggle label={t('dhcp.routerOff')} on={override} disabled={busy} onChange={setOverride} />
           </SettingRow>
         </>
       )}
       {failure !== null && <Alert tone="error">{failure}</Alert>}
       <div class="update-actions">
         <button type="button" class="button button-primary button-small" disabled={busy} onClick={() => void check()}>
-          {busy ? 'Перевіряю мережу…' : probe === null ? 'Перевірити мережу' : 'Перевірити ще раз'}
+          {busy ? t('dhcp.checking') : probe === null ? t('dhcp.check') : t('dhcp.recheck')}
         </button>
         {override && (
           <button
@@ -300,11 +302,11 @@ function DhcpCheck({ info, onClear, onCancel }: CheckProps) {
               onClear(true);
             }}
           >
-            Продовжити
+            {t('dhcp.continue')}
           </button>
         )}
         <button type="button" class="button button-secondary button-small" disabled={busy} onClick={onCancel}>
-          Скасувати
+          {t('dhcp.cancel')}
         </button>
       </div>
     </>
@@ -321,12 +323,12 @@ type FormProps = {
 
 type TextField = 'serverIp' | 'subnet' | 'router' | 'rangeStart' | 'rangeEnd';
 
-const textFields: readonly { readonly key: TextField; readonly label: string }[] = [
-  { key: 'subnet', label: 'Мережа' },
-  { key: 'router', label: 'Роутер (шлюз)' },
-  { key: 'serverIp', label: 'Адреса spikehog (DNS)' },
-  { key: 'rangeStart', label: 'Діапазон: від' },
-  { key: 'rangeEnd', label: 'Діапазон: до' },
+const textFields: readonly { readonly key: TextField; readonly label: Key }[] = [
+  { key: 'subnet', label: 'dhcp.subnet' },
+  { key: 'router', label: 'dhcp.router' },
+  { key: 'serverIp', label: 'dhcp.serverIp' },
+  { key: 'rangeStart', label: 'dhcp.rangeStart' },
+  { key: 'rangeEnd', label: 'dhcp.rangeEnd' },
 ];
 
 const empty: DhcpSettings = {
@@ -360,12 +362,12 @@ function DhcpForm({ info, override, onSaved, onRecheck, onCancel }: FormProps) {
     setBusy(true);
     try {
       onSaved(await setDhcp({ ...values, enabled: true, leaseSeconds: h * hourSec }, override));
-      showToast({ tone: 'success', text: enabling ? 'DHCP-сервер spikehog увімкнено.' : 'Налаштування DHCP збережено.' });
+      showToast({ tone: 'success', text: enabling ? t('dhcp.on') : t('dhcp.saved') });
     } catch (err) {
       if (err instanceof ApiError && err.code === 'bad_dhcp' && typeof err.body.field === 'string') {
         setBad(err.body.field);
       } else if (err instanceof ApiError && ['dhcp_other_server', 'dhcp_probe_needed', 'dhcp_probe_failed'].includes(err.code)) {
-        showToast({ tone: 'error', text: 'Перевірте мережу ще раз перед увімкненням.' });
+        showToast({ tone: 'error', text: t('dhcp.recheckFirst') });
         onRecheck();
       } else {
         showToast({ tone: 'error', text: errorText(err) });
@@ -378,14 +380,13 @@ function DhcpForm({ info, override, onSaved, onRecheck, onCancel }: FormProps) {
   return (
     <form class="token-form" onSubmit={(e) => void submit(e)} noValidate>
       <p class="setting-text">
-        Значення взято з поточної мережі (інтерфейс {values.interface}). Діапазон не повинен перетинатися з адресами, які
-        ви задали пристроям вручну.
+        {t('dhcp.formIntro', { iface: values.interface })}
       </p>
       <div class="dhcp-fields">
         {textFields.map(({ key, label }) => (
           <div class="field" key={key}>
             <label class="field-label" for={`dhcp-${key}`}>
-              {label}
+              {t(label)}
             </label>
             <div class={bad === key ? 'input input-invalid' : 'input'}>
               <input
@@ -406,7 +407,7 @@ function DhcpForm({ info, override, onSaved, onRecheck, onCancel }: FormProps) {
         ))}
         <div class="field">
           <label class="field-label" for="dhcp-lease">
-            Оренда, годин
+            {t('dhcp.lease')}
           </label>
           <div class={bad === 'leaseSeconds' ? 'input input-invalid' : 'input'}>
             <input
@@ -422,13 +423,13 @@ function DhcpForm({ info, override, onSaved, onRecheck, onCancel }: FormProps) {
           </div>
         </div>
       </div>
-      {bad !== null && <Alert tone="error">{fieldHints[bad] ?? 'Перевірте налаштування.'}</Alert>}
+      {bad !== null && <Alert tone="error">{fieldText(bad)}</Alert>}
       <div class="update-actions">
         <button type="submit" class="button button-primary button-small" disabled={busy}>
-          {enabling ? 'Увімкнути DHCP' : 'Зберегти'}
+          {enabling ? t('dhcp.enable') : t('dhcp.save')}
         </button>
         <button type="button" class="button button-secondary button-small" disabled={busy} onClick={onCancel}>
-          Скасувати
+          {t('dhcp.cancel')}
         </button>
       </div>
     </form>

@@ -12,10 +12,11 @@ import { changePassword, getSession } from '../../api/session';
 import { changeSettings, getSettings, maxCustomServers } from '../../api/settings';
 import type { ApplyState, Provider, Settings as SettingsData, SettingsChange } from '../../api/settings';
 import { getSystem } from '../../api/system';
+import { t, tRich } from '../../i18n';
+import type { Key } from '../../i18n';
 import { fileSize, num } from '../../lib/format';
 import { lengthProblem } from '../../lib/password';
 import { useCommands } from '../../lib/platform';
-import { plural } from '../../lib/plural';
 import { navigate } from '../../lib/router';
 import { useLoad } from '../../lib/useLoad';
 import { AddressBox } from '../../ui/AddressBox';
@@ -43,23 +44,23 @@ const applyPollMs = 1500;
 
 const hour = 3600;
 
-const providerChoices: readonly { readonly value: Provider; readonly title: string; readonly text: string }[] = [
-  { value: 'secure', title: 'Quad9 + Cloudflare Security', text: 'Додатково блокують шкідливі домени на своєму боці' },
-  { value: 'cloudflare', title: 'Cloudflare', text: 'Найшвидший, без фільтрації' },
-  { value: 'google', title: 'Google Public DNS', text: 'Без фільтрації' },
-  { value: 'custom', title: 'Свій сервер', text: 'Адреса DoH, DoT або звичайного DNS' },
+const providerChoices: readonly { readonly value: Provider; readonly title: Key; readonly text: Key }[] = [
+  { value: 'secure', title: 'settings.secure', text: 'settings.secureText' },
+  { value: 'cloudflare', title: 'settings.cloudflare', text: 'settings.cloudflareText' },
+  { value: 'google', title: 'settings.google', text: 'settings.googleText' },
+  { value: 'custom', title: 'settings.custom', text: 'settings.customText' },
 ];
 
-const settingsProblems: Partial<Record<ErrorCode, string>> = {
-  bad_upstream:
-    'Не вдалося прочитати адресу сервера. Приклади: 1.1.1.1, https://dns.example/dns-query, tcp-tls:dns.example:853.',
-  bad_settings: 'DNS-сервер не зможе працювати з такими налаштуваннями.',
-  bad_local_name:
-    'Ім’я не підходить: потрібна адреса з домашньої мережі (192.168.x.x, 10.x.x.x, 172.16–31.x.x, fd…) і ім’я з латинських літер, цифр і дефісів.',
+const settingsProblems: Partial<Record<ErrorCode, Key>> = {
+  bad_upstream: 'settings.badUpstream',
+  bad_settings: 'settings.badSettings',
+  bad_local_name: 'settings.badLocalName',
 };
 
 function settingsErrorText(err: unknown): string {
-  return (err instanceof ApiError ? settingsProblems[err.code] : undefined) ?? errorText(err);
+  const key = err instanceof ApiError ? settingsProblems[err.code] : undefined;
+
+  return key === undefined ? errorText(err) : t(key);
 }
 
 export function Settings() {
@@ -73,7 +74,7 @@ export function Settings() {
   useEffect(() => {
     setPending(apply === 'pending');
     if (lastApply.current === 'pending' && apply === 'applied') {
-      showToast({ tone: 'success', text: 'Налаштування застосовано' });
+      showToast({ tone: 'success', text: t('settings.applied') });
     }
     lastApply.current = apply;
   }, [apply]);
@@ -119,7 +120,7 @@ export function Settings() {
 
   return (
     <>
-      <PageHeader title="Налаштування" subtitle="DNS-сервер, блокування, журнал, сповіщення, доступ до панелі й AI-асистенти" />
+      <PageHeader title={t('settings.title')} subtitle={t('settings.subtitle')} />
       {apply !== null && <ApplyNotice state={apply} />}
       {/* a restore changes what every card shows: a new key loads them all again */}
       <div class="settings-grid" key={generation}>
@@ -164,22 +165,19 @@ function ApplyNotice({ state }: { readonly state: ApplyState }) {
     case 'pending':
       return (
         <div class="apply-notice" role="status">
-          <Alert tone="info">Застосовуємо: DNS-сервер перезапускається — кілька секунд пристрої можуть чекати на відповідь.</Alert>
+          <Alert tone="info">{t('settings.applying')}</Alert>
         </div>
       );
     case 'rejected':
       return (
         <div class="apply-notice">
-          <Alert tone="error">
-            DNS-сервер не запустився з цими налаштуваннями, тому працює з налаштуваннями з config.yml. Змініть налаштування,
-            щоб спробувати ще раз.
-          </Alert>
+          <Alert tone="error">{t('settings.failed')}</Alert>
         </div>
       );
     case 'unsupported':
       return (
         <div class="apply-notice">
-          <Alert tone="info">Налаштування збережуться, але застосуються лише після перезапуску spikehog: <code>{commands.restart}</code></Alert>
+          <Alert tone="info">{tRich('settings.restartNeeded', { command: <code>{commands.restart}</code> })}</Alert>
         </div>
       );
   }
@@ -221,8 +219,8 @@ function ProviderCard({ settings, busy, save }: CardProps) {
     <section class="card panel-card" aria-labelledby="provider-title">
       <div class="card-head">
         <div>
-          <h2 id="provider-title">DNS-провайдер</h2>
-          <p>Куди spikehog пересилає дозволені запити. Усі варіанти, крім свого сервера, — зашифровані (DNS over HTTPS).</p>
+          <h2 id="provider-title">{t('settings.provider')}</h2>
+          <p>{t('settings.providerText')}</p>
         </div>
       </div>
       <div class="choice-list" role="radiogroup" aria-labelledby="provider-title">
@@ -240,10 +238,10 @@ function ProviderCard({ settings, busy, save }: CardProps) {
             />
             <span>
               <span class="choice-title">
-                {c.title}
-                {c.value === 'secure' && <Badge tone="brand">Рекомендовано</Badge>}
+                {t(c.title)}
+                {c.value === 'secure' && <Badge tone="brand">{t('settings.recommended')}</Badge>}
               </span>
-              <span class="choice-text">{c.text}</span>
+              <span class="choice-text">{t(c.text)}</span>
             </span>
           </label>
         ))}
@@ -251,7 +249,7 @@ function ProviderCard({ settings, busy, save }: CardProps) {
       {chosen === 'custom' && (
         <form class="custom-servers" onSubmit={(e) => void saveServers(e)}>
           <label class="field-label" for="custom-servers">
-            Адреси серверів — по одній на рядок, до {maxCustomServers}
+            {t('settings.servers', { max: maxCustomServers })}
           </label>
           <textarea
             id="custom-servers"
@@ -264,11 +262,9 @@ function ProviderCard({ settings, busy, save }: CardProps) {
               setServers(e.currentTarget.value);
             }}
           />
-          <p class="setting-text">
-            Без шифрування (просто IP-адреса) провайдер і ваш інтернет-оператор бачать, які сайти ви відкриваєте.
-          </p>
+          <p class="setting-text">{t('settings.plainWarning')}</p>
           <button type="submit" class="button button-primary" disabled={busy || servers.trim() === ''}>
-            Зберегти сервери
+            {t('settings.saveServers')}
           </button>
         </form>
       )}
@@ -280,11 +276,11 @@ function BlockingCard({ settings, busy, save }: CardProps) {
   return (
     <section class="card panel-card" aria-labelledby="blocking-title">
       <div class="card-head">
-        <h2 id="blocking-title">Блокування</h2>
+        <h2 id="blocking-title">{t('settings.blocking')}</h2>
       </div>
-      <SettingRow title="Відповідь на заблокований запит" text="0.0.0.0 — сайт одразу бачить «немає з’єднання». NXDOMAIN — «домен не існує».">
+      <SettingRow title={t('settings.blockAnswer')} text={t('settings.blockAnswerText')}>
         <Segmented
-          label="Відповідь на заблокований запит"
+          label={t('settings.blockAnswer')}
           value={settings.blockType}
           options={[
             { value: 'zeroIp', label: '0.0.0.0' },
@@ -297,14 +293,14 @@ function BlockingCard({ settings, busy, save }: CardProps) {
           }}
         />
       </SettingRow>
-      <SettingRow title="Оновлювати списки" text="Нові рекламні й фішингові домени з’являються щодня.">
+      <SettingRow title={t('settings.refresh')} text={t('settings.refreshText')}>
         <Segmented
-          label="Оновлювати списки"
+          label={t('settings.refresh')}
           value={String(settings.refreshPeriodSec)}
           options={[
-            { value: String(6 * hour), label: 'Кожні 6 год' },
-            { value: String(24 * hour), label: 'Щодня' },
-            { value: String(7 * 24 * hour), label: 'Щотижня' },
+            { value: String(6 * hour), label: t('settings.every6h') },
+            { value: String(24 * hour), label: t('settings.daily') },
+            { value: String(7 * 24 * hour), label: t('settings.weekly') },
           ]}
           onChange={(v) => {
             if (!busy && Number(v) !== settings.refreshPeriodSec) {
@@ -313,17 +309,17 @@ function BlockingCard({ settings, busy, save }: CardProps) {
           }}
         />
       </SettingRow>
-      <SettingRow title="Захист від DNS rebinding" text="Не дає сайтам з інтернету звертатися до пристроїв у вашій мережі.">
+      <SettingRow title={t('settings.rebinding')} text={t('settings.rebindingText')}>
         <Toggle
-          label="Захист від DNS rebinding"
+          label={t('settings.rebinding')}
           on={settings.rebinding}
           disabled={busy}
           onChange={(on) => void save({ rebinding: on })}
         />
       </SettingRow>
-      <SettingRow title="Попереднє завантаження кешу" text="Популярні сайти відкриваються швидше. Трохи більше запитів до провайдера.">
+      <SettingRow title={t('settings.prefetch')} text={t('settings.prefetchText')}>
         <Toggle
-          label="Попереднє завантаження кешу"
+          label={t('settings.prefetch')}
           on={settings.prefetching}
           disabled={busy}
           onChange={(on) => void save({ prefetching: on })}
@@ -337,23 +333,20 @@ function BlockingCard({ settings, busy, save }: CardProps) {
 
 function BypassRow({ settings, busy, save }: CardProps) {
   const text = settings.bypassAvailable
-    ? 'Не дає пристроям ходити повз spikehog через зашифрований DNS (DoH, DoT). На дитячих пристроях — завжди. Може зламати робочий VPN.'
-    : 'У вашому config.yml немає списку doh. Його додає повторний запуск інсталятора.';
+    ? t('settings.bypassText')
+    : t('settings.bypassMissing');
 
   return (
     <>
-      <SettingRow title="Блокувати обхід DNS для всіх" text={text}>
+      <SettingRow title={t('settings.bypass')} text={text}>
         <Toggle
-          label="Блокувати обхід DNS для всіх"
+          label={t('settings.bypass')}
           on={settings.blockBypass}
           disabled={busy || (!settings.bypassAvailable && !settings.blockBypass)}
           onChange={(on) => void save({ blockBypass: on })}
         />
       </SettingRow>
-      <p class="setting-text">
-        Пристрій із DNS-сервером, прописаним вручну (наприклад, 8.8.8.8), DNS не зупинить. Це робить роутер: правило, що
-        блокує вихідні з’єднання на порти 53 і 853 для всіх, крім spikehog.
-      </p>
+      <p class="setting-text">{t('settings.bypassRouter')}</p>
     </>
   );
 }
@@ -361,18 +354,18 @@ function BypassRow({ settings, busy, save }: CardProps) {
 function NRDRow({ settings, busy, save }: CardProps) {
   const text =
     settings.nrd === 'custom'
-      ? 'Список нових доменів задано у вашому config.yml.'
-      : 'Фішинг і шкідливе ПЗ часто живуть на доменах, зареєстрованих кілька днів тому. «Підозрілі» — лише схожі на згенеровані імена, легкий список. «Усі» — кожен домен за тиждень: ловить більше, але +40–70 МБ пам’яті й іноді блокує новий справжній сайт.';
+      ? t('settings.nrdCustom')
+      : t('settings.nrdText');
 
   return (
-    <SettingRow title="Блокувати нові домени" text={text}>
+    <SettingRow title={t('settings.nrd')} text={text}>
       <Segmented
-        label="Блокувати нові домени"
+        label={t('settings.nrd')}
         value={settings.nrd}
         options={[
-          { value: 'off', label: 'Ні' },
-          { value: 'generated', label: 'Підозрілі' },
-          { value: 'all', label: 'Усі' },
+          { value: 'off', label: t('settings.nrdOff') },
+          { value: 'generated', label: t('settings.nrdGenerated') },
+          { value: 'all', label: t('settings.nrdAll') },
         ]}
         onChange={(v) => {
           if (!busy && v !== 'custom' && v !== settings.nrd) {
@@ -389,18 +382,18 @@ function JournalCard({ settings, busy, save, onCleared }: CardProps & { readonly
     <section class="card panel-card" aria-labelledby="journal-title">
       <div class="card-head">
         <div>
-          <h2 id="journal-title">Журнал і статистика</h2>
-          <p>Зберігається лише на цьому пристрої</p>
+          <h2 id="journal-title">{t('settings.journal')}</h2>
+          <p>{t('settings.journalText')}</p>
         </div>
       </div>
-      <SettingRow title="Зберігати журнал" text={`Зараз ${fileSize(settings.logBytes)} на диску`}>
+      <SettingRow title={t('settings.keep')} text={t('settings.keepText', { size: fileSize(settings.logBytes) })}>
         <Segmented
-          label="Зберігати журнал"
+          label={t('settings.keep')}
           value={String(settings.logRetentionDays)}
           options={[
-            { value: '1', label: '1 день' },
-            { value: '7', label: '7 днів' },
-            { value: '30', label: '30 днів' },
+            { value: '1', label: t('settings.day1') },
+            { value: '7', label: t('settings.days7') },
+            { value: '30', label: t('settings.days30') },
           ]}
           onChange={(v) => {
             if (!busy && Number(v) !== settings.logRetentionDays) {
@@ -424,7 +417,7 @@ function ClearJournalRow({ settings, onCleared }: { readonly settings: SettingsD
     setBusy(true);
     try {
       const n = await clearQueries();
-      showToast({ tone: 'success', text: `Журнал очищено: видалено ${num(n)} ${plural(n, 'запис', 'записи', 'записів')}` });
+      showToast({ tone: 'success', text: t('settings.cleared', { count: n, n: num(n) }) });
       setAsking(false);
       onCleared();
     } catch (err) {
@@ -435,7 +428,7 @@ function ClearJournalRow({ settings, onCleared }: { readonly settings: SettingsD
   };
 
   return (
-    <SettingRow title="Очистити журнал" text="Видалити всі записи. Активність пристроїв обнулиться.">
+    <SettingRow title={t('settings.clear')} text={t('settings.clearText')}>
       <button
         type="button"
         class="button button-danger button-small"
@@ -444,13 +437,13 @@ function ClearJournalRow({ settings, onCleared }: { readonly settings: SettingsD
         }}
       >
         <Trash2 size={14} aria-hidden="true" />
-        Очистити
+        {t('settings.clearButton')}
       </button>
       {asking && (
         <ConfirmDialog
           icon={<Trash2 size={20} />}
-          title="Очистити журнал?"
-          confirmLabel="Очистити журнал"
+          title={t('settings.clearConfirm')}
+          confirmLabel={t('settings.clear')}
           busy={busy}
           onConfirm={() => void clear()}
           onCancel={() => {
@@ -458,9 +451,9 @@ function ClearJournalRow({ settings, onCleared }: { readonly settings: SettingsD
           }}
         >
           {days > 0
-            ? `Буде видалено всі записи за ${String(days)} ${plural(days, 'день', 'дні', 'днів')} (${fileSize(settings.logBytes)}).`
-            : `Буде видалено всі записи (${fileSize(settings.logBytes)}).`}{' '}
-          Загальна статистика на огляді не зміниться. Цю дію не можна скасувати.
+            ? t('settings.clearDays', { count: days, size: fileSize(settings.logBytes) })
+            : t('settings.clearAll', { size: fileSize(settings.logBytes) })}{' '}
+          {t('settings.clearNote')}
         </ConfirmDialog>
       )}
     </SettingRow>
@@ -483,9 +476,9 @@ function HideAddressesRow() {
   };
 
   return (
-    <SettingRow title="Приховувати адреси пристроїв" text="У журналі показувати лише назву, без IP.">
+    <SettingRow title={t('settings.hide')} text={t('settings.hideText')}>
       <Toggle
-        label="Приховувати адреси пристроїв"
+        label={t('settings.hide')}
         on={prefs.kind === 'ok' && prefs.data.hideAddresses}
         disabled={busy || prefs.kind !== 'ok'}
         onChange={(on) => void change(on)}
@@ -497,9 +490,9 @@ function HideAddressesRow() {
 function newPasswordText(problem: 'too_short' | 'too_long', min: number): string {
   switch (problem) {
     case 'too_short':
-      return `Новий пароль — щонайменше ${String(min)} символів.`;
+      return t('settings.tooShort', { min });
     case 'too_long':
-      return 'Новий пароль задовгий: до 72 байтів (близько 36 літер кирилицею).';
+      return t('settings.tooLong');
   }
 }
 
@@ -525,16 +518,14 @@ function PasswordCard() {
       await changePassword(current, next);
       setCurrent('');
       setNext('');
-      showToast({ tone: 'success', text: 'Пароль змінено. Інші сесії завершено.' });
+      showToast({ tone: 'success', text: t('settings.passwordChanged') });
     } catch (err) {
       if (err instanceof ApiError && err.code === 'wrong_password') {
         const left = optionalNumber(err.body, 'attemptsLeft') ?? 0;
-        setProblem(
-          `Поточний пароль неправильний. Ще ${String(left)} ${plural(left, 'спроба', 'спроби', 'спроб')} — потім зміну пароля й вхід буде заблоковано на 1 хвилину.`,
-        );
+        setProblem(t('settings.wrongCurrent', { count: left }));
       } else if (err instanceof ApiError && err.code === 'locked') {
         const sec = optionalNumber(err.body, 'retryAfterSec') ?? 60;
-        setProblem(`Забагато неправильних спроб. Спробуйте через ${String(sec)} с.`);
+        setProblem(t('settings.locked', { sec }));
       } else if (err instanceof ApiError && err.code === 'weak_password') {
         setProblem(newPasswordText('too_short', min));
       } else {
@@ -549,15 +540,15 @@ function PasswordCard() {
     <section class="card panel-card" aria-labelledby="password-title">
       <div class="card-head">
         <div>
-          <h2 id="password-title">Доступ до панелі</h2>
-          <p>Відкривається лише з вашої домашньої мережі</p>
+          <h2 id="password-title">{t('settings.access')}</h2>
+          <p>{t('settings.accessText')}</p>
         </div>
       </div>
       <form class="password-form" onSubmit={(e) => void submit(e)} noValidate>
         <div class="password-fields">
           <PasswordField
             id="current-password"
-            label="Поточний пароль"
+            label={t('settings.current')}
             value={current}
             onInput={(v) => {
               setCurrent(v);
@@ -567,7 +558,7 @@ function PasswordCard() {
           />
           <PasswordField
             id="next-password"
-            label="Новий пароль"
+            label={t('settings.new')}
             value={next}
             onInput={(v) => {
               setNext(v);
@@ -585,9 +576,9 @@ function PasswordCard() {
           </Alert>
         )}
         <div class="password-actions">
-          <p class="setting-text">Після зміни пароля інші сесії буде завершено.</p>
+          <p class="setting-text">{t('settings.sessionsEnd')}</p>
           <button type="submit" class="button button-secondary" disabled={busy || current === '' || next === ''}>
-            Змінити пароль
+            {t('settings.changePassword')}
           </button>
         </div>
       </form>
@@ -610,11 +601,11 @@ function SystemCard({ onRestored }: { readonly onRestored: () => void }) {
       body = (
         <>
           {system.data.dnsAddress !== null && (
-            <SettingRow title="Адреса DNS-сервера" text="Вкажіть її як основний DNS у роутері.">
-              <AddressBox label="Адреса DNS-сервера" address={system.data.dnsAddress} size="small" />
+            <SettingRow title={t('settings.dnsAddress')} text={t('settings.dnsAddressText')}>
+              <AddressBox label={t('settings.dnsAddress')} address={system.data.dnsAddress} size="small" />
             </SettingRow>
           )}
-          <SettingRow title={`Версія ${system.data.version}`} text={system.data.device ?? 'spikehog'}>
+          <SettingRow title={t('settings.version', { version: system.data.version })} text={system.data.device ?? 'spikehog'}>
             <button
               type="button"
               class="button button-secondary button-small"
@@ -623,7 +614,7 @@ function SystemCard({ onRestored }: { readonly onRestored: () => void }) {
               }}
             >
               <RouterIcon size={16} aria-hidden="true" />
-              Налаштувати роутер
+              {t('settings.router')}
             </button>
           </SettingRow>
         </>
@@ -634,7 +625,7 @@ function SystemCard({ onRestored }: { readonly onRestored: () => void }) {
   return (
     <section class="card panel-card" aria-labelledby="system-title">
       <div class="card-head">
-        <h2 id="system-title">Система</h2>
+        <h2 id="system-title">{t('settings.system')}</h2>
       </div>
       {body}
       <BackupRow onRestored={onRestored} />
@@ -644,26 +635,23 @@ function SystemCard({ onRestored }: { readonly onRestored: () => void }) {
 
 type PendingRestore = { readonly backup: unknown; readonly summary: BackupSummary };
 
-const tooLargeBackup = 'Файл завеликий для резервної копії spikehog.';
-
-const restoreProblems: Partial<Record<ErrorCode, string>> = {
-  bad_backup: 'Цей файл не вдалося відновити: він пошкоджений або зроблений новішою версією spikehog. Нічого не змінено.',
-  bad_settings: 'DNS-сервер не зможе працювати з налаштуваннями з цієї копії, тому нічого не змінено.',
-  bad_upstream: 'DNS-сервер не зможе працювати з налаштуваннями з цієї копії, тому нічого не змінено.',
-  too_large: tooLargeBackup,
+const restoreProblems: Partial<Record<ErrorCode, Key>> = {
+  bad_backup: 'backup.bad',
+  bad_settings: 'backup.badSettings',
+  bad_upstream: 'backup.badSettings',
+  too_large: 'backup.tooLarge',
 };
 
 function restoreErrorText(err: unknown): string {
-  return (err instanceof ApiError ? restoreProblems[err.code] : undefined) ?? errorText(err);
+  const key = err instanceof ApiError ? restoreProblems[err.code] : undefined;
+
+  return key === undefined ? errorText(err) : t(key);
 }
 
 function restoreText({ rules, devices }: BackupSummary): string {
-  const restored =
-    devices > 0
-      ? `назви й профілі ${num(devices)} ${plural(devices, 'пристрою', 'пристроїв', 'пристроїв')} і налаштування DNS-сервера — відновлено`
-      : 'налаштування DNS-сервера — відновлено';
-
-  return `Ваші правила буде замінено правилами з копії (${num(rules)}), ${restored}. Цю дію не можна скасувати.`;
+  return devices > 0
+    ? t('backup.restoreTextDevices', { count: devices, n: num(devices), rules: num(rules) })
+    : t('backup.restoreText', { rules: num(rules) });
 }
 
 function BackupRow({ onRestored }: { readonly onRestored: () => void }) {
@@ -673,7 +661,7 @@ function BackupRow({ onRestored }: { readonly onRestored: () => void }) {
 
   const pick = async (file: File) => {
     if (file.size > maxBackupBytes) {
-      showToast({ tone: 'error', text: tooLargeBackup });
+      showToast({ tone: 'error', text: t('backup.tooLarge') });
 
       return;
     }
@@ -687,7 +675,7 @@ function BackupRow({ onRestored }: { readonly onRestored: () => void }) {
 
     const summary = summarizeBackup(backup);
     if (summary === null) {
-      showToast({ tone: 'error', text: 'Це не резервна копія spikehog. Виберіть файл, збережений кнопкою «Експорт».' });
+      showToast({ tone: 'error', text: t('backup.notBackup') });
 
       return;
     }
@@ -699,11 +687,11 @@ function BackupRow({ onRestored }: { readonly onRestored: () => void }) {
     setBusy(true);
     try {
       const r = await restoreBackup(p.backup);
-      const what = `${num(r.rules)} ${plural(r.rules, 'правило', 'правила', 'правил')}, ${num(r.devices)} ${plural(r.devices, 'пристрій', 'пристрої', 'пристроїв')}`;
-      showToast({
-        tone: 'success',
-        text: r.settings ? `Відновлено з копії: ${what}. DNS-сервер перезапускається з налаштуваннями з копії.` : `Відновлено з копії: ${what}.`,
-      });
+      const what = {
+        rules: t('backup.rules', { count: r.rules, n: num(r.rules) }),
+        devices: t('backup.devices', { count: r.devices, n: num(r.devices) }),
+      };
+      showToast({ tone: 'success', text: t(r.settings ? 'backup.restoredSettings' : 'backup.restored', what) });
       setPending(null);
       onRestored();
     } catch (err) {
@@ -714,11 +702,11 @@ function BackupRow({ onRestored }: { readonly onRestored: () => void }) {
   };
 
   return (
-    <SettingRow title="Резервна копія" text="Власні правила, пристрої й налаштування в одному файлі. Пароль туди не входить.">
+    <SettingRow title={t('backup.title')} text={t('backup.text')}>
       <div class="setting-buttons">
         <a class="button button-secondary button-small" href={backupURL} download>
           <Download size={14} aria-hidden="true" />
-          Експорт
+          {t('backup.export')}
         </a>
         <button
           type="button"
@@ -728,7 +716,7 @@ function BackupRow({ onRestored }: { readonly onRestored: () => void }) {
           }}
         >
           <Upload size={14} aria-hidden="true" />
-          Імпорт
+          {t('backup.import')}
         </button>
         <input
           ref={input}
@@ -749,8 +737,8 @@ function BackupRow({ onRestored }: { readonly onRestored: () => void }) {
       {pending !== null && (
         <ConfirmDialog
           icon={<Upload size={20} />}
-          title="Відновити з копії?"
-          confirmLabel="Відновити"
+          title={t('backup.confirm')}
+          confirmLabel={t('backup.confirmLabel')}
           busy={busy}
           onConfirm={() => void restore(pending)}
           onCancel={() => {

@@ -5,6 +5,7 @@ import { useState } from 'preact/hooks';
 import { ApiError } from '../../api/client';
 import { addPasskey, getPasskeys, maxPasskeyName, maxPasskeys, removePasskey } from '../../api/passkeys';
 import type { Passkey } from '../../api/passkeys';
+import { t } from '../../i18n';
 import { ago, shortDate } from '../../lib/format';
 import { useLoad } from '../../lib/useLoad';
 import { isCancelled, passkeyBlock } from '../../lib/webauthn';
@@ -30,7 +31,7 @@ export function PasskeysCard() {
     setBusy(true);
     try {
       await removePasskey(pk.id);
-      showToast({ tone: 'success', text: `Passkey «${pk.name}» видалено` });
+      showToast({ tone: 'success', text: t('passkeys.removed', { name: pk.name }) });
     } catch (err) {
       if (!(err instanceof ApiError && err.code === 'passkey_not_found')) {
         showToast({ tone: 'error', text: errorText(err) });
@@ -57,7 +58,7 @@ export function PasskeysCard() {
         <>
           {block !== null && <Alert tone="info">{passkeyBlockText(block)}</Alert>}
           {state.data.items.length === 0 ? (
-            <p class="setting-text">Ще немає жодного passkey: вхід лише паролем.</p>
+            <p class="setting-text">{t('passkeys.none')}</p>
           ) : (
             <PasskeyList
               items={state.data.items}
@@ -79,7 +80,7 @@ export function PasskeysCard() {
       <div class="card-head">
         <div>
           <h2 id="passkeys-title">Passkey</h2>
-          <p>Вхід без пароля: Face ID, Touch ID, Windows Hello або ключ безпеки</p>
+          <p>{t('passkeys.text')}</p>
         </div>
         <button
           type="button"
@@ -90,19 +91,18 @@ export function PasskeysCard() {
           }}
         >
           <Plus size={16} aria-hidden="true" />
-          Додати
+          {t('passkeys.add')}
         </button>
       </div>
       {body}
       <p class="footnote">
-        Passkey працює лише на тій адресі, де його створено. Пароль лишається запасним входом; скидання пароля на
-        сервері видаляє всі passkey.
+        {t('passkeys.footnote')}
       </p>
       {adding && (
         <AddPasskeyDialog
           onAdded={(pk) => {
             setAdding(false);
-            showToast({ tone: 'success', text: `Passkey «${pk.name}» додано` });
+            showToast({ tone: 'success', text: t('passkeys.added', { name: pk.name }) });
             reload();
           }}
           onClose={() => {
@@ -113,15 +113,15 @@ export function PasskeysCard() {
       {removing !== null && (
         <ConfirmDialog
           icon={<Trash2 size={20} />}
-          title={`Видалити «${removing.name}»?`}
-          confirmLabel="Видалити"
+          title={t('passkeys.removeConfirm', { name: removing.name })}
+          confirmLabel={t('passkeys.remove')}
           busy={busy}
           onConfirm={() => void remove(removing)}
           onCancel={() => {
             setRemoving(null);
           }}
         >
-          З цим passkey більше не вийде увійти. Сам ключ на пристрої видаліть у його налаштуваннях паролів.
+          {t('passkeys.removeText')}
         </ConfirmDialog>
       )}
     </section>
@@ -137,19 +137,19 @@ function PasskeyList({ items, onRemove }: { readonly items: readonly Passkey[]; 
         <li key={pk.id} class="token-row">
           <div class="token-name">
             <p class="setting-title">{pk.name}</p>
-            <p class="setting-text">Створено {shortDate(pk.createdAt)}</p>
+            <p class="setting-text">{t('passkeys.created', { date: shortDate(pk.createdAt) })}</p>
           </div>
           <Badge tone="brand">{pk.host}</Badge>
-          <p class="token-used">{pk.lastUsedAt === null ? 'Ще не використовувався' : `Вхід ${ago(pk.lastUsedAt, now)}`}</p>
+          <p class="token-used">{pk.lastUsedAt === null ? t('passkeys.unused') : t('passkeys.used', { ago: ago(pk.lastUsedAt, now) })}</p>
           <button
             type="button"
             class="button button-danger button-small"
-            aria-label={`Видалити «${pk.name}»`}
+            aria-label={t('passkeys.removeName', { name: pk.name })}
             onClick={() => {
               onRemove(pk);
             }}
           >
-            Видалити
+            {t('passkeys.remove')}
           </button>
         </li>
       ))}
@@ -166,12 +166,12 @@ function AddPasskeyDialog({ onAdded, onClose }: { readonly onAdded: (pk: Passkey
   const submit = async (e: Event) => {
     e.preventDefault();
     if (name.trim() === '') {
-      setProblem('Дайте passkey назву, щоб потім знати, який видаляти.');
+      setProblem(t('passkeys.nameIt'));
 
       return;
     }
     if (password === '') {
-      setProblem('Введіть пароль до панелі.');
+      setProblem(t('passkeys.passwordNeeded'));
 
       return;
     }
@@ -181,7 +181,7 @@ function AddPasskeyDialog({ onAdded, onClose }: { readonly onAdded: (pk: Passkey
       onAdded(await addPasskey(password, name.trim()));
     } catch (err) {
       setPassword('');
-      setProblem(isCancelled(err) ? 'Створення passkey скасовано.' : passkeyErrorText(err));
+      setProblem(isCancelled(err) ? t('passkeys.cancelled') : passkeyErrorText(err));
     } finally {
       setBusy(false);
     }
@@ -191,15 +191,15 @@ function AddPasskeyDialog({ onAdded, onClose }: { readonly onAdded: (pk: Passkey
     <Dialog
       icon={<Fingerprint size={20} />}
       tone="brand"
-      title="Новий passkey"
-      text="Пароль потрібен ще раз: так ніхто не додасть свій passkey з чужої відкритої сесії."
+      title={t('passkeys.new')}
+      text={t('passkeys.newText')}
       busy={busy}
       onClose={onClose}
     >
       <form class="token-form" onSubmit={(e) => void submit(e)} noValidate>
         <div class="field">
           <label class="field-label" for="passkey-name">
-            Назва
+            {t('passkeys.name')}
           </label>
           <div class={problem === null ? 'input' : 'input input-invalid'}>
             <input
@@ -217,7 +217,7 @@ function AddPasskeyDialog({ onAdded, onClose }: { readonly onAdded: (pk: Passkey
         </div>
         <PasswordField
           id="passkey-password"
-          label="Пароль до панелі"
+          label={t('passkeys.password')}
           value={password}
           onInput={(v) => {
             setPassword(v);
@@ -234,10 +234,10 @@ function AddPasskeyDialog({ onAdded, onClose }: { readonly onAdded: (pk: Passkey
         )}
         <div class="dialog-actions">
           <button type="button" class="button button-secondary" disabled={busy} onClick={onClose}>
-            Скасувати
+            {t('passkeys.cancel')}
           </button>
           <button type="submit" class="button button-primary" disabled={busy}>
-            {busy ? 'Чекаємо на пристрій…' : 'Створити passkey'}
+            {busy ? t('passkeys.waiting') : t('passkeys.create')}
           </button>
         </div>
       </form>

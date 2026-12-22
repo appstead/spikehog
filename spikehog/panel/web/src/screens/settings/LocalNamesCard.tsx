@@ -3,6 +3,7 @@ import { useEffect, useState } from 'preact/hooks';
 
 import { localSuffixes, maxLocalNames } from '../../api/settings';
 import type { LocalName, LocalSuffix, Settings, SettingsChange } from '../../api/settings';
+import { t } from '../../i18n';
 import { Alert } from '../../ui/Alert';
 import { ConfirmDialog } from '../../ui/ConfirmDialog';
 import { Dialog } from '../../ui/Dialog';
@@ -37,8 +38,8 @@ export function LocalNamesCard({ settings, busy, save }: Props) {
     <section class="card panel-card" aria-labelledby="local-names-title">
       <div class="card-head">
         <div>
-          <h2 id="local-names-title">Локальні імена</h2>
-          <p>Імена для пристроїв домашньої мережі замість IP-адрес</p>
+          <h2 id="local-names-title">{t('names.title')}</h2>
+          <p>{t('names.text')}</p>
         </div>
         <button
           type="button"
@@ -49,12 +50,12 @@ export function LocalNamesCard({ settings, busy, save }: Props) {
           }}
         >
           <Plus size={16} aria-hidden="true" />
-          Додати
+          {t('names.add')}
         </button>
       </div>
-      <SettingRow title="Закінчення імен" text="Спільне для всіх імен. Жодне з них не існує в інтернеті.">
+      <SettingRow title={t('names.suffix')} text={t('names.suffixText')}>
         <Segmented
-          label="Закінчення імен"
+          label={t('names.suffix')}
           value={suffix}
           options={localSuffixes.map((s) => ({ value: s, label: `.${s}` }))}
           onChange={(s) => {
@@ -67,9 +68,9 @@ export function LocalNamesCard({ settings, busy, save }: Props) {
         />
       </SettingRow>
       {names.length === 0 ? (
-        <p class="setting-text">Ще немає жодного імені.</p>
+        <p class="setting-text">{t('names.none')}</p>
       ) : (
-        <ul class="token-list" aria-label="Локальні імена">
+        <ul class="token-list" aria-label={t('names.title')}>
           {names.map((n) => (
             <li key={n.name} class="token-row local-name-row">
               <p class="setting-title token-name">{full(n)}</p>
@@ -77,21 +78,20 @@ export function LocalNamesCard({ settings, busy, save }: Props) {
               <button
                 type="button"
                 class="button button-danger button-small"
-                aria-label={`Видалити ${full(n)}`}
+                aria-label={t('names.removeName', { name: full(n) })}
                 disabled={busy}
                 onClick={() => {
                   setRemoving(n);
                 }}
               >
-                Видалити
+                {t('names.remove')}
               </button>
             </li>
           ))}
         </ul>
       )}
       <p class="footnote">
-        Ім’я запрацює на всіх пристроях за кілька секунд — після перезапуску DNS-сервера. Пристрій має завжди мати цю
-        адресу: закріпіть її в роутері (резервування DHCP).
+        {t('names.footnote')}
       </p>
       {adding && (
         <AddNameDialog
@@ -106,8 +106,8 @@ export function LocalNamesCard({ settings, busy, save }: Props) {
       {removing !== null && (
         <ConfirmDialog
           icon={<Trash2 size={20} />}
-          title={`Видалити ${full(removing)}?`}
-          confirmLabel="Видалити"
+          title={t('names.removeConfirm', { name: full(removing) })}
+          confirmLabel={t('names.remove')}
           busy={busy}
           onConfirm={() => {
             void save({ localNames: names.filter((n) => n.name !== removing.name) }).then(() => {
@@ -118,7 +118,7 @@ export function LocalNamesCard({ settings, busy, save }: Props) {
             setRemoving(null);
           }}
         >
-          Пристрої перестануть знаходити його за цим ім’ям.
+          {t('names.removeText')}
         </ConfirmDialog>
       )}
     </section>
@@ -145,17 +145,17 @@ function AddNameDialog({
     e.preventDefault();
     const label = name.trim().toLowerCase();
     if (!labelPattern.test(label)) {
-      setProblem('Ім’я — латинські літери, цифри й дефіс (не на початку й не в кінці), без крапок.');
+      setProblem(t('names.bad'));
 
       return;
     }
     if (names.some((n) => n.name === label)) {
-      setProblem(`${label}.${suffix} уже є.`);
+      setProblem(t('names.taken', { name: `${label}.${suffix}` }));
 
       return;
     }
     if (address.trim() === '') {
-      setProblem('Вкажіть IP-адресу пристрою.');
+      setProblem(t('names.noAddress'));
 
       return;
     }
@@ -173,15 +173,15 @@ function AddNameDialog({
     <Dialog
       icon={<Tag size={20} />}
       tone="brand"
-      title="Нове ім’я"
-      text="Адреса — з домашньої мережі: 192.168.x.x, 10.x.x.x, 172.16–31.x.x або IPv6 fd…"
+      title={t('names.new')}
+      text={t('names.newText')}
       busy={busy}
       onClose={onClose}
     >
       <form class="token-form" onSubmit={(e) => void submit(e)} noValidate>
         <div class="field">
           <label class="field-label" for="local-name">
-            Ім’я
+            {t('names.name')}
           </label>
           <div class={problem === null ? 'input' : 'input input-invalid'}>
             <input
@@ -202,7 +202,7 @@ function AddNameDialog({
         </div>
         <div class="field">
           <label class="field-label" for="local-address">
-            IP-адреса
+            {t('names.address')}
           </label>
           <div class={problem === null ? 'input' : 'input input-invalid'}>
             <input
@@ -222,10 +222,10 @@ function AddNameDialog({
         {problem !== null && <Alert tone="error">{problem}</Alert>}
         <div class="dialog-actions">
           <button type="button" class="button button-secondary" disabled={busy} onClick={onClose}>
-            Скасувати
+            {t('names.cancel')}
           </button>
           <button type="submit" class="button button-primary" disabled={busy}>
-            Додати
+            {t('names.add')}
           </button>
         </div>
       </form>

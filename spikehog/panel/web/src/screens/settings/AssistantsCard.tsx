@@ -5,6 +5,8 @@ import { useRef, useState } from 'preact/hooks';
 import { ApiError } from '../../api/client';
 import { createToken, listTokens, maxTokenName, maxTokens, revokeToken } from '../../api/tokens';
 import type { AccessToken, CreatedToken, TokenScope } from '../../api/tokens';
+import { t } from '../../i18n';
+import type { Key } from '../../i18n';
 import { ago, shortDate } from '../../lib/format';
 import { copyText, selectText } from '../../lib/clipboard';
 import { useLoad } from '../../lib/useLoad';
@@ -17,28 +19,28 @@ import { errorText } from '../../ui/errors';
 import { LoadError, Skeleton } from '../../ui/Page';
 import { showToast } from '../../ui/toast';
 
-const scopeChoices: readonly { readonly value: TokenScope; readonly title: string; readonly text: string }[] = [
-  { value: 'read', title: 'Читання', text: 'Статистика, журнал, пристрої, списки й налаштування. Нічого не змінює.' },
+const scopeChoices: readonly { readonly value: TokenScope; readonly title: Key; readonly text: Key }[] = [
+  { value: 'read', title: 'tokens.read', text: 'tokens.readText' },
   {
     value: 'manage',
-    title: 'Керування',
-    text: 'Ще й пауза, дозвіл і блокування доменів, профілі пристроїв, оновлення списків і налаштування DNS.',
+    title: 'tokens.manage',
+    text: 'tokens.manageText',
   },
   {
     value: 'sync',
-    title: 'Резервний сервер',
-    text: 'Для другого spikehog: він копіює звідси правила, пристрої й налаштування DNS. Більше нічого не бачить.',
+    title: 'tokens.sync',
+    text: 'tokens.syncText',
   },
 ];
 
 function scopeTitle(scope: TokenScope): string {
   switch (scope) {
     case 'read':
-      return 'Читання';
+      return t('tokens.read');
     case 'manage':
-      return 'Керування';
+      return t('tokens.manage');
     case 'sync':
-      return 'Резервний сервер';
+      return t('tokens.sync');
     default: {
       const unknown: never = scope;
 
@@ -70,7 +72,7 @@ export function AssistantsCard() {
     setBusy(true);
     try {
       replace(await revokeToken(token.id));
-      showToast({ tone: 'success', text: `Токен «${token.name}» відкликано` });
+      showToast({ tone: 'success', text: t('tokens.revoked', { name: token.name }) });
     } catch (err) {
       if (err instanceof ApiError && err.code === 'token_not_found') {
         reload();
@@ -95,22 +97,21 @@ export function AssistantsCard() {
       body =
         state.data.length === 0 ? (
           <p class="setting-text">
-            Вимкнено: поки немає жодного токена, адреса /mcp не відповідає. Створіть токен, щоб Claude міг пояснити, чому
-            не відкривається сайт, і показати статистику мережі.
+            {t('tokens.off')}
           </p>
         ) : (
           <>
             <div class="setting-row">
               <div>
-                <p class="setting-title">Адреса для асистента</p>
-                <p class="setting-text">Вкажіть її в асистенті разом із токеном.</p>
+                <p class="setting-title">{t('tokens.address')}</p>
+                <p class="setting-text">{t('tokens.addressText')}</p>
               </div>
-              <AddressBox label="Адреса для асистента" address={mcpAddress()} size="small" />
+              <AddressBox label={t('tokens.address')} address={mcpAddress()} size="small" />
             </div>
             <TokenList
               tokens={state.data}
-              onRevoke={(t) => {
-                setRevoking(t);
+              onRevoke={(token) => {
+                setRevoking(token);
               }}
             />
           </>
@@ -122,10 +123,9 @@ export function AssistantsCard() {
     <section class="card panel-card" aria-labelledby="assistants-title">
       <div class="card-head">
         <div>
-          <h2 id="assistants-title">Доступ для AI-асистентів</h2>
+          <h2 id="assistants-title">{t('tokens.title')}</h2>
           <p>
-            Claude та інші асистенти можуть відповідати на питання про вашу мережу, а з доступом «Керування» — ще й
-            ставити паузу та змінювати правила.
+            {t('tokens.text')}
           </p>
         </div>
         <button
@@ -137,14 +137,14 @@ export function AssistantsCard() {
           }}
         >
           <Plus size={16} aria-hidden="true" />
-          Новий токен
+          {t('tokens.new')}
         </button>
       </div>
       {body}
       <p class="footnote">
         {full
-          ? `Це максимум — ${String(maxTokens)} токенів. Щоб додати новий, відкличте той, що вже не потрібен.`
-          : `Токен показується лише один раз: spikehog зберігає тільки його відбиток. До ${String(maxTokens)} токенів.`}
+          ? t('tokens.full', { max: maxTokens })
+          : t('tokens.once', { max: maxTokens })}
       </p>
       {creating && (
         <CreateTokenDialog
@@ -169,15 +169,15 @@ export function AssistantsCard() {
       {revoking !== null && (
         <ConfirmDialog
           icon={<Trash2 size={20} />}
-          title={`Відкликати «${revoking.name}»?`}
-          confirmLabel="Відкликати"
+          title={t('tokens.revokeConfirm', { name: revoking.name })}
+          confirmLabel={t('tokens.revoke')}
           busy={busy}
           onConfirm={() => void revoke(revoking)}
           onCancel={() => {
             setRevoking(null);
           }}
         >
-          Асистент одразу втратить доступ до spikehog. Щоб підключити його знову, знадобиться новий токен.
+          {t('tokens.revokeText')}
         </ConfirmDialog>
       )}
     </section>
@@ -188,24 +188,24 @@ function TokenList({ tokens, onRevoke }: { readonly tokens: readonly AccessToken
   const now = Date.now();
 
   return (
-    <ul class="token-list" aria-label="Токени">
-      {tokens.map((t) => (
-        <li key={t.id} class="token-row">
+    <ul class="token-list" aria-label={t('tokens.list')}>
+      {tokens.map((token) => (
+        <li key={token.id} class="token-row">
           <div class="token-name">
-            <p class="setting-title">{t.name}</p>
-            <p class="setting-text">Створено {shortDate(t.createdAt)}</p>
+            <p class="setting-title">{token.name}</p>
+            <p class="setting-text">{t('tokens.created', { date: shortDate(token.createdAt) })}</p>
           </div>
-          <Badge tone={t.scope === 'manage' ? 'warning' : 'brand'}>{scopeTitle(t.scope)}</Badge>
-          <p class="token-used">{t.lastUsedAt === null ? 'Ще не використовувався' : `Використано ${ago(t.lastUsedAt, now)}`}</p>
+          <Badge tone={token.scope === 'manage' ? 'warning' : 'brand'}>{scopeTitle(token.scope)}</Badge>
+          <p class="token-used">{token.lastUsedAt === null ? t('tokens.unused') : t('tokens.used', { ago: ago(token.lastUsedAt, now) })}</p>
           <button
             type="button"
             class="button button-danger button-small"
-            aria-label={`Відкликати «${t.name}»`}
+            aria-label={t('tokens.revokeName', { name: token.name })}
             onClick={() => {
-              onRevoke(t);
+              onRevoke(token);
             }}
           >
-            Відкликати
+            {t('tokens.revoke')}
           </button>
         </li>
       ))}
@@ -215,10 +215,10 @@ function TokenList({ tokens, onRevoke }: { readonly tokens: readonly AccessToken
 
 function createErrorText(err: unknown): string {
   if (err instanceof ApiError && err.code === 'bad_name') {
-    return `Назва — від 1 до ${String(maxTokenName)} символів.`;
+    return t('tokens.badName', { max: maxTokenName });
   }
   if (err instanceof ApiError && err.code === 'too_many_tokens') {
-    return `Можна мати до ${String(maxTokens)} токенів. Відкличте той, що вже не потрібен.`;
+    return t('tokens.tooMany', { max: maxTokens });
   }
 
   return errorText(err);
@@ -233,7 +233,7 @@ function CreateTokenDialog({ onCreated, onClose }: { readonly onCreated: (c: Cre
   const submit = async (e: Event) => {
     e.preventDefault();
     if (name.trim() === '') {
-      setProblem('Дайте токену назву, щоб потім знати, який відкликати.');
+      setProblem(t('tokens.nameIt'));
 
       return;
     }
@@ -252,22 +252,22 @@ function CreateTokenDialog({ onCreated, onClose }: { readonly onCreated: (c: Cre
     <Dialog
       icon={<Zap size={20} />}
       tone="brand"
-      title="Новий токен для асистента"
-      text="Асистент підключається до spikehog з цим токеном замість пароля."
+      title={t('tokens.dialog')}
+      text={t('tokens.dialogText')}
       busy={busy}
       onClose={onClose}
     >
       <form class="token-form" onSubmit={(e) => void submit(e)} noValidate>
         <div class="field">
           <label class="field-label" for="token-name">
-            Назва
+            {t('tokens.name')}
           </label>
           <div class={problem === null ? 'input' : 'input input-invalid'}>
             <input
               id="token-name"
               value={name}
               maxLength={maxTokenName}
-              placeholder="Claude Code · ноутбук"
+              placeholder={t('tokens.namePlaceholder')}
               autoFocus
               aria-invalid={problem !== null}
               aria-describedby={problem === null ? undefined : 'token-problem'}
@@ -279,7 +279,7 @@ function CreateTokenDialog({ onCreated, onClose }: { readonly onCreated: (c: Cre
           </div>
         </div>
         <fieldset class="token-scope">
-          <legend class="field-label">Доступ</legend>
+          <legend class="field-label">{t('tokens.access')}</legend>
           <div class="choice-list">
             {scopeChoices.map((c) => (
               <label key={c.value} class={scope === c.value ? 'choice choice-on' : 'choice'}>
@@ -294,10 +294,10 @@ function CreateTokenDialog({ onCreated, onClose }: { readonly onCreated: (c: Cre
                 />
                 <span>
                   <span class="choice-title">
-                    {c.title}
-                    {c.value === 'read' && <Badge tone="brand">Рекомендовано</Badge>}
+                    {t(c.title)}
+                    {c.value === 'read' && <Badge tone="brand">{t('tokens.recommended')}</Badge>}
                   </span>
-                  <span class="choice-text">{c.text}</span>
+                  <span class="choice-text">{t(c.text)}</span>
                 </span>
               </label>
             ))}
@@ -310,10 +310,10 @@ function CreateTokenDialog({ onCreated, onClose }: { readonly onCreated: (c: Cre
         )}
         <div class="dialog-actions">
           <button type="button" class="button button-secondary" disabled={busy} onClick={onClose}>
-            Скасувати
+            {t('tokens.cancel')}
           </button>
           <button type="submit" class="button button-primary" disabled={busy}>
-            Створити токен
+            {t('tokens.create')}
           </button>
         </div>
       </form>
@@ -328,39 +328,39 @@ function CreatedTokenDialog({ created, onClose }: { readonly created: CreatedTok
     <Dialog
       icon={<Check size={20} />}
       tone="allowed"
-      title={`Токен «${created.token.name}» створено`}
-      text="Скопіюйте його зараз: spikehog зберігає лише відбиток токена й показати його ще раз не зможе."
+      title={t('tokens.createdTitle', { name: created.token.name })}
+      text={t('tokens.copyNow')}
       busy={false}
       onClose={onClose}
     >
       {created.token.scope === 'sync' ? (
         <div class="token-created">
-          <CopyField label="Токен" value={created.secret} copied="Токен скопійовано" />
+          <CopyField label={t('tokens.token')} value={created.secret} copied={t('tokens.copied')} />
           <p class="setting-text">
-            На другому spikehog відкрийте Налаштування → Резервний сервер і вставте адресу цього spikehog та токен.
+            {t('tokens.syncHint')}
           </p>
-          <Alert tone="info">Тримайте токен як пароль. Загубили — відкличте й створіть новий.</Alert>
+          <Alert tone="info">{t('tokens.keepShort')}</Alert>
         </div>
       ) : (
       <div class="token-created">
-        <CopyField label="Токен" value={created.secret} copied="Токен скопійовано" />
+        <CopyField label={t('tokens.token')} value={created.secret} copied={t('tokens.copied')} />
         <CopyField
-          label="Підключити Claude Code"
+          label={t('tokens.claudeCode')}
           value={claudeCommand(address, created.secret)}
-          copied="Команду скопійовано"
+          copied={t('tokens.commandCopied')}
           block
         />
         <p class="setting-text">
-          Claude Desktop та інші клієнти: адреса {address} і заголовок Authorization: Bearer з цим токеном.
+          {t('tokens.otherClients', { address })}
         </p>
         <Alert tone="info">
-          Тримайте токен як пароль: не публікуйте його й не надсилайте в чати. Загубили — відкличте й створіть новий.
+          {t('tokens.keep')}
         </Alert>
       </div>
       )}
       <div class="dialog-actions">
         <button type="button" class="button button-primary" autofocus onClick={onClose}>
-          Готово
+          {t('tokens.done')}
         </button>
       </div>
     </Dialog>
@@ -389,7 +389,7 @@ function CopyField({ label, value, copied, block = false }: CopyFieldProps) {
     if (text.current !== null) {
       selectText(text.current);
     }
-    showToast({ tone: 'info', text: 'Виділено — скопіюйте: Ctrl+C або ⌘C.' });
+    showToast({ tone: 'info', text: t('tokens.selected') });
   };
 
   return (
@@ -400,7 +400,7 @@ function CopyField({ label, value, copied, block = false }: CopyFieldProps) {
           {value}
         </code>
         <button type="button" class="button button-secondary button-small" onClick={() => void copy()}>
-          Копіювати
+          {t('tokens.copy')}
         </button>
       </div>
     </div>
