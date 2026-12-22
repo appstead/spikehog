@@ -715,8 +715,9 @@ cd spikehog/panel/web && npm ci && npm run dev
 
 Try the installer against a local image: `SPIKEHOG_SRC=$PWD/spikehog SPIKEHOG_IMAGE=spikehog:dev sh spikehog/install.sh`.
 
-Checks for spikehog's code: `golangci-lint run ./spikehog/...`, `go test -race ./spikehog/...`, `sh -n spikehog/install.sh`,
-`sh spikehog/install_test.sh`, and for the UI `npm run check` in `spikehog/panel/web`.
+Checks for spikehog's code: `golangci-lint run ./spikehog/...`, `go test -race ./spikehog/...`, `shellcheck -s sh` and
+`sh -n` on the scripts, the `*_test.sh` files, and for the UI `npm run check` in `spikehog/panel/web`. CI runs them
+(`checks` in `spikehog-image.yml`), and a release waits for them.
 Blocky's own: `make test`, `make lint` (see [README.blocky.md](README.blocky.md)). Agent rules and the full gate list: [CLAUDE.md](CLAUDE.md).
 
 ### Releases
@@ -729,6 +730,20 @@ Set `SPIKEHOG_VERSION` in `spikehog/install.sh` to the new version, merge, then 
 our tags apart from Blocky's `v*` tags. The installer fetches its files from the tag, so a version is
 installable only once its tag is pushed. The Go and Node base images are pinned by digest in
 `spikehog/Dockerfile`; CI runs `govulncheck` with that Go version.
+
+**Signing.** The updater on native installs runs as root, and checksums alone do not show who made a release.
+With a key, `SHA256SUMS` is signed, and spikehog refuses an update without that signature. To set it up once:
+
+```sh
+openssl genpkey -algorithm ed25519 -out release-signing.pem      # the private key: never commit it
+openssl pkey -in release-signing.pem -pubout -out spikehog/releasekey/release-key.pem
+gh secret set RELEASE_SIGNING_KEY --repo appstead/spikehog < release-signing.pem
+```
+
+Keep `release-signing.pem` offline (a password manager), delete it from the disk and commit
+`release-key.pem`. Set the secret before the first release that has the public key in it: from then on, installs
+accept only signed releases, and a lost key means that every native install must run the installer once.
+macOS's own `openssl` (LibreSSL) may not know ed25519; Homebrew's does.
 
 ### Keeping up with Blocky
 

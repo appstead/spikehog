@@ -49,8 +49,9 @@ Run from the repository root.
 | build | `docker build -f spikehog/Dockerfile -t spikehog:dev .` |
 
 Upstream CI (`makefile.yml`) runs build, test, race, docker-build, e2e-test, goreleaser, lint and
-generate-check on the whole module; `spikehog-image.yml` runs `govulncheck ./spikehog/...` with the Go
-version pinned in `spikehog/Dockerfile` and builds the multi-arch image.
+generate-check on the whole module; `spikehog-image.yml` runs the test, web and
+shell gates (`checks`) and `govulncheck ./spikehog/...` with the Go version pinned in `spikehog/Dockerfile`, and
+builds the multi-arch image.
 
 Environment: no `.env`. The panel reads `SPIKEHOG_PANEL_LISTEN` (`:8080`), `SPIKEHOG_BLOCKY_URL`
 (`http://127.0.0.1:4000`), `SPIKEHOG_DATA_DIR` (`/app/data`), `SPIKEHOG_CONFIG_DIR` (`/app/config`,
@@ -98,7 +99,8 @@ spikehog/
   layout/              default config and data directories (/app in the image, /opt/spikehog native), and the platform
   integrations/        for AI assistants: claude-code/skills/spikehog-install (SKILL.md + preflight.sh, POSIX sh)
   docs/                plans/ and audits/ of this fork
-.github/workflows/spikehog-image.yml   image build, native archives, GitHub release; every other workflow is Blocky's
+.github/workflows/spikehog-image.yml   spikehog's gates (`checks`), image build, native archives, signed
+                                       GitHub release; every other workflow is Blocky's
 ```
 
 **Invariants**
