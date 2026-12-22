@@ -1,45 +1,51 @@
 import type { QueryEntry } from '../api/queries';
+import { t } from '../i18n';
+import type { Key } from '../i18n';
 
 /** config.yml's list group for phishing and malware feeds; the panel calls its blocks threats. */
 export const threatsGroup = 'threats';
 
-const groupTitles: Readonly<Record<string, string>> = {
-  ads: 'Реклама і трекери',
-  threats: 'Загрози',
-  mine: 'Ваш список у config',
-  adult: 'Вміст 18+',
-  doh: 'Обхід DNS',
-  bypass: 'Обхід DNS',
-  schedule: 'За розкладом',
-  quarantine: 'Карантин',
-  iot: 'Поза списком IoT',
-  nrd: 'Нові домени',
-  social: 'Соцмережі',
-  gaming: 'Ігри',
-  gambling: 'Азартні ігри',
-  video: 'Відео',
+const groupTitles: Readonly<Record<string, Key>> = {
+  ads: 'group.ads',
+  threats: 'group.threats',
+  mine: 'group.mine',
+  adult: 'group.adult',
+  doh: 'group.doh',
+  bypass: 'group.doh',
+  schedule: 'group.schedule',
+  quarantine: 'group.quarantine',
+  iot: 'group.iot',
+  nrd: 'group.nrd',
+  social: 'group.social',
+  gaming: 'group.gaming',
+  gambling: 'group.gambling',
+  video: 'group.video',
 };
 
-/** The Ukrainian name of a list group; a group the user added keeps its own name. */
+/** The name of a list group; a group the user added keeps its own name. */
 export function groupTitle(name: string): string {
-  return groupTitles[name] ?? name;
+  const key = groupTitles[name];
+
+  return key === undefined ? name : t(key);
 }
 
-const groupDescriptions: Readonly<Record<string, string>> = {
-  ads: 'Реклама, трекери, метрики й телеметрія. Рідко ламає сайти.',
-  threats: 'Фішинг, шкідливе ПЗ, шахрайство, криптоджекінг.',
-  mine: 'Домени з config/denylist.txt на сервері.',
-  adult: 'Сайти для дорослих — лише на пристроях з дитячим профілем.',
-  social: 'Facebook, Instagram, TikTok, X, Snapchat та інші соцмережі — для дитячих пристроїв, яким це ввімкнено.',
-  gaming: 'Ігрові крамниці, онлайн-ігри й ігри в браузері — для дитячих пристроїв, яким це ввімкнено.',
-  gambling: 'Казино, ставки й лотереї — для дитячих пристроїв, яким це ввімкнено.',
-  video: 'YouTube, Twitch, Netflix та інші відеосервіси — для дитячих пристроїв, яким це ввімкнено.',
-  nrd: 'Домени, зареєстровані за останній тиждень: на них часто запускають фішинг, ще до того, як вони потраплять у списки загроз. Вмикається в налаштуваннях.',
-  doh: 'Сервери зашифрованого DNS, через які пристрій міг би обійти spikehog. Дитячі пристрої — завжди, інші — якщо це ввімкнено в налаштуваннях.',
+const groupDescriptions: Readonly<Record<string, Key>> = {
+  ads: 'groupText.ads',
+  threats: 'groupText.threats',
+  mine: 'groupText.mine',
+  adult: 'groupText.adult',
+  social: 'groupText.social',
+  gaming: 'groupText.gaming',
+  gambling: 'groupText.gambling',
+  video: 'groupText.video',
+  nrd: 'groupText.nrd',
+  doh: 'groupText.doh',
 };
 
 export function groupDescription(name: string): string | null {
-  return groupDescriptions[name] ?? null;
+  const key = groupDescriptions[name];
+
+  return key === undefined ? null : t(key);
 }
 
 /** Why a query got its answer, as the journal shows it. */
@@ -65,33 +71,39 @@ export function outcome(e: QueryEntry): Outcome {
   return e.responseType === 'CACHED' ? { kind: 'cached' } : { kind: 'allowed' };
 }
 
-const shortGroup: Readonly<Record<string, string>> = {
-  ads: 'Реклама',
-  mine: 'Ваш список',
-  adult: '18+',
-  doh: 'обхід DNS',
-  bypass: 'обхід DNS',
-  schedule: 'розклад',
-  quarantine: 'карантин',
-  iot: 'поза списком IoT',
-  nrd: 'новий домен',
-  social: 'соцмережі',
-  gaming: 'ігри',
-  gambling: 'азартні ігри',
-  video: 'відео',
+const shortGroup: Readonly<Record<string, Key>> = {
+  ads: 'groupShort.ads',
+  mine: 'groupShort.mine',
+  adult: 'groupShort.adult',
+  doh: 'groupShort.doh',
+  bypass: 'groupShort.doh',
+  schedule: 'groupShort.schedule',
+  quarantine: 'groupShort.quarantine',
+  iot: 'groupShort.iot',
+  nrd: 'groupShort.nrd',
+  social: 'groupShort.social',
+  gaming: 'groupShort.gaming',
+  gambling: 'groupShort.gambling',
+  video: 'groupShort.video',
 };
+
+function shortGroupName(group: string): string {
+  const key = shortGroup[group];
+
+  return key === undefined ? group : t(key);
+}
 
 export function outcomeLabel(o: Outcome): string {
   switch (o.kind) {
     case 'allowed':
-      return 'Дозволено';
+      return t('outcome.allowed');
     case 'cached':
-      return 'З кешу';
+      return t('outcome.cached');
     case 'safesearch':
-      return 'Безпечний пошук';
+      return t('outcome.safesearch');
     case 'threat':
-      return 'Загроза';
+      return t('outcome.threat');
     case 'blocked':
-      return o.group === null ? 'Заблоковано' : `Заблоковано · ${shortGroup[o.group] ?? o.group}`;
+      return o.group === null ? t('outcome.blocked') : t('outcome.blockedBy', { group: shortGroupName(o.group) });
   }
 }

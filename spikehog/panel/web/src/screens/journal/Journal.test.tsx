@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/preact';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { setLang } from '../../i18n';
 import { fakeApi } from '../../test/fakeApi';
 import type { FakeReply } from '../../test/fakeApi';
 import { allowedEntry, blockedEntry, devicesBody, fail, ok } from '../../test/fixtures';
@@ -12,6 +13,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.useRealTimers();
   history.replaceState(null, '', '/');
+  setLang('uk');
 });
 
 /** A journal entry with the given id, logged at the given time (epoch ms, now by default). */
@@ -66,6 +68,21 @@ describe('Journal', () => {
     // the device list names the address the log has only as an IP
     expect(within(screen.getByRole('table')).getByText('android-5f1c')).toBeTruthy();
     expect(screen.getByText(/Показано 2 найновіших із 120/)).toBeTruthy();
+  });
+
+  it('speaks English, list names and the reason for a block included', async () => {
+    setLang('en');
+    fakeApi(routes());
+    page();
+
+    expect(await screen.findByText('Blocked · Ads')).toBeTruthy();
+    expect(screen.getByText('From the cache')).toBeTruthy();
+    expect(screen.getByText(/Showing the newest 2 of 120 in the last day/)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: blockedEntry.domain }));
+    expect(screen.getByText('Why it was blocked')).toBeTruthy();
+    expect(screen.getByText(/list “Ads and trackers”/)).toBeTruthy();
+    expect(screen.getByRole('button', { name: /Allow for every device/ })).toBeTruthy();
   });
 
   it('shows device names without addresses when the preference hides them', async () => {
