@@ -72,14 +72,21 @@ type Resolver struct {
 // New creates the resolver for the rule files in rulefile.Dir and starts watching them until ctx ends.
 // blocking must be the next resolver in the chain: allowed names skip it, and its pause applies here too.
 func New(ctx context.Context, cfg config.Blocking, blocking *resolver.BlockingResolver) *Resolver {
+	logger := log.PrefixedLog(resolverType)
+
+	macs := neigh.NewCache()
+	macs.Failed = func(err error) {
+		logger.WithError(err).Warn("cannot read the neighbour table; device profiles follow IP addresses only")
+	}
+
 	return newResolver(ctx, options{
 		dir:     rulefile.Dir(),
 		poll:    pollInterval,
 		block:   blockAnswer(cfg),
 		enabled: func() bool { return blocking.BlockingStatus().Enabled },
 		bypass:  blocking.GetNext,
-		mac:     neigh.NewCache().MAC,
-		log:     log.PrefixedLog(resolverType),
+		mac:     macs.MAC,
+		log:     logger,
 	})
 }
 

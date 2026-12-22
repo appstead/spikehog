@@ -78,7 +78,7 @@ func TestParseNetlinkReadsIPv4AndIPv6(t *testing.T) {
 	dump = append(dump, neighMsg(reachable, net.ParseIP("192.168.0.22").To4(), "00:00:00:00:00:00")...)
 	dump = append(dump, done()...)
 
-	got, err := ParseNetlink(dump)
+	got, live, err := ParseNetlink(dump)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -92,7 +92,11 @@ func TestParseNetlinkReadsIPv4AndIPv6(t *testing.T) {
 		t.Fatalf("got %v, want %v", got, want)
 	}
 
-	if _, err := ParseNetlink(dump[:len(dump)-30]); err == nil {
+	if len(live) != 1 || live["192.168.0.10"] == "" {
+		t.Fatalf("live %v, want the reachable one only", live)
+	}
+
+	if _, _, err := ParseNetlink(dump[:len(dump)-30]); err == nil {
 		t.Fatal("a truncated dump is an error")
 	}
 }
@@ -121,7 +125,7 @@ func TestCacheRereadsAfterRefreshOrAMiss(t *testing.T) {
 
 			return maps.Clone(table), nil
 		},
-		Refresh: 30 * time.Second, MissRefresh: 5 * time.Second,
+		Refresh: 30 * time.Second, MissRefresh: 5 * time.Second, Wait: time.Minute,
 		Now: func() time.Time { return now },
 	}
 
@@ -184,5 +188,92 @@ func TestCacheFindsANewDeviceWithinAFractionOfASecond(t *testing.T) {
 	now = now.Add(300 * time.Millisecond)
 	if got := c.MAC(phone); got != "3c:28:6d:11:22:b0" {
 		t.Fatalf("got %q, want the MAC that appeared 300 ms earlier", got)
+	}
+}
+
+func TestParallelFirstLookupsAllGetTheMAC(t *testing.T) {
+	phone := net.ParseIP("2a02:2378::abcd")
+
+	c := NewCache()
+	c.Wait = time.Minute
+	c.Read = func() (Table, error) {
+		time.Sleep(20 * time.Millisecond) // long enough for the other lookups to arrive
+
+		return Table{"2a02:2378::abcd": "3c:28:6d:11:22:b0"}, nil
+	}
+
+	got := make(chan string, 8)
+	for range cap(got) {
+		go func() { got <- c.MAC(phone) }()
+	}
+
+	for range cap(got) {
+		if mac := <-got; mac != "3c:28:6d:11:22:b0" {
+			t.Fatalf("a parallel lookup got %q: that query would skip the device's filter", mac)
+		}
+	}
+}
+
+func TestAReadThatHangsHoldsALookupUpForWaitOnly(t *testing.T) {
+	release := make(chan struct{})
+	defer close(release)
+
+	c := NewCache()
+	c.Read = func() (Table, error) {
+		<-release
+
+		return nil, errors.New("gave up")
+	}
+
+	start := time.Now()
+	if mac := c.MAC(net.ParseIP("192.168.0.10")); mac != "" {
+		t.Fatalf("got %q", mac)
+	}
+	if took := time.Since(start); took < defaultWait || took > 20*defaultWait {
+		t.Fatalf("the lookup took %v, want about %v", took, defaultWait)
+	}
+
+	start = time.Now()
+	for range 100 { // the same read still hangs: these do not wait for it again
+		c.MAC(net.ParseIP("192.168.0.10"))
+	}
+	if took := time.Since(start); took > 20*defaultWait {
+		t.Fatalf("100 lookups during a hanging read took %v", took)
+	}
+}
+
+func TestAFailingTableIsReportedOncePerRow(t *testing.T) {
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	fail, reported := true, 0
+
+	c := NewCache()
+	c.Wait = time.Minute
+	c.Now = func() time.Time { return now }
+	c.Failed = func(error) { reported++ }
+	c.Read = func() (Table, error) {
+		if fail {
+			return nil, errors.New("netlink down")
+		}
+
+		return Table{}, nil
+	}
+
+	look := func() {
+		c.MAC(net.ParseIP("192.168.0.10"))
+		now = now.Add(time.Second)
+	}
+
+	look()
+	look()
+	if reported != 1 {
+		t.Fatalf("two failed reads reported %d times", reported)
+	}
+
+	fail = false
+	look()
+	fail = true
+	look()
+	if reported != 2 {
+		t.Fatalf("a new failure after a good read: reported %d times", reported)
 	}
 }
