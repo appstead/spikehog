@@ -19,10 +19,10 @@ const (
 var (
 	// ErrBadSchedule is a schedule the panel cannot store; the error says what is wrong.
 	ErrBadSchedule = errors.New("invalid schedule")
-	// ErrBadOverride is an override with an unknown mode, a length out of range, or for a device that is not
-	// a kids device.
-	ErrBadOverride = fmt.Errorf("an override is blocked or kids for 1 to %d minutes, on a kids device",
-		int(maxOverride/time.Minute))
+	// ErrBadOverride is an override with an unknown mode or a length out of range, or more time (kids) for a
+	// device that is not a kids device.
+	ErrBadOverride = fmt.Errorf("an override is blocked (a pause, any device) or kids (more time, a kids device) "+
+		"for 1 to %d minutes", int(maxOverride/time.Minute))
 )
 
 // DeviceSchedule is a kids device's timetable as the API and devices.json spell it: the weekly windows
@@ -40,9 +40,10 @@ type ScheduleWindow struct {
 	To   string   `json:"to"`
 }
 
-// DeviceOverride sets a kids device's mode until a time, whatever its schedule says.
+// DeviceOverride sets a device's mode until a time: a pause for any device, or more time for a kids device
+// whatever its schedule says.
 type DeviceOverride struct {
-	// Mode is rulefile.ModeBlocked (no internet now) or rulefile.ProfileKids (more time).
+	// Mode is rulefile.ModeBlocked (a pause: no internet now) or rulefile.ProfileKids (more time).
 	Mode  string    `json:"mode"`
 	Until time.Time `json:"until"`
 }
@@ -145,6 +146,15 @@ func (o DeviceOverride) lasts(now time.Time) (bool, error) {
 	}
 
 	return now.Before(o.Until), nil
+}
+
+// pausedUntil is when the device's pause ends; false when it is not paused at now.
+func (d *storedDevice) pausedUntil(now time.Time) (time.Time, bool) {
+	if o := d.activeOverride(now); o != nil && o.Mode == rulefile.ModeBlocked {
+		return o.Until, true
+	}
+
+	return time.Time{}, false
 }
 
 // activeOverride is the device's override while it lasts.

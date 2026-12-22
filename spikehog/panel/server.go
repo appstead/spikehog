@@ -97,6 +97,7 @@ func NewServer(cfg Config, deps Deps) *Server {
 			prefs:       prefs,
 			updates:     newUpdateChecker(releasesURL),
 			dhcp:        newDHCPService(cfg.DataDir),
+			hostAddrs:   systemHostAddrs,
 			standby:     loadStandbyLogged(cfg.PanelDir(), deps.Log),
 			standbys:    &standbyRegistry{dnsPort: "53"},
 			release:     version,
@@ -180,11 +181,7 @@ func (s *Server) sessionRoutes(r chi.Router) {
 	r.Delete("/rules", s.handleRemoveRule)
 	r.Get("/lists", s.handleLists)
 	r.Post("/lists/refresh", s.handleRefreshLists)
-	r.Get("/devices", s.handleDevices)
-	r.Put("/devices", s.handleUpdateDevice)
-	r.Put("/devices/quarantine", s.handleSetQuarantine)
-	r.Get("/devices/export", s.handleExportDevices)
-	r.Post("/devices/import", s.handleImportDevices)
+	r.Route("/devices", s.deviceRoutes)
 	r.Get("/settings", s.handleSettings)
 	r.Put("/settings", s.handleChangeSettings)
 	r.Get("/preferences", s.handlePreferences)

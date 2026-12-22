@@ -4,11 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/netip"
 	"slices"
 	"sync"
 	"time"
+
+	"github.com/go-chi/chi/v5"
 
 	"github.com/0xERR0R/blocky/spikehog/dhcpconf"
 	"github.com/0xERR0R/blocky/spikehog/neigh"
@@ -79,7 +82,10 @@ type Device struct {
 	Online bool `json:"online"`
 	// New means first seen in the last 24 hours and not named yet.
 	New bool `json:"new"`
-	// Schedule and Override are a kids device's timetable; Override only while it lasts.
+	// Role marks the router and spikehog's own machine, which a pause would cut more than themselves off.
+	Role DeviceRole `json:"role,omitempty"`
+	// Schedule is a kids device's timetable; Override, a pause of any device or a kids device's extra time,
+	// only while it lasts.
 	Schedule *DeviceSchedule `json:"schedule,omitempty"`
 	Override *DeviceOverride `json:"override,omitempty"`
 	// Mode is what a kids device gets now (kids or blocked), until ModeUntil when its timetable says when.
@@ -114,6 +120,8 @@ type deviceList struct {
 	Quarantine QuarantineMode `json:"quarantine"`
 	// DHCP: spikehog's DHCP server is set up, so a device can get a fixed address.
 	DHCP bool `json:"dhcp"`
+	// You is the id of the device the request came from, if the panel knows it.
+	You string `json:"you,omitempty"`
 }
 
 // deviceUpdate answers a change: what the user set, and whether Blocky uses a profile change yet.
@@ -144,6 +152,16 @@ type deviceBody struct {
 	FixedIP *string `json:"fixedIp"`
 }
 
+// deviceRoutes are /api/devices, inside the session group.
+func (s *Server) deviceRoutes(r chi.Router) {
+	r.Get("/", s.handleDevices)
+	r.Put("/", s.handleUpdateDevice)
+	r.Put("/quarantine", s.handleSetQuarantine)
+	r.Post("/pause", s.handlePauseKind)
+	r.Get("/export", s.handleExportDevices)
+	r.Post("/import", s.handleImportDevices)
+}
+
 // handleDevices serves GET /api/devices: every device seen in the last 30 days, named or with a profile,
 // busiest first.
 func (s *Server) handleDevices(w http.ResponseWriter, r *http.Request) {
@@ -153,6 +171,13 @@ func (s *Server) handleDevices(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, "querylog_unavailable", "the query log cannot be read")
 
 		return
+	}
+
+	you := neigh.Key(net.ParseIP(clientAddr(r)))
+	for _, d := range list.Devices {
+		if you != "" && slices.Contains(d.Addresses, you) {
+			list.You = d.ID
+		}
 	}
 
 	writeJSON(w, http.StatusOK, list)
@@ -177,10 +202,12 @@ func (o *Ops) Devices(ctx context.Context) (deviceList, error) {
 	list := buildDeviceList(stored, owners, activity, now)
 
 	leaseNames := o.dhcp.leaseHostnames()
+	roles := o.roles()
 
 	for i := range list.Devices {
 		d := &list.Devices[i]
 		d.Vendor, d.PrivateMAC = o.vendors.Vendor(d.MAC), oui.Private(d.MAC)
+		d.Role = roleOf(d.Addresses, roles)
 
 		if d.Hostname == "" && d.MAC != "" {
 			d.Hostname = leaseNames[dhcpconf.NormalMAC(d.MAC)]

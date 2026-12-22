@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"net/netip"
 	"sync"
 	"time"
 
@@ -45,6 +46,8 @@ type Ops struct {
 	release string
 	// dhcp is the panel's side of spikehog-dhcp (dhcp.go).
 	dhcp *dhcpService
+	// hostAddrs are this machine's addresses (pause.go: its role).
+	hostAddrs func() []netip.Addr
 	// standby is this spikehog's primary, when it is a standby; standbys, its standbys when it is a primary.
 	standby  *standbyLink
 	standbys *standbyRegistry

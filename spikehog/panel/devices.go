@@ -657,7 +657,8 @@ func categoriesChange(dev *storedDevice, profile Profile, change DeviceChange) (
 }
 
 // timetableChange is the device's schedule and override after change, for a device with profile. An
-// override that ended is dropped; a new one needs the kids profile. Callers hold d.mu.
+// override that ended is dropped, and so is more time on a device that is no longer a kids device; any
+// device may be paused. Callers hold d.mu.
 func (d *Devices) timetableChange(dev *storedDevice, profile Profile, change DeviceChange) (
 	*DeviceSchedule, *DeviceOverride, error,
 ) {
@@ -677,9 +678,13 @@ func (d *Devices) timetableChange(dev *storedDevice, profile Profile, change Dev
 			return nil, nil, err
 		}
 
-		if override != nil && profile != ProfileKids {
+		if override != nil && override.Mode == rulefile.ProfileKids && profile != ProfileKids {
 			return nil, nil, ErrBadOverride
 		}
+	}
+
+	if override != nil && override.Mode == rulefile.ProfileKids && profile != ProfileKids {
+		override = nil
 	}
 
 	return schedule, override, nil
@@ -697,7 +702,7 @@ type BackupDevice struct {
 	// IoTAllow is an iot device's list; Learning, while it is learned.
 	IoTAllow []string `json:"iotAllow,omitempty"`
 	Learning bool     `json:"learning,omitempty"`
-	// Override is a kids device's override while it lasts, so a standby gives the same extra time.
+	// Override is the device's pause or extra time while it lasts, so a standby gives the same.
 	Override  *DeviceOverride `json:"override,omitempty"`
 	FirstSeen time.Time       `json:"firstSeen,omitzero"`
 	LastSeen  time.Time       `json:"lastSeen,omitzero"`
@@ -851,9 +856,13 @@ func (b BackupDevice) stored() (storedDevice, error) {
 	return dev, nil
 }
 
-// storeProfileParts gives dev what only its profile has: an iot device's list, a kids device's override.
+// storeProfileParts gives dev what only its profile has (an iot device's list), and its override.
 func (b BackupDevice) storeProfileParts(dev *storedDevice) error {
 	var err error
+
+	if dev.Override, err = b.storedOverride(dev.Profile); err != nil {
+		return err
+	}
 
 	switch dev.Profile {
 	case ProfileIoT:
@@ -866,17 +875,15 @@ func (b BackupDevice) storeProfileParts(dev *storedDevice) error {
 			now := time.Now().UTC()
 			dev.LearnSince = &now
 		}
-	case ProfileKids:
-		dev.Override, err = b.storedOverride()
-	case ProfileStandard: // nothing beyond what every device has
+	case ProfileKids, ProfileStandard: // nothing beyond what every device has
 	}
 
 	return err
 }
 
-// storedOverride is the backup's override while it lasts.
-func (b BackupDevice) storedOverride() (*DeviceOverride, error) {
-	if b.Override == nil {
+// storedOverride is the backup's override while it lasts; more time only for a kids device.
+func (b BackupDevice) storedOverride(profile Profile) (*DeviceOverride, error) {
+	if b.Override == nil || (b.Override.Mode == rulefile.ProfileKids && profile != ProfileKids) {
 		return nil, nil //nolint:nilnil // no override is a valid device
 	}
 
@@ -995,7 +1002,8 @@ func (d *Devices) owners() map[string]*storedDevice {
 // Profiles lists the clients rulesresolver gives a non-standard profile (kids, iot once learned): a device
 // by its MAC address and by the addresses it owns. The DNS server often lacks a client's MAC address (its
 // own host, or a neighbour entry that expired), and a kids device must not go unfiltered then. A kids
-// device's schedule, override and categories are under its id, as an iot device's list is.
+// device's schedule, override and categories are under its id, as an iot device's list is; a paused device
+// of any profile is paused by its MAC address and addresses.
 func (d *Devices) Profiles() rulefile.ProfilesDoc {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -1027,15 +1035,25 @@ func (d *Devices) Profiles() rulefile.ProfilesDoc {
 		}
 	}
 
+	doc.Paused = map[string]time.Time{}
+
 	for addr, dev := range d.owners() {
 		if e, ok := entry(dev, addr); ok {
 			doc.Entries = append(doc.Entries, e)
+		}
+
+		if until, ok := dev.pausedUntil(now); ok {
+			doc.Paused[addr] = until
 		}
 	}
 
 	for _, dev := range d.devices {
 		if e, ok := entry(dev, dev.MAC); ok && dev.MAC != "" {
 			doc.Entries = append(doc.Entries, e)
+		}
+
+		if until, ok := dev.pausedUntil(now); ok && dev.MAC != "" {
+			doc.Paused[dev.MAC] = until
 		}
 	}
 

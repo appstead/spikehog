@@ -40,6 +40,13 @@ export interface DeviceSchedule {
 }
 
 /** blocked: no internet; kids: the kids profile, whatever the schedule says. */
+/** Devices a pause would cut more than themselves off: the router, and the machine spikehog runs on. */
+export const deviceRoles = ['router', 'spikehog'] as const;
+export type DeviceRole = (typeof deviceRoles)[number];
+
+/** The pause lengths the panel offers, in minutes. */
+export const pauseMinutes = [15, 30, 60, 120] as const;
+
 export const modes = ['kids', 'blocked'] as const;
 export type Mode = (typeof modes)[number];
 
@@ -78,8 +85,9 @@ export interface Device {
   readonly online: boolean;
   readonly new: boolean;
   readonly schedule: DeviceSchedule | null;
-  /** Only while it lasts. */
+  /** A pause (blocked, any device) or a kids device's extra time (kids); only while it lasts. */
   readonly override: Override | null;
+  readonly role: DeviceRole | null;
   /** What a kids device with a timetable gets now, until modeUntil; null without a timetable. */
   readonly mode: Mode | null;
   readonly modeUntil: number | null;
@@ -104,6 +112,8 @@ export interface DeviceList {
   readonly quarantine: QuarantineMode;
   /** spikehog's DHCP server is set up: a device with a MAC address can get a fixed address. */
   readonly dhcp: boolean;
+  /** The id of the device this browser runs on, when spikehog knows it. */
+  readonly you: string | null;
 }
 
 /** What to change on a device; an absent field keeps what the panel has, which another tab may have changed. */
@@ -205,6 +215,7 @@ export function parseDevice(v: unknown): Device {
     new: field(o, 'new', isBool),
     schedule: parseSchedule(o.schedule),
     override: parseOverride(o.override),
+    role: o.role === undefined ? null : field(o, 'role', oneOf(deviceRoles)),
     mode: o.mode === undefined ? null : field(o, 'mode', isMode),
     modeUntil: optionalTime(o, 'modeUntil'),
     categories: listField(o, 'categories', parseCategory),
@@ -234,7 +245,21 @@ export async function getDevices(): Promise<DeviceList> {
     })(),
     quarantine: field(o, 'quarantine', oneOf(quarantineModes)),
     dhcp: field(o, 'dhcp', isBool),
+    you: optionalString(o, 'you'),
   };
+}
+
+export interface KindPause {
+  /** How many devices changed. */
+  readonly devices: number;
+  readonly applied: boolean;
+}
+
+/** Pauses every device of kind for minutes, but the router and spikehog's machine; 0 resumes them all. */
+export async function pauseKind(kind: DeviceKind, minutes: number): Promise<KindPause> {
+  const o = asRecord(await request('POST', '/api/devices/pause', { kind, minutes }));
+
+  return { devices: field(o, 'devices', isNumber), applied: field(o, 'applied', isBool) };
 }
 
 /** Sets what new devices get; resolves to whether Blocky uses it already. */

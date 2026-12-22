@@ -70,3 +70,45 @@ func TestOnlyScheduledAndQuarantinedAnswersExpireSoon(t *testing.T) {
 		}
 	}
 }
+
+func TestAPausedClientGetsNoAnswersUntilItsPauseEnds(t *testing.T) {
+	const (
+		phoneMAC = "3c:28:6d:11:22:c0"
+		phoneIP  = "192.168.0.40"
+		kidsIP   = "192.168.0.41"
+		otherIP  = "192.168.0.42"
+	)
+
+	now := time.Date(2026, 12, 21, 19, 0, 0, 0, time.Local)
+	end := now.Add(30 * time.Minute)
+
+	p := ParseProfiles(RenderProfiles(ProfilesDoc{
+		Entries: []ProfileEntry{{Profile: ProfileKids, Client: kidsIP, ID: "kid"}},
+		Paused:  map[string]time.Time{phoneMAC: end, kidsIP: end},
+		// a new device paused before its approval stays paused
+		Quarantine: QuarantineFilter,
+		Known:      []KnownClient{{Client: phoneIP, MAC: phoneMAC}, {Client: kidsIP}, {Client: otherIP}},
+	}))
+
+	for _, tc := range []struct {
+		name   string
+		client Client
+		at     time.Time
+		block  string
+	}{
+		{"standard device by its MAC address", p.Client(phoneMAC, phoneIP), now, BlockPause},
+		{"kids device, even its school sites", p.Client("", kidsIP), now, BlockPause},
+		{"the pause's last second", p.Client(phoneMAC, ""), end.Add(-time.Second), BlockPause},
+		{"after the pause", p.Client(phoneMAC, ""), end, ""},
+		{"another device", p.Client("", otherIP), now, ""},
+	} {
+		v := tc.client.Decide("www.example.org", tc.at)
+		if v.Block != tc.block {
+			t.Errorf("%s: block %q, want %q", tc.name, v.Block, tc.block)
+		}
+
+		if tc.block == BlockPause && !v.ShortTTL {
+			t.Errorf("%s: a paused client's answers must expire soon", tc.name)
+		}
+	}
+}

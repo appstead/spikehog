@@ -7,7 +7,7 @@ import { parseRule } from './rules';
 import type { Rule } from './rules';
 
 /** Who decides a site check's answer (sitecheck.go). */
-export const siteCauses = ['paused', 'iot', 'quarantine', 'schedule', 'rule', 'list', 'allowRule', 'none'] as const;
+export const siteCauses = ['paused', 'pause', 'iot', 'quarantine', 'schedule', 'rule', 'list', 'allowRule', 'none'] as const;
 export type SiteCause = (typeof siteCauses)[number];
 
 export interface SiteCheckDevice {
@@ -26,7 +26,7 @@ export interface SiteCheck {
   readonly blockedBy: readonly BlockMatch[];
   /** The user's rules that cover the domain. */
   readonly rules: readonly Rule[];
-  /** When the device's schedule lets it back on (cause schedule). */
+  /** When the device's pause ends (cause pause), or its schedule lets it back on (cause schedule). */
   readonly until: number | null;
 }
 

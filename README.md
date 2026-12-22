@@ -230,6 +230,12 @@ light or a dark theme.
   categories and a schedule if you like. *Export* saves the names, kinds, profiles, categories and
   schedules in a file; *Import* gives them to the same devices on another install
   (found by MAC address, or by IP address without one) and leaves rules and settings alone.
+  *Pause* on a card takes any device off the internet for 15 minutes to 2 hours (*Resume* ends it
+  sooner); *Pause a group* does it for every device of one type ("dinner, all phones offline"). The
+  router and the machine spikehog runs on are marked on their cards, a pause by type leaves them out,
+  and pausing one on its own asks twice: when the router forwards every device's queries, its pause
+  takes the whole network offline. Pausing the device you are on warns you first; the panel still
+  opens at spikehog's IP address.
 - **Settings** — where allowed queries go (Quad9 + Cloudflare Security, Cloudflare, Google, or
   your own DoH / DoT / plain DNS server), the answer to a blocked query (`0.0.0.0` or NXDOMAIN),
   how often lists refresh, DNS rebinding protection, cache prefetching, blocking DNS bypass for every

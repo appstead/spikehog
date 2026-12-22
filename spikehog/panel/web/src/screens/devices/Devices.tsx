@@ -19,6 +19,7 @@ import { Segmented } from '../../ui/Segmented';
 import { showToast } from '../../ui/toast';
 import { DeviceCategories } from './DeviceCategories';
 import { DeviceIoTRow } from './DeviceIoT';
+import { DevicePauseRow, GroupPause } from './DevicePause';
 import { DeviceScheduleRow } from './DeviceSchedule';
 import { DevicesTransfer } from './DevicesTransfer';
 import { approve, QuarantineBar, QuarantineRow } from './Quarantine';
@@ -80,7 +81,7 @@ export function Devices() {
     );
   }
 
-  const { devices, counts, kidsGroups, clock, quarantine, dhcp } = state.data;
+  const { devices, counts, kidsGroups, clock, quarantine, dhcp, you } = state.data;
   const newcomer = devices.find((d) => d.new && !later.has(d.id));
   const q = search.trim().toLowerCase();
   const shown = devices
@@ -100,6 +101,7 @@ export function Devices() {
         title={t('devices.title')}
         subtitle={t('devices.count', { count: counts.all, n: num(counts.all), online: num(counts.online) })}
       >
+        <GroupPause devices={devices} you={you} onSaved={reload} />
         <DevicesTransfer onImported={reload} />
       </PageHeader>
 
@@ -180,6 +182,7 @@ export function Devices() {
               device={d}
               clock={clock}
               dhcp={dhcp}
+              you={d.id === you}
               onSaved={reload}
               anomalies={anomalies.kind === 'ok' ? anomaliesOf(anomalies.data, d) : null}
               onAnomaliesChanged={reloadAnomalies}
@@ -272,6 +275,8 @@ type CardProps = {
   readonly clock: DeviceList['clock'];
   /** spikehog's DHCP server is set up, so the device can get a fixed address. */
   readonly dhcp: boolean;
+  /** The device this browser runs on. */
+  readonly you: boolean;
   readonly onSaved: () => void;
   /** The device's findings; null when it has none or they could not be read. */
   readonly anomalies: Anomalies | null;
@@ -285,7 +290,7 @@ function anomaliesOf(all: Anomalies, d: Device): Anomalies | null {
   return items.length === 0 ? null : { items, muted: all.muted };
 }
 
-function DeviceCard({ device: d, clock, dhcp, onSaved, anomalies, onAnomaliesChanged }: CardProps) {
+function DeviceCard({ device: d, clock, dhcp, you, onSaved, anomalies, onAnomaliesChanged }: CardProps) {
   const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState(false);
   const share = d.queriesDay === 0 ? 0 : d.blockedDay / d.queriesDay;
@@ -335,6 +340,9 @@ function DeviceCard({ device: d, clock, dhcp, onSaved, anomalies, onAnomaliesCha
               {d.mac !== null && ` · ${shortMAC(d.mac)}`}
               {d.privateMac && t('devices.privateMac')}
               {d.fixedIp !== null && t('devices.fixedIp')}
+              {d.role === 'router' && t('devices.roleRouter')}
+              {d.role === 'spikehog' && t('devices.roleSpikehog')}
+              {you && t('devices.you')}
             </span>
           </div>
           <span class={d.online ? 'presence presence-on' : 'presence'}>{d.online ? t('devices.online') : ago(d.lastSeen, Date.now())}</span>
@@ -350,7 +358,11 @@ function DeviceCard({ device: d, clock, dhcp, onSaved, anomalies, onAnomaliesCha
           <strong class={share >= highBlockedShare ? 'text-blocked' : undefined}>{percent(d.blockedDay, d.queriesDay)}</strong>
         </div>
       </div>
-      {d.profile === 'kids' && <DeviceScheduleRow device={d} clock={clock} onSaved={onSaved} />}
+      {d.profile === 'kids' ? (
+        <DeviceScheduleRow device={d} clock={clock} onSaved={onSaved} />
+      ) : (
+        <DevicePauseRow device={d} you={you} onSaved={onSaved} />
+      )}
       {d.profile === 'kids' && <DeviceCategories device={d} onSaved={onSaved} />}
       {d.profile === 'iot' && <DeviceIoTRow device={d} onSaved={onSaved} />}
       {d.quarantined && <QuarantineRow device={d} onSaved={onSaved} />}

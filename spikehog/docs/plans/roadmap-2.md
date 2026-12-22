@@ -259,6 +259,14 @@ cause, and "Дозволити" makes the next lookup pass.
 
 ## 8. Pause any device
 
+**Done.** A pause is the `blocked` override, now on any device (more time stays a kids device's); the panel
+writes `pause <client> <Unix seconds>` lines to the profiles file for the device's MAC address and addresses,
+and `rulefile.Client.Decide` blocks a paused client before anything else (`pause` in the journal and the site
+check). `POST /api/devices/pause {kind, minutes}` pauses a kind, 0 resumes it. The router (the default
+route's gateway, Linux only) and spikehog's own machine carry a `role` in `GET /api/devices`: a pause by kind
+leaves them out, and the UI asks twice before pausing one; `you` names the browser's device, and the UI warns
+before pausing it. Lengths: 15 min, 30 min, 1 h, 2 h.
+
 **Why.** "Dinner, all phones offline" is a common household wish. Overrides exist, but only for kids devices
 (`schedule.go`: `ErrBadOverride` names that limit).
 

@@ -1212,6 +1212,17 @@
   background: var(--color-neutral-background);
 }
 
+.group-pause {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-md);
+  margin-top: var(--space-lg);
+}
+
+.group-pause .dialog-actions {
+  margin-top: var(--space-sm);
+}
+
 .device-schedule-blocked {
   background: var(--color-status-blocked-soft);
 }

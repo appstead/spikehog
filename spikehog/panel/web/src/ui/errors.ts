@@ -88,6 +88,7 @@ function codeKey(code: ErrorCode): Key {
     case 'bad_profile':
     case 'bad_schedule':
     case 'bad_override':
+    case 'bad_pause':
     case 'bad_categories':
     case 'bad_quarantine':
     case 'bad_iot_allow':

@@ -88,6 +88,28 @@ describe('SiteCheckCard', () => {
     expect(calls.find((c) => c.key === 'PUT /api/devices')?.body).toEqual({ id: tablet.id, override: { mode: 'kids', minutes: 30 } });
   });
 
+  it('lifts a pause that keeps a device offline', async () => {
+    const until = new Date();
+    until.setHours(20, 45, 0, 0);
+    const calls = fakeApi({
+      'GET /api/devices': ok(devicesBody()),
+      'GET /api/check/site': ok(
+        check({ device: { id: tablet.id, name: 'Планшет', ip: tablet.ip, profile: 'standard' }, cause: 'pause', blockedBy: [], until: until.toISOString() }),
+      ),
+      'PUT /api/devices': ok({ id: tablet.id, applied: true, restarting: false }),
+    });
+    page();
+    await screen.findByRole('option', { name: 'Планшет' });
+
+    ask('school.example', tablet.id);
+
+    expect(await screen.findByText('«Планшет» на паузі до 20:45: доти не відкривається жоден сайт.')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Відновити' }));
+
+    expect(await screen.findByText('«Планшет» знову в мережі.')).toBeTruthy();
+    expect(calls.find((c) => c.key === 'PUT /api/devices')?.body).toEqual({ id: tablet.id, override: { mode: '', minutes: 0 } });
+  });
+
   it('checks a journal row for the device behind its address at once', async () => {
     history.replaceState(null, '', `/lists?check=ads.example&ip=${tablet.addresses[1] ?? ''}`);
     const calls = fakeApi({ 'GET /api/devices': ok(devicesBody()), 'GET /api/check/site': ok(check()) });

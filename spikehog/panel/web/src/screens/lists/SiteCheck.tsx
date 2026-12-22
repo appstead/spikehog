@@ -163,6 +163,10 @@ function causeText(check: SiteCheck, device: Device | null): string {
   switch (check.cause) {
     case 'paused':
       return t('sitecheck.paused');
+    case 'pause':
+      return check.until === null
+        ? t('sitecheck.pause', { device: name })
+        : t('sitecheck.pauseUntil', { device: name, time: clockTime(check.until, Date.now()) });
     case 'iot':
       return t('sitecheck.iot', { domain, device: name });
     case 'quarantine':
@@ -248,6 +252,11 @@ function SiteAction({ check, device, onChanged }: AnswerProps) {
           tone: 'success',
           text: applied ? t('journal.addedToList', { domain: check.domain, who: name }) : t('journal.savedPending'),
         });
+      });
+    case 'pause':
+      return button(t('devicePause.resume'), async () => {
+        await updateDevice(id, { override: { mode: null } });
+        showToast({ tone: 'success', text: t('devicePause.resumed', { name }) });
       });
     case 'quarantine':
       return button(t('sitecheck.approve'), async () => {

@@ -19,7 +19,9 @@ type SiteCause string
 const (
 	// CausePaused: protection is paused, so nothing is blocked.
 	CausePaused SiteCause = "paused"
-	// CauseIoT, CauseQuarantine and CauseSchedule: the device's own settings (rulefile.Client.Decide).
+	// CausePause, CauseIoT, CauseQuarantine and CauseSchedule: the device's own settings
+	// (rulefile.Client.Decide).
+	CausePause      SiteCause = rulefile.BlockPause
 	CauseIoT        SiteCause = rulefile.BlockIoT
 	CauseQuarantine SiteCause = rulefile.BlockQuarantine
 	CauseSchedule   SiteCause = rulefile.BlockSchedule
@@ -45,7 +47,8 @@ type SiteCheck struct {
 	BlockedBy []BlockMatch `json:"blockedBy"`
 	// Rules are the user's allow and block rules that cover the domain.
 	Rules []Rule `json:"rules"`
-	// Until is when the device's schedule lets it back on (CauseSchedule), if it changes within a week.
+	// Until is when the device's pause ends (CausePause), or when its schedule lets it back on (CauseSchedule)
+	// if it changes within a week.
 	Until *time.Time `json:"until,omitempty"`
 }
 
@@ -105,7 +108,11 @@ func (o *Ops) CheckSite(ctx context.Context, input, deviceID string, now time.Ti
 	verdict := client.Decide(domain, now)
 	if verdict.Block != "" {
 		check.Blocked, check.Cause = true, SiteCause(verdict.Block)
-		if verdict.Block == rulefile.BlockSchedule {
+		switch verdict.Block {
+		case rulefile.BlockPause:
+			until := client.PausedUntil.UTC()
+			check.Until = &until
+		case rulefile.BlockSchedule:
 			check.Until = scheduleEnd(&d, now)
 		}
 
