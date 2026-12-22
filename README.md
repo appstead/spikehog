@@ -406,6 +406,7 @@ A phone that rotates its MAC address per network (Private Wi-Fi Address on iOS, 
 Android) comes back as a new device when it picks a new one, and lands in quarantine again: switch that
 off for your home network on the phone, or approve it once more.
 
+## Bypass protection
 
 spikehog filters only the queries that reach it. Three ways around it, and what stops each:
 
