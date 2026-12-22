@@ -16,6 +16,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -52,6 +53,7 @@ const (
 var (
 	ErrBadPrimaryAddress = errors.New("the primary's address is an IP address or local name, with a port if not 8443")
 	ErrBadSyncToken      = errors.New("not an access token")
+	ErrBadFingerprint    = errors.New("not a certificate fingerprint")
 	ErrNotStandby        = errors.New("this spikehog is not a standby")
 	// ErrStandbyManaged is a change to what a standby copies from its primary.
 	ErrStandbyManaged = errors.New("this spikehog is a standby: change it on the primary")
@@ -202,47 +204,71 @@ func (l *standbyLink) recorded(try time.Time, doc *syncDoc, skew time.Duration, 
 	l.state.LastSync, l.state.Error, l.state.Skew, l.state.Release = try, "", skew, doc.Release
 }
 
+// fingerprintPattern: fingerprint's format.
+var fingerprintPattern = regexp.MustCompile(`^([0-9A-F]{2}:){31}[0-9A-F]{2}$`)
+
 // Pairing is what the user gives to make this spikehog a standby.
 type Pairing struct {
 	Address string
 	Token   string
+	// Fingerprint is the primary's CA as the user confirmed it, from PrimaryFingerprint.
+	Fingerprint string
 	// Own is this panel's CA fingerprint: a spikehog cannot be its own standby.
 	Own string
 }
 
-// PairStandby makes this spikehog a standby of the primary at p.Address, once its first sync works; it
-// returns the fingerprint of the primary's CA, now pinned.
-func (o *Ops) PairStandby(ctx context.Context, p Pairing) (string, error) {
-	primary, err := primaryAddress(p.Address, o.cfg.AllowedHosts)
+// PrimaryFingerprint is the CA fingerprint of the spikehog at address, for the user to compare before the
+// token goes there; own is this panel's.
+func (o *Ops) PrimaryFingerprint(ctx context.Context, address, own string) (string, error) {
+	primary, err := primaryAddress(address, o.cfg.AllowedHosts)
 	if err != nil {
 		return "", err
 	}
-
-	if !strings.HasPrefix(p.Token, TokenPrefix) || strings.ContainsAny(p.Token, " \t\r\n") {
-		return "", ErrBadSyncToken
-	}
-
-	o.standby.syncMu.Lock()
-	defer o.standby.syncMu.Unlock()
 
 	fp, err := primaryCA(ctx, primary)
 	if err != nil {
 		return "", err
 	}
 
-	if p.Own == fp {
+	if fp == own {
 		return "", syncErr(codeStandbySelf, errors.New("that address is this spikehog"))
 	}
 
-	cfg := &standbyConfig{Primary: primary, Token: p.Token, Fingerprint: fp, PairedAt: time.Now().UTC()}
+	return fp, nil
+}
+
+// PairStandby makes this spikehog a standby of the primary at p.Address, once its first sync works. The CA
+// p.Fingerprint names is pinned: the token goes to no one else.
+func (o *Ops) PairStandby(ctx context.Context, p Pairing) error {
+	primary, err := primaryAddress(p.Address, o.cfg.AllowedHosts)
+	if err != nil {
+		return err
+	}
+
+	if !strings.HasPrefix(p.Token, TokenPrefix) || strings.ContainsAny(p.Token, " \t\r\n") {
+		return ErrBadSyncToken
+	}
+
+	if !fingerprintPattern.MatchString(p.Fingerprint) {
+		return ErrBadFingerprint
+	}
+
+	if p.Own == p.Fingerprint {
+		return syncErr(codeStandbySelf, errors.New("that address is this spikehog"))
+	}
+
+	o.standby.syncMu.Lock()
+	defer o.standby.syncMu.Unlock()
+
+	cfg := &standbyConfig{Primary: primary, Token: p.Token, Fingerprint: p.Fingerprint, PairedAt: time.Now().UTC()}
 
 	if err := o.syncOnce(ctx, cfg); err != nil {
-		return "", err
+		return err
 	}
 
 	o.log.Info("Ops.PairStandby: this spikehog is now a standby", "primary", primary)
 
-	return fp, nil
+	return nil
 }
 
 // UnpairStandby makes this spikehog stand alone again; what it copied stays.

@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -38,7 +39,8 @@ func newPair(t *testing.T) *pair {
 func (p *pair) connect() (result, map[string]any) {
 	p.standby.t.Helper()
 
-	return p.standby.do(http.MethodPost, "/api/standby", `{"address":"`+p.address+`","token":"`+p.token+`"}`)
+	return p.standby.do(http.MethodPost, "/api/standby",
+		`{"address":"`+p.address+`","token":"`+p.token+`","fingerprint":"`+p.certs.Fingerprint()+`"}`)
 }
 
 func (p *pair) syncNow() (result, map[string]any) {
@@ -234,7 +236,10 @@ func TestPairingNeedsASyncTokenTheyKnow(t *testing.T) {
 		TokenPrefix + "wrong": codePrimaryBadToken,
 		readToken:             codePrimaryWrongScope,
 	} {
-		res, body := p.standby.do(http.MethodPost, "/api/standby", `{"address":"`+p.address+`","token":"`+token+`"}`)
+		wrong := *p
+		wrong.token = token
+
+		res, body := wrong.connect()
 		if res.status != http.StatusBadGateway || body["error"] != code {
 			t.Errorf("%s: %d %v", code, res.status, body)
 		}
@@ -326,7 +331,15 @@ func TestAStandbyRefusesAPrimaryWhoseCertificateAuthorityChanged(t *testing.T) {
 func TestASpikehogCannotBeItsOwnStandby(t *testing.T) {
 	p := newPair(t)
 
-	res, body := p.primary.do(http.MethodPost, "/api/standby", `{"address":"`+p.address+`","token":"`+p.token+`"}`)
+	res, body := p.primary.do(http.MethodPost, "/api/standby/fingerprint", `{"address":"`+p.address+`"}`)
+	if res.status != http.StatusBadGateway || body["error"] != codeStandbySelf {
+		t.Errorf("its own fingerprint: %d %v", res.status, body)
+	}
+
+	self := *p
+	self.standby = p.primary
+
+	res, body = self.connect()
 	if res.status != http.StatusBadGateway || body["error"] != codeStandbySelf {
 		t.Errorf("pairing with itself: %d %v", res.status, body)
 	}
@@ -388,5 +401,40 @@ func TestAPrimaryOfAnOlderReleaseAsksToUpdateBoth(t *testing.T) {
 	err := syncStatusError(http.StatusNotFound)
 	if se, ok := errors.AsType[*SyncError](err); !ok || se.Code != codeSyncVersion {
 		t.Errorf("404: %v", err)
+	}
+}
+
+func TestThePrimarysFingerprintIsReadWithoutSendingTheToken(t *testing.T) {
+	p := newPair(t)
+
+	var authorized atomic.Bool
+
+	next := p.primary.srv.Config.Handler
+	p.primary.srv.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "" {
+			authorized.Store(true)
+		}
+
+		next.ServeHTTP(w, r)
+	})
+
+	res, body := p.standby.do(http.MethodPost, "/api/standby/fingerprint", `{"address":"`+p.address+`"}`)
+	expectStatus(t, res, http.StatusOK)
+
+	if body["fingerprint"] != p.certs.Fingerprint() {
+		t.Errorf("fingerprint %v, want %s", body["fingerprint"], p.certs.Fingerprint())
+	}
+
+	// another machine's fingerprint, or none: no token goes out, nothing is restored
+	for fp, code := range map[string]string{strings.Repeat("AB:", 31) + "AB": codePrimaryChanged, "": "bad_fingerprint"} {
+		_, body := p.standby.do(http.MethodPost, "/api/standby",
+			`{"address":"`+p.address+`","token":"`+p.token+`","fingerprint":"`+fp+`"}`)
+		if body["error"] != code {
+			t.Errorf("fingerprint %q: %v, want %s", fp, body, code)
+		}
+	}
+
+	if authorized.Load() || p.standby.ops.standby.paired() != "" {
+		t.Errorf("the token was sent: %v; paired: %q", authorized.Load(), p.standby.ops.standby.paired())
 	}
 }

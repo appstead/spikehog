@@ -37,34 +37,73 @@ const fillAndSubmit = async (address: string, token: string) => {
   fireEvent.click(screen.getByRole('button', { name: 'Зробити резервним' }));
 };
 
+const confirm = async () => {
+  fireEvent.click(await screen.findByRole('button', { name: 'Збігається, підключити' }));
+};
+
+const fingerprint = standbyPaired().primary.fingerprint;
+const found = { 'POST /api/standby/fingerprint': ok({ fingerprint }) };
+
 describe('StandbyCard', () => {
   it('makes this spikehog a standby with the address and token, then shows the primary', async () => {
     let paired = false;
     const onCopied = vi.fn();
     const calls = fakeApi({
+      ...found,
       'GET /api/standby': () => ok(paired ? standbyPaired() : alone),
       'POST /api/standby': () => {
         paired = true;
 
-        return ok({ fingerprint: standbyPaired().primary.fingerprint });
+        return ok({ fingerprint });
       },
     });
     card(onCopied);
 
     await fillAndSubmit(' 192.168.0.42 ', ' spikehog_abc ');
 
+    // the token stays here until the user has compared the certificate
+    expect(await screen.findByText(fingerprint)).toBeTruthy();
+    expect(calls.find((c) => c.key === 'POST /api/standby/fingerprint')?.body).toEqual({ address: '192.168.0.42' });
+    expect(JSON.stringify(calls)).not.toContain('spikehog_abc');
+    await confirm();
+
     expect(await screen.findByText(/Копіює з 192.168.0.42:8443/)).toBeTruthy();
-    expect(calls.find((c) => c.key === 'POST /api/standby')?.body).toEqual({ address: '192.168.0.42', token: 'spikehog_abc' });
+    expect(calls.find((c) => c.key === 'POST /api/standby')?.body).toEqual({
+      address: '192.168.0.42', token: 'spikehog_abc', fingerprint,
+    });
     expect(onCopied).toHaveBeenCalledOnce();
   });
 
   it('says why the primary refused, in words the user can act on', async () => {
-    fakeApi({ 'GET /api/standby': ok(alone), 'POST /api/standby': fail(502, 'primary_wrong_scope') });
+    fakeApi({ ...found, 'GET /api/standby': ok(alone), 'POST /api/standby': fail(502, 'primary_wrong_scope') });
     card();
 
     await fillAndSubmit('192.168.0.42', 'spikehog_abc');
+    await confirm();
 
     expect((await screen.findByRole('alert')).textContent).toContain('доступом «Резервний сервер»');
+  });
+
+  it('sends nothing more when the fingerprint is not the one on the primary', async () => {
+    const calls = fakeApi({ ...found, 'GET /api/standby': ok(alone) });
+    card();
+
+    await fillAndSubmit('192.168.0.42', 'spikehog_abc');
+    fireEvent.click(await screen.findByRole('button', { name: 'Скасувати' }));
+
+    expect(screen.getByLabelText<HTMLInputElement>('Адреса основного spikehog').value).toBe('192.168.0.42');
+    expect(calls.some((c) => c.key === 'POST /api/standby')).toBe(false);
+  });
+
+  it('asks to start again when another certificate answers after the comparison', async () => {
+    fakeApi({ ...found, 'GET /api/standby': ok(alone), 'POST /api/standby': fail(502, 'primary_changed') });
+    card();
+
+    await fillAndSubmit('192.168.0.42', 'spikehog_abc');
+    await confirm();
+
+    expect((await screen.findByRole('alert')).textContent).toContain('токен не надіслано');
+    expect(screen.getByRole('button', { name: 'Зробити резервним' })).toBeTruthy();
   });
 
   it('on a primary, says it has standbys and still offers to become one', async () => {

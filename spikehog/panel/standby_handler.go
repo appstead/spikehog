@@ -14,6 +14,7 @@ import (
 func (s *Server) standbyRoutes(r chi.Router) {
 	r.Get("/", s.handleStandby)
 	r.Post("/", s.handlePairStandby)
+	r.Post("/fingerprint", s.handlePrimaryFingerprint)
 	r.Delete("/", s.handleUnpairStandby)
 	r.Post("/sync", s.handleSyncStandby)
 }
@@ -58,9 +59,40 @@ func (s *Server) handleStandby(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, view)
 }
 
+// handlePrimaryFingerprint serves POST /api/standby/fingerprint {address}: the CA of the spikehog there, for
+// the user to compare before pairing.
+func (s *Server) handlePrimaryFingerprint(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Address string `json:"address"`
+	}
+	if !readJSON(w, r, &body) {
+		return
+	}
+
+	fp, err := s.PrimaryFingerprint(r.Context(), body.Address, s.ownFingerprint())
+	if err != nil {
+		s.writeStandbyError(w, "read the primary's fingerprint for", err)
+
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]string{"fingerprint": fp})
+}
+
+// ownFingerprint is this panel's CA fingerprint; "" when HTTPS is off.
+func (s *Server) ownFingerprint() string {
+	if s.tls == nil {
+		return ""
+	}
+
+	return s.tls.Fingerprint()
+}
+
 type pairBody struct {
 	Address string `json:"address"`
 	Token   string `json:"token"`
+	// Fingerprint is the primary's CA as POST /api/standby/fingerprint gave it and the user confirmed.
+	Fingerprint string `json:"fingerprint"`
 }
 
 // handlePairStandby serves POST /api/standby: this spikehog becomes a standby of the primary named.
@@ -70,12 +102,9 @@ func (s *Server) handlePairStandby(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	own := ""
-	if s.tls != nil {
-		own = s.tls.Fingerprint()
-	}
-
-	fp, err := s.PairStandby(r.Context(), Pairing{Address: body.Address, Token: strings.TrimSpace(body.Token), Own: own})
+	err := s.PairStandby(r.Context(), Pairing{
+		Address: body.Address, Token: strings.TrimSpace(body.Token), Fingerprint: body.Fingerprint, Own: s.ownFingerprint(),
+	})
 	if err != nil {
 		s.writeStandbyError(w, "pair", err)
 
@@ -83,7 +112,7 @@ func (s *Server) handlePairStandby(w http.ResponseWriter, r *http.Request) {
 	}
 
 	s.log.Info("standby paired", "primary", s.standby.paired(), "client", clientAddr(r))
-	writeJSON(w, http.StatusOK, map[string]string{"fingerprint": fp})
+	writeJSON(w, http.StatusOK, map[string]string{"fingerprint": body.Fingerprint})
 }
 
 // handleUnpairStandby serves DELETE /api/standby.
@@ -122,6 +151,8 @@ func (s *Server) writeStandbyError(w http.ResponseWriter, what string, err error
 		writeError(w, http.StatusUnprocessableEntity, "bad_address", err.Error())
 	case errors.Is(err, ErrBadSyncToken):
 		writeError(w, http.StatusUnprocessableEntity, "bad_token", err.Error())
+	case errors.Is(err, ErrBadFingerprint):
+		writeError(w, http.StatusUnprocessableEntity, "bad_fingerprint", err.Error())
 	case errors.Is(err, ErrNotStandby):
 		writeError(w, http.StatusConflict, "not_standby", err.Error())
 	default:

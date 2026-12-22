@@ -111,11 +111,21 @@ export async function getStandby(): Promise<StandbyView> {
 /** Pairing connects to the primary and copies it once: it takes as long as a restore. */
 const pairTimeoutMs = 60_000;
 
-/** Makes this spikehog a standby; returns the fingerprint of the primary's CA it pinned. */
-export async function pairStandby(address: string, token: string): Promise<string> {
-  const o = asRecord(await request('POST', '/api/standby', { address, token }, { timeoutMs: pairTimeoutMs }));
+/** The fingerprint of the CA that answers at address, to compare with the primary's; sends no token. */
+export async function getPrimaryFingerprint(address: string): Promise<string> {
+  return field(asRecord(await request('POST', '/api/standby/fingerprint', { address })), 'fingerprint', isString);
+}
 
-  return field(o, 'fingerprint', isString);
+export interface Pairing {
+  readonly address: string;
+  readonly token: string;
+  /** The fingerprint the user confirmed; the panel sends the token to no other certificate. */
+  readonly fingerprint: string;
+}
+
+/** Makes this spikehog a standby of the primary, whose CA it pins. */
+export async function pairStandby(p: Pairing): Promise<void> {
+  await request('POST', '/api/standby', p, { timeoutMs: pairTimeoutMs });
 }
 
 export async function unpairStandby(): Promise<void> {

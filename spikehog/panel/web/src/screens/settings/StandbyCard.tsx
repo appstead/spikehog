@@ -3,7 +3,7 @@ import type { ComponentChildren } from 'preact';
 import { useState } from 'preact/hooks';
 
 import { ApiError } from '../../api/client';
-import { getStandby, pairStandby, syncStandbyNow, unpairStandby } from '../../api/standby';
+import { getPrimaryFingerprint, getStandby, pairStandby, syncStandbyNow, unpairStandby } from '../../api/standby';
 import type { PrimaryInfo, StandbyView } from '../../api/standby';
 import { t } from '../../i18n';
 import { ago, durationWords } from '../../lib/format';
@@ -12,6 +12,7 @@ import { useLoad } from '../../lib/useLoad';
 import { Alert } from '../../ui/Alert';
 import { ConfirmDialog } from '../../ui/ConfirmDialog';
 import { codeText, errorText } from '../../ui/errors';
+import { Fingerprint } from '../../ui/HttpsNote';
 import { LoadError, Skeleton } from '../../ui/Page';
 import { showToast } from '../../ui/toast';
 
@@ -70,23 +71,77 @@ function PairForm({ view, onPaired }: PairFormProps) {
   const [token, setToken] = useState('');
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
+  // the certificate found at the address; the token goes to it only once the user has compared it
+  const [found, setFound] = useState<string | null>(null);
 
-  const submit = async (e: Event) => {
-    e.preventDefault();
+  const run = async (step: () => Promise<void>) => {
     setBusy(true);
     setProblem(null);
     try {
-      const fingerprint = await pairStandby(address.trim(), token.trim());
-      showToast({ tone: 'success', text: t('standbyCard.paired') });
-      setToken('');
-      await onPaired();
-      showToast({ tone: 'info', text: t('standbyCard.fingerprint', { fingerprint: fingerprint.slice(0, 23) }) });
+      await step();
     } catch (err) {
-      setProblem(err instanceof ApiError ? codeText(err.code) : errorText(err));
+      setProblem(errorText(err));
     } finally {
       setBusy(false);
     }
   };
+
+  const find = (e: Event) => {
+    e.preventDefault();
+    void run(async () => {
+      setFound(await getPrimaryFingerprint(address.trim()));
+    });
+  };
+
+  const pair = (fingerprint: string) => {
+    void run(async () => {
+      try {
+        await pairStandby({ address: address.trim(), token: token.trim(), fingerprint });
+      } catch (err) {
+        setFound(null);
+        if (err instanceof ApiError && err.code === 'primary_changed') {
+          setProblem(t('standbyCard.otherAnswer'));
+
+          return;
+        }
+        throw err;
+      }
+      showToast({ tone: 'success', text: t('standbyCard.paired') });
+      await onPaired();
+    });
+  };
+
+  if (found !== null) {
+    return (
+      <div class="standby-form">
+        <p class="setting-title">{t('standbyCard.compare', { address: address.trim() })}</p>
+        <Fingerprint value={found} />
+        <p class="setting-text">{t('standbyCard.compareText')}</p>
+        <div class="update-actions">
+          <button
+            type="button"
+            class="button button-primary"
+            disabled={busy}
+            onClick={() => {
+              pair(found);
+            }}
+          >
+            {busy ? t('standbyCard.pairing') : t('standbyCard.same')}
+          </button>
+          <button
+            type="button"
+            class="button button-secondary"
+            disabled={busy}
+            onClick={() => {
+              setFound(null);
+            }}
+          >
+            {t('common.cancel')}
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <>
@@ -95,7 +150,7 @@ function PairForm({ view, onPaired }: PairFormProps) {
           {t('standbyCard.primary', { count: view.standbys.length })}
         </p>
       )}
-      <form class="standby-form" onSubmit={(e) => void submit(e)}>
+      <form class="standby-form" onSubmit={find}>
         <p class="setting-text">
           {t('standbyCard.how')}
         </p>
@@ -139,7 +194,7 @@ function PairForm({ view, onPaired }: PairFormProps) {
         {problem !== null && <Alert tone="error">{problem}</Alert>}
         <div class="update-actions">
           <button type="submit" class="button button-primary" disabled={busy}>
-            {busy ? t('standbyCard.pairing') : t('standbyCard.pair')}
+            {busy ? t('standbyCard.checking') : t('standbyCard.pair')}
           </button>
         </div>
       </form>
@@ -202,7 +257,7 @@ function Paired({ primary, onChanged }: PairedProps) {
         </Alert>
       )}
       <p class="setting-text">{t('standbyCard.fingerprintHint')}</p>
-      <code class="fingerprint">{primary.fingerprint}</code>
+      <Fingerprint value={primary.fingerprint} />
       <div class="update-actions">
         <button
           type="button"

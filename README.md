@@ -193,8 +193,8 @@ by: the router hands it out as the second DNS server, and it filters the same wa
 
 1. On the primary: *Settings → Access for AI assistants → New token*, access *Standby server*.
 2. On the second spikehog: *Settings → Standby server*: the primary's address (its HTTPS port, 8443
-   unless changed) and the token. Compare the certificate fingerprint it shows with the primary's
-   (*Settings → HTTPS*).
+   unless changed) and the token. It shows the primary's certificate fingerprint: compare it
+   with the one on the primary (*Settings → HTTPS*) and confirm. The token is sent only after that.
 3. In the router, set the second DNS server to the standby's address.
 
 The standby copies the rules, devices, profiles, schedules, quarantine mode and DNS settings every 5 minutes
