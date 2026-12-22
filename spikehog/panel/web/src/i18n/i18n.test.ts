@@ -1,9 +1,23 @@
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { en } from './en';
+import { cards as enCards } from './en/cards';
+import { devices as enDevices } from './en/devices';
+import { journal as enJournal } from './en/journal';
+import { overview as enOverview } from './en/overview';
+import { settings as enSettings } from './en/settings';
+import { shell as enShell } from './en/shell';
+import { welcome as enWelcome } from './en/welcome';
 import { detectLang, setLang, t, tRich } from './index';
 import type { Message } from './types';
 import { uk } from './uk';
+import { cards } from './uk/cards';
+import { devices } from './uk/devices';
+import { journal } from './uk/journal';
+import { overview } from './uk/overview';
+import { settings } from './uk/settings';
+import { shell } from './uk/shell';
+import { welcome } from './uk/welcome';
 
 afterEach(() => {
   setLang('uk');
@@ -13,6 +27,17 @@ const forms = (m: Message): readonly string[] => (typeof m === 'string' ? [m] : 
 const placeholders = (s: string): string => [...s.matchAll(/\{(\w+)\}/g)].map((p) => p[1]).sort().join(',');
 
 describe('the catalogs', () => {
+  // the screens' catalogs are spread into one: a key two of them hold keeps only the last text
+  it('never hold one key in two screens', () => {
+    for (const parts of [
+      [shell, overview, journal, devices, settings, cards, welcome],
+      [enShell, enOverview, enJournal, enDevices, enSettings, enCards, enWelcome],
+    ]) {
+      const keys = parts.flatMap((p) => Object.keys(p));
+      expect(keys.filter((k, i) => keys.indexOf(k) !== i)).toEqual([]);
+    }
+  });
+
   it('have the same keys in both languages', () => {
     expect(Object.keys(en).sort()).toEqual(Object.keys(uk).sort());
   });
