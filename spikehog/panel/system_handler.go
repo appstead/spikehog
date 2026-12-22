@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"time"
 
+	"github.com/go-chi/chi/v5"
 	"github.com/miekg/dns"
 
 	"github.com/0xERR0R/blocky/spikehog/rulefile"
@@ -160,6 +161,13 @@ type deviceCheck struct {
 	IP string `json:"ip"`
 	// Seen: this device's queries reached spikehog in the last seenWithin.
 	Seen bool `json:"seen"`
+}
+
+// checkRoutes are /api/check, inside the session group: the setup wizard's checks and the site check.
+func (s *Server) checkRoutes(r chi.Router) {
+	r.Get("/", s.handleCheck)
+	r.Get("/browser", s.handleBrowserCheck)
+	r.Get("/site", s.handleSiteCheck)
 }
 
 // handleCheck serves GET /api/check: the setup wizard's last step.

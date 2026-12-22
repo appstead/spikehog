@@ -30,7 +30,7 @@ export interface RuleChange {
 
 const isAction = oneOf(ruleActions);
 
-function parseRule(v: unknown): Rule {
+export function parseRule(v: unknown): Rule {
   const o = asRecord(v);
 
   return {

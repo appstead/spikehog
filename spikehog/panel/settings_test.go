@@ -58,6 +58,7 @@ func TestSettingsNeedSession(t *testing.T) {
 		{http.MethodGet, "/api/system", ""},
 		{http.MethodGet, "/api/check", ""},
 		{http.MethodGet, "/api/check/browser?token=0123456789abcdef", ""},
+		{http.MethodGet, "/api/check/site?domain=example.org", ""},
 	} {
 		res, _ := h.do(req.method, req.path, req.body)
 		expectStatus(t, res, http.StatusUnauthorized)

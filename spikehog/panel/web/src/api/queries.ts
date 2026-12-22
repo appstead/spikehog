@@ -52,7 +52,7 @@ export interface QueryCounts {
   readonly allowed: number;
 }
 
-function parseMatch(v: unknown): BlockMatch {
+export function parseMatch(v: unknown): BlockMatch {
   const o = asRecord(v);
 
   return { list: field(o, 'list', isString), rule: optionalString(o, 'rule') };

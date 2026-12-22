@@ -104,18 +104,24 @@ type QueryResult struct {
 	ReturnCode   string `json:"returnCode"`
 }
 
-// Query resolves name (type A) through Blocky's resolvers, as a device without a profile would.
-func (b *Blocky) Query(ctx context.Context, name string) (QueryResult, error) {
+// Query resolves name (type A) through Blocky's resolvers as a client named client (its list groups in
+// clientGroupsBlock); "" asks as the panel's machine, a device without a profile. Blocky takes the name from
+// an "id-<client>." host.
+func (b *Blocky) Query(ctx context.Context, name, client string) (QueryResult, error) {
 	body, err := json.Marshal(map[string]string{"query": name, "type": "A"})
 	if err != nil {
 		return QueryResult{}, err
 	}
 
+	host := ""
+	if client != "" {
+		host = "id-" + client + ".spikehog.internal"
+	}
+
 	var res QueryResult
 
-	err = b.do(ctx, b.client, http.MethodPost, "/api/query", bytes.NewReader(body), func(r io.Reader) error {
-		return json.NewDecoder(r).Decode(&res)
-	})
+	req := blockyRequest{method: http.MethodPost, path: "/api/query", body: bytes.NewReader(body), host: host}
+	err = b.do(ctx, b.client, req, func(r io.Reader) error { return json.NewDecoder(r).Decode(&res) })
 
 	return res, err
 }
@@ -138,20 +144,31 @@ func (b *Blocky) get(ctx context.Context, path string, decode func(io.Reader) er
 func (b *Blocky) send(
 	ctx context.Context, client *http.Client, method, path string, decode func(io.Reader) error,
 ) error {
-	return b.do(ctx, client, method, path, nil, decode)
+	return b.do(ctx, client, blockyRequest{method: method, path: path}, decode)
 }
 
-// do sends body (JSON; nil for none) and decodes a 2xx answer.
-func (b *Blocky) do(
-	ctx context.Context, client *http.Client, method, path string, body io.Reader, decode func(io.Reader) error,
-) error {
-	req, err := http.NewRequestWithContext(ctx, method, b.base+path, body)
+// blockyRequest is one call to Blocky's API: body is JSON (nil for none); host, when set, is the Host header.
+type blockyRequest struct {
+	method, path string
+	body         io.Reader
+	host         string
+}
+
+// do sends the request and decodes a 2xx answer.
+func (b *Blocky) do(ctx context.Context, client *http.Client, r blockyRequest, decode func(io.Reader) error) error {
+	path := r.path
+
+	req, err := http.NewRequestWithContext(ctx, r.method, b.base+path, r.body)
 	if err != nil {
 		return err
 	}
 
-	if body != nil {
+	if r.body != nil {
 		req.Header.Set("Content-Type", "application/json")
+	}
+
+	if r.host != "" {
+		req.Host = r.host
 	}
 
 	resp, err := client.Do(req)

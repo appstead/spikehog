@@ -230,6 +230,14 @@ file, so a standby refuses it as before.
 
 ## 7. "Why does this site not work?"
 
+**Done.** `GET /api/check/site?domain=&device=` (`panel/sitecheck.go`). The device's own settings are decided by
+`rulefile.Client.Decide`, which `rulesresolver` now acts on too, read from the profiles file the panel writes;
+the rules and lists by Blocky's `POST /api/query`, asked once per client name the device has (an `id-<name>.`
+Host header, Blocky's client id), so its list groups are the device's. Those lookups show in the journal as
+queries from the panel's machine. *Lists* has the card; a blocked journal row opens it with its domain and
+device. The fix follows the cause: allow for every device (a list), remove the rule, add to the device's IoT
+list, approve the quarantined device, or +30 min against the schedule; there is no per-device allow rule.
+
 **Why.** "A site does not open" is the first question every DNS-blocker user asks. Today the answer takes digging
 through the journal.
 

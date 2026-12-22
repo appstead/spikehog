@@ -956,6 +956,35 @@
 
 /* ---- lists */
 
+.site-check {
+  margin-bottom: var(--space-lg);
+}
+
+.site-check .rule-form {
+  flex-wrap: wrap;
+}
+
+.site-check .rule-form .input {
+  min-width: 200px;
+}
+
+.site-answer {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-md);
+  padding: var(--space-md) var(--space-lg);
+  border: 1px solid var(--color-neutral-border);
+  border-radius: var(--radius-md);
+  background: var(--color-neutral-surface);
+}
+
+.site-answer-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-sm);
+}
+
 .lists-grid {
   display: grid;
   grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);

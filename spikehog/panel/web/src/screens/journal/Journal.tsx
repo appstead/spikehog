@@ -12,7 +12,7 @@ import type { Key } from '../../i18n';
 import { eventTime, num } from '../../lib/format';
 import { groupTitle, outcome, outcomeLabel } from '../../lib/groups';
 import type { Outcome } from '../../lib/groups';
-import { queryParam, replaceQuery } from '../../lib/router';
+import { navigate, queryParam, replaceQuery } from '../../lib/router';
 import { nodeSuffix, useStandby } from '../../lib/standby';
 import { Alert } from '../../ui/Alert';
 import { Badge } from '../../ui/Badge';
@@ -557,6 +557,18 @@ function Details({ entry: e, deviceName, hide, onChanged }: DetailsProps) {
           >
             {blocked ? <Check size={16} aria-hidden="true" /> : <Ban size={16} aria-hidden="true" />}
             {blocked ? t('journal.allowAll') : t('journal.blockAll')}
+          </button>
+        )}
+        {blocked && (
+          <button
+            type="button"
+            class="button button-ghost"
+            onClick={() => {
+              navigate('lists', { check: e.domain, ip: e.clientIp });
+            }}
+          >
+            <Search size={16} aria-hidden="true" />
+            {t('journal.checkNow')}
           </button>
         )}
       </div>

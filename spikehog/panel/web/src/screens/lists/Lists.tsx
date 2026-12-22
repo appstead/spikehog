@@ -18,6 +18,7 @@ import { LoadError, PageHeader, Skeleton } from '../../ui/Page';
 import { changeText, ruleErrorText } from '../../ui/ruleActions';
 import { Segmented } from '../../ui/Segmented';
 import { showToast } from '../../ui/toast';
+import { SiteCheckCard } from './SiteCheck';
 
 /** While a refresh runs (or a rule is being applied) the screen asks this often. */
 const busyPollMs = 3000;
@@ -26,6 +27,7 @@ export function Lists() {
   return (
     <>
       <PageHeader title={t('lists.title')} subtitle={t('lists.subtitle')} />
+      <SiteCheckCard />
       <div class="lists-grid">
         <Blocklists />
         <MyRules />

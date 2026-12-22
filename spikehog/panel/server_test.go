@@ -40,6 +40,12 @@ type fakeBlocky struct {
 	restarting bool
 	// blockedNames are the names /api/query answers as blocked, with Blocky's reason.
 	blockedNames map[string]string
+	// blockedFor are more of them for a client name given as an "id-<name>." host: its list groups.
+	blockedFor map[string]map[string]string
+	// rulesDir, when set, holds the panel's rule files, which /api/query applies first, as rulesresolver does.
+	rulesDir string
+	// askedAs are the client names /api/query was asked as, "" for none.
+	askedAs []string
 }
 
 // paused is the duration Blocky was last disabled for; empty if never.
@@ -118,15 +124,47 @@ func (f *fakeBlocky) query(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	name := strings.TrimSuffix(body.Query, ".")
+	client := ""
+	if id, ok := strings.CutPrefix(r.Host, "id-"); ok {
+		client, _, _ = strings.Cut(id, ".")
+	}
+	f.askedAs = append(f.askedAs, client)
+
 	res := QueryResult{Reason: "RESOLVED (https://dns.quad9.net/dns-query)", Response: "A (1.2.3.4)",
 		ResponseType: "RESOLVED", ReturnCode: "NOERROR"}
-	if reason, ok := f.blockedNames[strings.TrimSuffix(body.Query, ".")]; ok {
+	if reason, ok := f.listReason(name, client); ok {
 		res = QueryResult{Reason: reason, Response: "A (0.0.0.0)", ResponseType: "BLOCKED", ReturnCode: "NOERROR"}
 	}
 
 	if err := json.NewEncoder(w).Encode(res); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 	}
+}
+
+// listReason is why the fake blocks name for client: the user's rules first, then the lists.
+func (f *fakeBlocky) listReason(name, client string) (string, bool) {
+	if f.rulesDir != "" {
+		read := func(file string) rulefile.Set {
+			raw, _ := os.ReadFile(filepath.Join(f.rulesDir, file))
+
+			return rulefile.Parse(raw)
+		}
+		if _, ok := read(rulefile.AllowFile).Match(name); ok {
+			return "", false
+		}
+		if rule, ok := read(rulefile.DenyFile).Match(name); ok {
+			return "BLOCKED (" + rulefile.Group + ": " + rule + ")", true
+		}
+	}
+
+	if reason, ok := f.blockedFor[client][name]; ok {
+		return reason, true
+	}
+
+	reason, ok := f.blockedNames[name]
+
+	return reason, ok
 }
 
 type harness struct {

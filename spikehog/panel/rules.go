@@ -408,6 +408,20 @@ func (r *Rules) SetProfiles(doc rulefile.ProfilesDoc) (bool, error) {
 	return true, nil
 }
 
+// ProfileClient is what the profiles file says about a client, read as rulesresolver reads it: a file
+// without profiles gives every client the defaults.
+func (r *Rules) ProfileClient(mac, ip string) rulefile.Client {
+	r.mu.Lock()
+	p := rulefile.ParseProfiles(r.profiles)
+	r.mu.Unlock()
+
+	if !p.Active() {
+		return rulefile.Client{}
+	}
+
+	return p.Client(mac, ip)
+}
+
 // Applied reports whether Blocky's rulesresolver uses the current rule files.
 func (r *Rules) Applied() (bool, error) {
 	r.mu.Lock()

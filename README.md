@@ -220,7 +220,10 @@ light or a dark theme.
   list blocked it and allow it: the change works within a second.
 - **Lists** — the blocklists with their size and last refresh (*refresh now* is there), and your
   own rules: domains always allowed and always blocked, which beat every list. Rules from
-  `config/allowlist.txt` and `config/denylist.txt` are shown read-only.
+  `config/allowlist.txt` and `config/denylist.txt` are shown read-only. *Why does a site not work?* on top
+  takes an address and a device and says what blocks it there (a list, your rule, the device's IoT list,
+  quarantine or schedule, or nothing at all), with the fix for that cause; *Check it now* on a blocked
+  journal row opens it. Its lookups show in the journal as queries from the spikehog machine.
 - **Devices** — every device that used spikehog, known by its MAC address so it keeps its name when
   its IP changes. Until you name one, it shows the name the router gives it, else the brand its MAC
   address belongs to ("Apple device"; a phone's private Wi-Fi address names none). Give devices names, and set the **kids profile** on children's devices, with

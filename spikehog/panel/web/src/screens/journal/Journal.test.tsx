@@ -122,6 +122,19 @@ describe('Journal', () => {
     expect(screen.getByRole('button', { name: 'Скасувати' })).toBeTruthy();
   });
 
+  it('opens the site check for a blocked row, with its domain and device address', async () => {
+    fakeApi(routes());
+    page();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'googleads.g.doubleclick.net' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Перевірити зараз' }));
+
+    expect(location.pathname).toBe('/lists');
+    expect(new URLSearchParams(location.search).get('check')).toBe(blockedEntry.domain);
+    expect(new URLSearchParams(location.search).get('ip')).toBe(blockedEntry.clientIp);
+    history.replaceState(null, '', '/');
+  });
+
   it('allows a name an iot device was refused for that device alone', async () => {
     const iotBlock = {
       ...blockedEntry, domain: 'firmware.samsung.com', reason: 'BLOCKED (iot: firmware.samsung.com)',
