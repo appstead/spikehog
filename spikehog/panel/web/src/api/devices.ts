@@ -100,6 +100,8 @@ export interface Device {
   readonly learnSince: number | null;
   /** The address spikehog's DHCP server keeps for the device. */
   readonly fixedIp: string | null;
+  /** Another device uses fixedIp now: this one has a temporary address until that ends. */
+  readonly fixedIpBusy: boolean;
 }
 
 export interface DeviceList {
@@ -223,6 +225,7 @@ export function parseDevice(v: unknown): Device {
     iotAllow: o.iotAllow === undefined ? [] : listField(o, 'iotAllow', asString),
     learnSince: optionalTime(o, 'learnSince'),
     fixedIp: optionalString(o, 'fixedIp'),
+    fixedIpBusy: o.fixedIpBusy === true,
   };
 }
 

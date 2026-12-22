@@ -1,6 +1,6 @@
 import { Power } from 'lucide-preact';
 import type { ComponentChildren } from 'preact';
-import { useState } from 'preact/hooks';
+import { useEffect, useState } from 'preact/hooks';
 
 import { ApiError } from '../../api/client';
 import { getDhcp, probeDhcp, setDhcp } from '../../api/dhcp';
@@ -20,6 +20,8 @@ import { showToast } from '../../ui/toast';
 const hourSec = 3600;
 const defaultLeaseHours = 12;
 const maxLeaseHours = 168;
+/** spikehog-dhcp takes a saved setting within 2 s: the card asks this often until it serves or says why not. */
+const startingPollMs = 2000;
 
 // spikehog-dhcp's reasons for not serving, and for a check that could not run (dhcpconf)
 const problems: Readonly<Record<string, Key>> = {
@@ -56,9 +58,19 @@ function fieldText(field: string): string {
 
 type Mode = { kind: 'view' } | { kind: 'check' } | { kind: 'form'; override: boolean };
 
+/** Turned on, and spikehog-dhcp has neither begun to serve nor said what is in the way. */
+function starting(info: DhcpInfo): boolean {
+  return info.config?.enabled === true && info.running && info.status?.serving === false && info.status.error === null;
+}
+
 /** Settings → DHCP: spikehog hands out addresses instead of the router. Not shown on macOS. */
 export function DhcpCard() {
-  const [info, reload, replace] = useLoad(getDhcp);
+  const [polling, setPolling] = useState(false);
+  const [info, reload, replace] = useLoad(getDhcp, polling ? startingPollMs : undefined);
+  const waiting = info.kind === 'ok' && starting(info.data);
+  useEffect(() => {
+    setPolling(waiting);
+  }, [waiting]);
   const [mode, setMode] = useState<Mode>({ kind: 'view' });
 
   let body: ComponentChildren;
@@ -167,6 +179,12 @@ function DhcpState({ info, onSetUp, onEdit, onSaved }: StateProps) {
       <Alert tone="error">
         {tRich('dhcp.notRunning', { command: <code>{commands.restart}</code> })}
       </Alert>
+    );
+  } else if (starting(info)) {
+    state = (
+      <p class="setting-text" role="status">
+        {t('dhcp.starting')}
+      </p>
     );
   } else if (st !== null && !st.serving) {
     state = <Alert tone="error">{problemText(st.error ?? '')}</Alert>;

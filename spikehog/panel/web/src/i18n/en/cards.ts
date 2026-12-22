@@ -8,6 +8,7 @@ export const cards: Readonly<Record<keyof typeof uk, Message>> = {
   'dhcp.badConfig': 'The saved DHCP settings are damaged. Save them again.',
   'dhcp.socket': 'The server’s network refused the DHCP service. It will try again.',
   'dhcp.failed': 'The DHCP service could not start.',
+  'dhcp.starting': 'The DHCP server is starting…',
   'dhcp.hintInterface': 'There is no such network interface.',
   'dhcp.hintSubnet': 'A network such as 192.168.0.0/24, from /16 to /30.',
   'dhcp.hintServerIp': 'This server’s address in the network, outside the range.',

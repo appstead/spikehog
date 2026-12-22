@@ -250,6 +250,10 @@ func TestWrongDHCPSettingsNameTheField(t *testing.T) {
 		"router":       strings.Replace(testDHCPSettings, `"router":"192.168.1.1"`, `"router":"192.168.1.5"`, 1),
 		"leaseSeconds": strings.Replace(testDHCPSettings, "43200", "60", 1),
 		"interface":    strings.Replace(testDHCPSettings, `"eth0"`, `"../x"`, 1),
+		// not addresses at all
+		"serverIp":   strings.Replace(testDHCPSettings, `"serverIp":"192.168.1.5"`, `"serverIp":"192.168.1"`, 1),
+		"rangeStart": strings.Replace(testDHCPSettings, "192.168.1.100", "192.168.1.1o0", 1),
+		"subnet":     strings.Replace(testDHCPSettings, "192.168.1.0/24", "192.168.1.0", 1),
 	} {
 		res, got := h.do(http.MethodPut, "/api/dhcp", body)
 		expectStatus(t, res, http.StatusUnprocessableEntity)
@@ -446,5 +450,73 @@ func TestAnotherDHCPServerIsReportedOnce(t *testing.T) {
 	}
 	if !strings.Contains(msgs[0].body, "192.168.1.1") {
 		t.Fatalf("the message does not name the server: %v", msgs[0])
+	}
+}
+
+func TestAConflictThatGoesOnIsToldOnceADay(t *testing.T) {
+	h := dhcpHarness(t)
+	c := h.withChannels()
+	now := time.Now()
+	h.ops.dhcp.now = func() time.Time { return now }
+
+	found := func(server string) {
+		t.Helper()
+
+		st := dhcpconf.Status{At: now, Serving: true,
+			Conflict: &dhcpconf.Conflict{Server: netip.MustParseAddr(server), At: now}}
+		if err := dhcpconf.Write(h.ops.dhcp.paths.Status(), st); err != nil {
+			t.Fatal(err)
+		}
+
+		h.ops.dhcpRound(t.Context())
+	}
+
+	const channels = 2
+
+	for range 5 { // the hourly check of spikehog-dhcp
+		found("192.168.1.1")
+		now = now.Add(time.Hour)
+	}
+	if n := len(c.messages()); n != channels {
+		t.Fatalf("%d messages in five hours, want one a channel", n)
+	}
+
+	found("192.168.1.2")
+	if n := len(c.messages()); n != 2*channels {
+		t.Fatalf("%d messages after another server answered", n)
+	}
+
+	now = now.Add(dhcpConflictAgain)
+	found("192.168.1.2")
+	if n := len(c.messages()); n != 3*channels {
+		t.Fatalf("%d messages a day later", n)
+	}
+}
+
+func TestADeviceSaysItsFixedAddressIsBusy(t *testing.T) {
+	h := dhcpHarness(t)
+	withMAC, _ := h.devicesAt()
+
+	res, _ := h.do(http.MethodPut, "/api/dhcp", strings.Replace(testDHCPSettings, `"enabled":true`, `"enabled":false`, 1))
+	expectStatus(t, res, http.StatusOK)
+	res, _ = h.setFixedIP(withMAC, "192.168.1.60")
+	expectStatus(t, res, http.StatusOK)
+
+	for _, busy := range []bool{true, false} {
+		st := dhcpconf.Status{At: time.Now(), Serving: true}
+		if busy {
+			st.ReservedBusy = []netip.Addr{netip.MustParseAddr("192.168.1.60")}
+		}
+		if err := dhcpconf.Write(h.ops.dhcp.paths.Status(), st); err != nil {
+			t.Fatal(err)
+		}
+
+		_, list := h.do(http.MethodGet, "/api/devices", "")
+		for _, d := range list["devices"].([]any) {
+			dev := d.(map[string]any)
+			if want := busy && dev["id"] == withMAC; (dev["fixedIpBusy"] == true) != want {
+				t.Errorf("busy %v: device %v", busy, dev)
+			}
+		}
 	}
 }

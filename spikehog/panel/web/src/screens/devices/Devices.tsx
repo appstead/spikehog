@@ -339,11 +339,14 @@ function DeviceCard({ device: d, clock, dhcp, you, onSaved, anomalies, onAnomali
               {d.ip}
               {d.mac !== null && ` · ${shortMAC(d.mac)}`}
               {d.privateMac && t('devices.privateMac')}
-              {d.fixedIp !== null && t('devices.fixedIp')}
+              {d.fixedIp !== null && !d.fixedIpBusy && t('devices.fixedIp')}
               {d.role === 'router' && t('devices.roleRouter')}
               {d.role === 'spikehog' && t('devices.roleSpikehog')}
               {you && t('devices.you')}
             </span>
+            {d.fixedIp !== null && d.fixedIpBusy && (
+              <span class="device-fixed-busy">{t('devices.fixedIpBusy', { ip: d.fixedIp })}</span>
+            )}
           </div>
           <span class={d.online ? 'presence presence-on' : 'presence'}>{d.online ? t('devices.online') : ago(d.lastSeen, Date.now())}</span>
         </div>

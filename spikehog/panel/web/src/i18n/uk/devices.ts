@@ -60,6 +60,7 @@ export const devices = {
   'devices.rename': 'Перейменувати «{name}» ({ip})',
   'devices.privateMac': ' · приватна адреса',
   'devices.fixedIp': ' · постійна адреса',
+  'devices.fixedIpBusy': 'Постійну адресу {ip} зараз займає інший пристрій; поки що адреса тимчасова.',
   'devices.online': 'онлайн',
   'devices.queriesDay': 'Запитів за добу',
   'devices.blocked': 'Заблоковано',

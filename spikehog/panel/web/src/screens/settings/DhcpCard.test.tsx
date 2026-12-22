@@ -121,6 +121,22 @@ describe('DhcpCard', () => {
     expect(screen.getByLabelText('Роутер (шлюз)').getAttribute('aria-invalid')).toBe('true');
   });
 
+  it('marks an address the panel could not read', async () => {
+    fakeApi({
+      'GET /api/dhcp': ok(dhcpBody()),
+      'POST /api/dhcp/probe': probe([]),
+      'PUT /api/dhcp': { status: 422, body: { error: 'bad_dhcp', message: 'x', field: 'rangeStart' } },
+    });
+    card();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Налаштувати DHCP' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Перевірити мережу' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Увімкнути DHCP' }));
+
+    expect((await screen.findByRole('alert')).textContent).toContain('Діапазон у межах мережі');
+    expect(screen.getByLabelText('Діапазон: від').getAttribute('aria-invalid')).toBe('true');
+  });
+
   it('says when another DHCP server appears while spikehog serves', async () => {
     fakeApi({
       'GET /api/dhcp': ok(
@@ -165,5 +181,35 @@ describe('DhcpCard', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Перевірити мережу' }));
 
     expect((await screen.findByRole('alert')).textContent).toContain('Служба DHCP spikehog не відповіла');
+  });
+
+  it('says DHCP is starting until it serves, right after it was turned on', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let serving = false;
+    const status = () => ({ at: new Date().toISOString(), serving });
+    const calls = fakeApi({
+      'GET /api/dhcp': () => ok(calls.some((c) => c.key === 'PUT /api/dhcp') ? dhcpServing({ status: status() }) : dhcpBody()),
+      'POST /api/dhcp/probe': probe([]),
+      'PUT /api/dhcp': () => ok(dhcpServing({ status: status() })),
+    });
+    card();
+    fireEvent.click(await screen.findByRole('button', { name: 'Налаштувати DHCP' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Перевірити мережу' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Увімкнути DHCP' }));
+
+    expect(await screen.findByText('DHCP-сервер запускається…')).toBeTruthy();
+    expect(screen.queryByRole('alert')).toBeNull();
+
+    serving = true;
+    await vi.advanceTimersByTimeAsync(2100);
+    expect(await screen.findByText(/Роздає адреси/)).toBeTruthy();
+    vi.useRealTimers();
+  });
+
+  it('says why DHCP does not serve', async () => {
+    fakeApi({ 'GET /api/dhcp': ok(dhcpServing({ status: { at: new Date().toISOString(), serving: false, error: 'port_busy' } })) });
+    card();
+
+    expect((await screen.findByRole('alert')).textContent).toContain('Порт DHCP (67) зайнятий');
   });
 });

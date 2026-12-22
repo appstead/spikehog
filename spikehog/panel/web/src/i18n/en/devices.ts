@@ -58,6 +58,7 @@ export const devices: Readonly<Record<keyof typeof uk, Message>> = {
   'devices.rename': 'Rename “{name}” ({ip})',
   'devices.privateMac': ' · private address',
   'devices.fixedIp': ' · fixed address',
+  'devices.fixedIpBusy': 'Another device is using the fixed address {ip}; for now this one has a temporary address.',
   'devices.online': 'online',
   'devices.queriesDay': 'Queries today',
   'devices.blocked': 'Blocked',

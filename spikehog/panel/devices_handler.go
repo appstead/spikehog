@@ -100,6 +100,8 @@ type Device struct {
 	LearnSince *time.Time `json:"learnSince,omitempty"`
 	// FixedIP is the address spikehog's DHCP server keeps for the device.
 	FixedIP string `json:"fixedIp,omitempty"`
+	// FixedIPBusy: another device uses FixedIP now, so this one has a temporary address until that ends.
+	FixedIPBusy bool `json:"fixedIpBusy,omitempty"`
 }
 
 // DeviceCounts feed the UI's filter tabs.
@@ -218,6 +220,11 @@ func (o *Ops) Devices(ctx context.Context) (deviceList, error) {
 	list.Clock = hostClock(now)
 	list.Quarantine = o.devices.Quarantine()
 	list.DHCP = o.dhcp.configured()
+
+	busy := o.dhcp.reservedBusy()
+	for i := range list.Devices {
+		list.Devices[i].FixedIPBusy = slices.Contains(busy, list.Devices[i].FixedIP)
+	}
 
 	return list, nil
 }

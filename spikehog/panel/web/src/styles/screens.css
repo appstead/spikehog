@@ -1141,6 +1141,11 @@
   white-space: nowrap;
 }
 
+.device-fixed-busy {
+  font-size: 12px;
+  color: var(--color-text-secondary);
+}
+
 .presence {
   display: inline-flex;
   align-items: center;

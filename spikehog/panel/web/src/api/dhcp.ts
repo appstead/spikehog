@@ -103,8 +103,8 @@ export async function getDhcp(): Promise<DhcpInfo> {
   return parseDhcpInfo(await request('GET', '/api/dhcp'));
 }
 
-// the panel waits up to 20 s for spikehog-dhcp to start and listen for offers
-const probeTimeoutMs = 30_000;
+// the panel waits up to 30 s for spikehog-dhcp to start and listen for offers
+const probeTimeoutMs = 40_000;
 
 /** Looks for DHCP servers on the network through spikehog-dhcp. */
 export async function probeDhcp(iface: string): Promise<DhcpProbe> {

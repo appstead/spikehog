@@ -3,6 +3,8 @@ package panel
 import (
 	"errors"
 	"net/http"
+	"net/netip"
+	"strings"
 
 	"github.com/0xERR0R/blocky/spikehog/dhcpconf"
 	"github.com/go-chi/chi/v5"
@@ -60,14 +62,64 @@ func (s *Server) handleProbeDHCP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// handleSetDHCP serves PUT /api/dhcp with DHCPSettings.
+// dhcpBody is DHCPSettings as the form sends them: addresses are text, so a typo is that field's error.
+type dhcpBody struct {
+	Enabled      bool   `json:"enabled"`
+	Interface    string `json:"interface"`
+	ServerIP     string `json:"serverIp"`
+	Subnet       string `json:"subnet"`
+	Router       string `json:"router"`
+	RangeStart   string `json:"rangeStart"`
+	RangeEnd     string `json:"rangeEnd"`
+	LeaseSeconds int    `json:"leaseSeconds"`
+	Override     bool   `json:"override"`
+}
+
+func (b dhcpBody) settings() (DHCPSettings, error) {
+	set := DHCPSettings{
+		Enabled: b.Enabled, Interface: b.Interface, LeaseSeconds: b.LeaseSeconds, Override: b.Override,
+	}
+
+	for _, f := range []struct {
+		name, text string
+		out        *netip.Addr
+	}{
+		{"serverIp", b.ServerIP, &set.ServerIP},
+		{"router", b.Router, &set.Router},
+		{"rangeStart", b.RangeStart, &set.RangeStart},
+		{"rangeEnd", b.RangeEnd, &set.RangeEnd},
+	} {
+		addr, err := netip.ParseAddr(strings.TrimSpace(f.text))
+		if err != nil {
+			return set, &dhcpconf.FieldError{Field: f.name, Reason: "not an IP address"}
+		}
+
+		*f.out = addr
+	}
+
+	subnet, err := netip.ParsePrefix(strings.TrimSpace(b.Subnet))
+	if err != nil {
+		return set, &dhcpconf.FieldError{Field: "subnet", Reason: "not a network such as 192.168.0.0/24"}
+	}
+
+	set.Subnet = subnet
+
+	return set, nil
+}
+
+// handleSetDHCP serves PUT /api/dhcp with dhcpBody.
 func (s *Server) handleSetDHCP(w http.ResponseWriter, r *http.Request) {
-	var body DHCPSettings
+	var body dhcpBody
 	if !readJSON(w, r, &body) {
 		return
 	}
 
-	view, err := s.SetDHCP(body)
+	var view dhcpView
+
+	set, err := body.settings()
+	if err == nil {
+		view, err = s.SetDHCP(set)
+	}
 
 	var (
 		field *dhcpconf.FieldError

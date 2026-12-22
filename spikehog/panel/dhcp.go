@@ -20,7 +20,7 @@ import (
 const (
 	// dhcpProbeWait covers spikehog-dns noticing the DHCP directory (5 s), spikehog-dhcp's poll (2 s) and the
 	// probe itself (3 s).
-	dhcpProbeWait = 20 * time.Second
+	dhcpProbeWait = 30 * time.Second
 	dhcpProbePoll = 250 * time.Millisecond
 	// dhcpProbeFresh is how old a probe may be when DHCP is turned on.
 	dhcpProbeFresh = 10 * time.Minute
@@ -29,6 +29,8 @@ const (
 	dhcpWatchEvery  = time.Minute
 	// dhcpConflictNews: a conflict found longer ago than this is not news when the panel starts.
 	dhcpConflictNews = 2 * time.Hour
+	// dhcpConflictAgain: a conflict that goes on is told again this often; spikehog-dhcp finds it every hour.
+	dhcpConflictAgain = 24 * time.Hour
 
 	procNetRoute = "/proc/net/route"
 	probeIDBytes = 8
@@ -74,8 +76,8 @@ type dhcpService struct {
 
 	// mu keeps config.json writes in order: the settings and the devices' fixed addresses both rewrite it.
 	mu sync.Mutex
-	// conflictSent is the conflict the user was told about.
-	conflictSent time.Time
+	// conflictTold is the other server the user was told about, and when; zero when there is no conflict.
+	conflictTold dhcpconf.Conflict
 }
 
 func newDHCPService(dataDir string) *dhcpService {
@@ -222,15 +224,15 @@ func (o *Ops) ProbeDHCP(ctx context.Context, iface string) (dhcpconf.ProbeResult
 // DHCPSettings are what the user sets: the config without the reservations, which come from the devices'
 // fixed addresses. Override turns DHCP on although the network check failed to run.
 type DHCPSettings struct {
-	Enabled      bool         `json:"enabled"`
-	Interface    string       `json:"interface"`
-	ServerIP     netip.Addr   `json:"serverIp"`
-	Subnet       netip.Prefix `json:"subnet"`
-	Router       netip.Addr   `json:"router"`
-	RangeStart   netip.Addr   `json:"rangeStart"`
-	RangeEnd     netip.Addr   `json:"rangeEnd"`
-	LeaseSeconds int          `json:"leaseSeconds"`
-	Override     bool         `json:"override"`
+	Enabled      bool
+	Interface    string
+	ServerIP     netip.Addr
+	Subnet       netip.Prefix
+	Router       netip.Addr
+	RangeStart   netip.Addr
+	RangeEnd     netip.Addr
+	LeaseSeconds int
+	Override     bool
 }
 
 // SetDHCP saves the DHCP settings. Turning DHCP on needs a recent probe of that interface that found no
@@ -291,6 +293,22 @@ func (d *dhcpService) cleared(iface string, override bool) error {
 	}
 
 	return nil
+}
+
+// reservedBusy are the fixed addresses another device uses now, as spikehog-dhcp last reported.
+func (d *dhcpService) reservedBusy() []string {
+	var st dhcpconf.Status
+	if !d.supported || readOptional(d.paths.Status(), &st) != nil || !st.Serving ||
+		d.now().Sub(st.At) > dhcpStatusFresh {
+		return nil
+	}
+
+	out := make([]string, len(st.ReservedBusy))
+	for i, ip := range st.ReservedBusy {
+		out[i] = ip.String()
+	}
+
+	return out
 }
 
 // configured: DHCP is available here and was set up, on or off.
@@ -402,16 +420,24 @@ func (o *Ops) dhcpRound(ctx context.Context) {
 	}
 
 	c := st.Conflict
-	if c == nil || !st.Serving || !c.At.After(d.conflictSent) || d.now().Sub(c.At) > dhcpConflictNews {
+	if c == nil || !st.Serving || d.now().Sub(c.At) > dhcpConflictNews {
+		d.conflictTold = dhcpconf.Conflict{}
+
 		return
 	}
 
-	d.conflictSent = c.At
-	o.notify.notify(ctx, eventDHCP, fmt.Sprintf(tr(o.lang(),
+	if d.conflictTold.Server == c.Server && d.now().Sub(d.conflictTold.At) < dhcpConflictAgain {
+		return
+	}
+
+	got := o.notify.notify(ctx, eventDHCP, fmt.Sprintf(tr(o.lang(),
 		"spikehog: у мережі відповідає ще один DHCP-сервер (%s). Два сервери роздають адреси, що конфліктують: "+
 			"вимкніть DHCP на роутері.",
 		"spikehog: another DHCP server answers in the network (%s). Two servers hand out conflicting addresses: "+
 			"turn DHCP off on the router."), c.Server))
+	if got != deliveryFailed {
+		d.conflictTold = dhcpconf.Conflict{Server: c.Server, At: d.now()}
+	}
 }
 
 // hostDHCPNetwork reads the default route and this machine's address on its interface.

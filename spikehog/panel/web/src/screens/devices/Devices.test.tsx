@@ -344,4 +344,11 @@ describe('Devices: unusual behaviour', () => {
 
     expect(await screen.findByText('Цю адресу вже закріплено за іншим пристроєм.')).toBeTruthy();
   });
+
+  it('says that another device has the fixed address', async () => {
+    fakeApi({ 'GET /api/devices': ok(devicesBody({ devices: [{ ...tablet, fixedIp: '192.168.0.20', fixedIpBusy: true }], dhcp: true })) });
+    render(<Devices />);
+
+    expect(await screen.findByText(/Постійну адресу 192\.168\.0\.20 зараз займає інший пристрій/)).toBeTruthy();
+  });
 });
