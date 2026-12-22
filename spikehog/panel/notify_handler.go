@@ -239,7 +239,7 @@ func (s *Server) handleTestNotification(w http.ResponseWriter, r *http.Request) 
 
 	test := message{text: tr(s.lang(), "spikehog: тестове сповіщення. Якщо ви його бачите, усе працює.",
 		"spikehog: a test notification. If you see it, everything works.")}
-	if err := s.notify.sender.send(r.Context(), one, test); err != nil {
+	if _, err := s.notify.sender.send(r.Context(), one, test); err != nil {
 		logSendError(s.log, "Server.handleTestNotification", err)
 		writeError(w, http.StatusBadGateway, "notify_failed", err.Error())
 

@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"net/netip"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -29,6 +30,8 @@ const (
 type channelServer struct {
 	srv    *httptest.Server
 	status atomic.Int32
+	// failPath, a string: only requests to this path fail; onMessage, a func(), runs at each message.
+	failPath, onMessage atomic.Value
 
 	mu   sync.Mutex
 	msgs []sentMessage
@@ -49,6 +52,16 @@ func newChannelServer(t *testing.T) *channelServer {
 		c.mu.Lock()
 		c.msgs = append(c.msgs, sentMessage{path: r.URL.Path, title: r.Header.Get("Title"), body: string(body)})
 		c.mu.Unlock()
+
+		if f, ok := c.onMessage.Load().(func()); ok {
+			f()
+		}
+
+		if r.URL.Path == c.failPath.Load() {
+			w.WriteHeader(http.StatusBadGateway)
+
+			return
+		}
 
 		w.WriteHeader(int(c.status.Load()))
 	}))
@@ -220,21 +233,26 @@ func TestNotificationsGoToPublicAddressesOnly(t *testing.T) {
 func TestEachKindOfMessageIsCappedPerHour(t *testing.T) {
 	now := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
 	n := &notifier{now: func() time.Time { return now }, sent: map[notifyEvent][]time.Time{}, log: slog.New(slog.DiscardHandler)}
+	allowed := func(e notifyEvent) bool {
+		_, ok := n.allow(e)
+
+		return ok
+	}
 
 	for i := range eventsPerHour {
-		if !n.allow(eventThreat) {
+		if !allowed(eventThreat) {
 			t.Fatalf("message %d refused", i+1)
 		}
 	}
-	if n.allow(eventThreat) {
+	if allowed(eventThreat) {
 		t.Fatal("one too many")
 	}
-	if !n.allow(eventNewDevice) {
+	if !allowed(eventNewDevice) {
 		t.Fatal("another kind has its own cap")
 	}
 
 	now = now.Add(time.Hour)
-	if !n.allow(eventThreat) {
+	if !allowed(eventThreat) {
 		t.Fatal("an hour later it is allowed again")
 	}
 }
@@ -438,5 +456,186 @@ func TestANewDeviceWithoutANameIsToldByItsBrand(t *testing.T) {
 	if len(bodies) != 4 || !strings.Contains(bodies[0], "пристрій Raspberry Pi (192.168.0.77)") ||
 		!strings.Contains(bodies[2], "новий пристрій — 192.168.0.78.") {
 		t.Fatalf("a known brand names the device, a private address does not: %q", bodies)
+	}
+}
+
+// ntfyOnly sets up ntfy on a channelServer and returns it.
+func (h *harness) ntfyOnly() *channelServer {
+	h.t.Helper()
+
+	res, _ := h.do(http.MethodPut, "/api/notifications", `{"ntfy":{"url":"`+testNtfyURL+`"}}`)
+	expectStatus(h.t, res, http.StatusOK)
+
+	c := newChannelServer(h.t)
+	h.ops.notify.sender.client = c.client()
+	h.ops.notify.threatsFrom = time.Now().Add(-time.Hour)
+
+	return c
+}
+
+func (c *channelServer) holding(part string) int {
+	n := 0
+	for _, m := range c.messages() {
+		if strings.Contains(m.body, part) {
+			n++
+		}
+	}
+
+	return n
+}
+
+func threatFrom(domain string) logRow {
+	return logRow{time.Minute, time.UTC, "192.168.0.10", domain, "BLOCKED", "BLOCKED (threats: " + domain + ")"}
+}
+
+func TestThreatsAreToldAfterTheJournalIsCleared(t *testing.T) {
+	h := loggedIn(t)
+	c := h.ntfyOnly()
+
+	writeBlockyLog(t, h.cfg.QueryLogPath(), time.Now(), []logRow{threatFrom("one.example"), threatFrom("two.example")})
+	h.ops.notifyThreats(t.Context())
+
+	res, _ := h.do(http.MethodDelete, "/api/queries", "{}")
+	expectStatus(t, res, http.StatusOK)
+
+	// its row id starts from 1 again
+	writeBlockyLog(t, h.cfg.QueryLogPath(), time.Now(), []logRow{threatFrom("three.example")})
+	h.ops.notifyThreats(t.Context())
+
+	if c.holding("one.example") != 1 || c.holding("three.example") != 1 {
+		t.Fatalf("messages: %+v", c.messages())
+	}
+}
+
+func TestAThreatNoChannelTookIsToldInTheNextRound(t *testing.T) {
+	h := loggedIn(t)
+	c := h.ntfyOnly()
+	writeBlockyLog(t, h.cfg.QueryLogPath(), time.Now(), []logRow{threatFrom("evil.example")})
+
+	c.status.Store(http.StatusBadGateway)
+	h.ops.notifyThreats(t.Context())
+	failed := c.holding("evil.example")
+
+	c.status.Store(http.StatusOK)
+	h.ops.notifyThreats(t.Context())
+	h.ops.notifyThreats(t.Context())
+
+	if got := c.holding("evil.example"); failed != 1 || got != 2 {
+		t.Fatalf("%d tries while it failed, %d in all; want 1 and one more", failed, got)
+	}
+}
+
+func TestThreatsBeyondTheHourlyCapGetOneSummary(t *testing.T) {
+	h := loggedIn(t)
+	c := h.ntfyOnly()
+
+	rows := make([]logRow, 0, eventsPerHour+5)
+	for i := range eventsPerHour + 5 {
+		rows = append(rows, threatFrom("evil"+strconv.Itoa(i)+".example"))
+	}
+
+	writeBlockyLog(t, h.cfg.QueryLogPath(), time.Now(), rows)
+	h.ops.notifyThreats(t.Context())
+	h.ops.notifyThreats(t.Context())
+
+	if named, more := c.holding("заблоковано загрозу"), c.holding("ще загрози"); named != eventsPerHour || more != 1 {
+		t.Fatalf("%d threats named, %d summaries", named, more)
+	}
+}
+
+func TestTheDNSMessageIsTriedAgainUntilAChannelTakesIt(t *testing.T) {
+	h := newHarnessWith(t, func(cfg *Config) { cfg.DNSAddr = "127.0.0.1:1" })
+	res, _ := h.do(http.MethodPost, "/api/setup", `{"password":"correct horse battery"}`)
+	expectStatus(t, res, http.StatusCreated)
+
+	c := h.ntfyOnly()
+	now := time.Now()
+	h.ops.notify.now = func() time.Time { return now }
+
+	c.status.Store(http.StatusBadGateway)
+	for range dnsDownAfter + 1 {
+		h.ops.dnsRound(t.Context())
+	}
+	if got := c.holding("не відповідає"); got != 1 {
+		t.Fatalf("%d tries at once; the next one waits", got)
+	}
+
+	c.status.Store(http.StatusOK)
+	now = now.Add(dnsRetryFirst)
+	h.ops.dnsRound(t.Context())
+	h.ops.dnsRound(t.Context())
+
+	if got := c.holding("не відповідає"); got != 2 {
+		t.Fatalf("%d messages, want the failed one and one that arrived", got)
+	}
+}
+
+func TestOneBrokenChannelDoesNotHideWhatTheOtherTook(t *testing.T) {
+	h := loggedIn(t)
+	c := h.withChannels()
+	c.failPath.Store("/bot" + testBotToken + "/sendMessage")
+
+	if got := h.ops.notify.notify(t.Context(), eventDNS, "x"); got != deliverySent {
+		t.Fatalf("delivery %d, want sent: ntfy took it", got)
+	}
+}
+
+func TestAChannelIsFoundWhenTheMachinesOwnDNSHangs(t *testing.T) {
+	silent, err := (&net.ListenConfig{}).ListenPacket(t.Context(), "udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer silent.Close()
+
+	asked := make(chan struct{}, 1)
+	d := newNotifyDialer()
+	d.system = &net.Resolver{PreferGo: true, Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, network, silent.LocalAddr().String())
+	}}
+	d.fallback = &net.Resolver{PreferGo: true, Dial: func(context.Context, string, string) (net.Conn, error) {
+		select {
+		case asked <- struct{}{}:
+		default:
+		}
+
+		return nil, errPrivateAddress
+	}}
+
+	ctx, cancel := context.WithTimeout(t.Context(), notifyTimeout)
+	defer cancel()
+
+	_, _ = d.DialContext(ctx, "tcp", "api.telegram.org:443")
+
+	select {
+	case <-asked:
+	default:
+		t.Fatal("the fallback DNS was never asked")
+	}
+}
+
+func TestProfilesAreWrittenBeforeNotificationsGoOut(t *testing.T) {
+	h := loggedIn(t)
+	c := h.ntfyOnly()
+	kids := ProfileKids
+
+	observe(t, h.ops.devices, seen("192.168.0.10", macA, 0))
+	if _, err := h.ops.devices.Update(idAt(t, h.ops.devices, "192.168.0.10"), DeviceChange{Profile: &kids}); err != nil {
+		t.Fatal(err)
+	}
+
+	// the kids device at a new address, and a new device to tell about
+	h.macs.set(map[string]string{"192.168.0.11": macA})
+	writeBlockyLog(t, h.cfg.QueryLogPath(), time.Now(), []logRow{
+		{time.Minute, time.UTC, "192.168.0.11", "a.example", "RESOLVED", "RESOLVED (upstream)"},
+		{time.Minute, time.UTC, "192.168.0.77", "a.example", "RESOLVED", "RESOLVED (upstream)"},
+	})
+
+	var kidsWhenSent atomic.Bool
+
+	c.onMessage.Store(func() { kidsWhenSent.Store(h.profilesFile().Client("", "192.168.0.11").Profile == "kids") })
+	h.syncDevices()
+
+	if len(c.messages()) != 1 || !kidsWhenSent.Load() {
+		t.Fatalf("messages %d; the new address was filtered when the message went out: %v", len(c.messages()), kidsWhenSent.Load())
 	}
 }

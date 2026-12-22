@@ -42,7 +42,8 @@ func (o *Ops) RunBackground(ctx context.Context) {
 	}
 }
 
-// syncDevices records the devices of the last 24 hours with their MAC addresses, then writes the profiles.
+// syncDevices records the devices of the last 24 hours with their MAC addresses, then writes the profiles
+// and tells the user what is new.
 func (o *Ops) syncDevices(ctx context.Context) {
 	activity, err := o.activity.get(ctx, o.queries, time.Now())
 	if err != nil {
@@ -72,9 +73,6 @@ func (o *Ops) syncDevices(ctx context.Context) {
 		o.log.Error("Ops.syncDevices: saving devices failed", "error", err)
 	}
 
-	o.notifyNewDevices(ctx, before, hostnames)
-	o.notifyThreats(ctx)
-
 	if _, err := o.syncProfiles(); err != nil {
 		o.log.Error("Ops.syncDevices: writing profiles failed", "error", err)
 	}
@@ -82,6 +80,10 @@ func (o *Ops) syncDevices(ctx context.Context) {
 	if _, err := o.syncCategories(); err != nil {
 		o.log.Error("Ops.syncDevices: giving the DNS server the categories failed", "error", err)
 	}
+
+	// last: a channel that hangs must not hold back the profile of a device at a new address
+	o.notifyNewDevices(ctx, before, hostnames)
+	o.notifyThreats(ctx)
 }
 
 // syncProfiles writes Blocky's profile file from the devices and reports whether it changed. The snapshot

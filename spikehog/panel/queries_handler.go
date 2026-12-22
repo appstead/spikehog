@@ -112,6 +112,7 @@ func (s *Server) handleClearQueries(w http.ResponseWriter, r *http.Request) {
 	}
 
 	s.activity.reset()
+	s.notify.logCleared()
 	s.log.Info("query log cleared", "deleted", n, "client", clientAddr(r))
 
 	// the entries are gone either way; a failed compaction only leaves the file its size

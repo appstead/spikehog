@@ -24,6 +24,29 @@ const (
 	eventKidsTime
 	// eventSlowDNS: an upstream answers slowly (slow_dns.go).
 	eventSlowDNS
+	// eventMoreThreats: threats blocked beyond the hourly cap, told once an hour without naming them.
+	eventMoreThreats
+)
+
+// perHour caps each kind of message, so a burst of new devices or threats is not a flood.
+func (e notifyEvent) perHour() int {
+	if e == eventMoreThreats {
+		return 1
+	}
+
+	return eventsPerHour
+}
+
+// delivery is what became of a message.
+type delivery int
+
+const (
+	// deliveryOff: no channel is set up, or the user does not want this event.
+	deliveryOff delivery = iota
+	deliveryCapped
+	deliveryFailed
+	// deliverySent: at least one channel took it.
+	deliverySent
 )
 
 const (
@@ -32,7 +55,11 @@ const (
 	dnsWatchEvery = 20 * time.Second
 	dnsDownAfter  = 2
 
-	// eventsPerHour caps each kind of message, so a burst of new devices or threats is not a flood.
+	// dnsRetryFirst and dnsRetryMax: a message about the DNS server that no channel took is sent again after
+	// a pause that doubles.
+	dnsRetryFirst = dnsWatchEvery
+	dnsRetryMax   = 10 * time.Minute
+
 	eventsPerHour = 10
 	// maxNewDeviceMessages per round; more new devices are counted in one message.
 	maxNewDeviceMessages = 5
@@ -57,7 +84,11 @@ type notifier struct {
 	threatLastID int64
 	threatSeen   map[string]string
 	dnsFails     int
-	dnsDownSent  bool
+	// dnsDownSent: the user was told that DNS stopped, and not yet that it is back. dnsNextTry is when to
+	// send the message no channel took again, dnsRetry the pause before it.
+	dnsDownSent bool
+	dnsNextTry  time.Time
+	dnsRetry    time.Duration
 	// kidsBlocked: whether each kids device's schedule kept it off the internet at the last round.
 	kidsBlocked map[string]bool
 }
@@ -80,23 +111,27 @@ func newNotifier(panelDir string, log *slog.Logger) *notifier {
 	}
 }
 
-// notify sends text when a channel is set up and the user wants e, within the hourly cap; it reports
-// whether a channel took it.
-func (n *notifier) notify(ctx context.Context, e notifyEvent, text string) bool {
+// notify sends text when a channel is set up and the user wants e, within the hourly cap.
+func (n *notifier) notify(ctx context.Context, e notifyEvent, text string) delivery {
 	return n.notifyButtons(ctx, e, text, nil)
 }
 
 // notifyButtons is notify with choices: Telegram shows them as buttons under the message.
-func (n *notifier) notifyButtons(ctx context.Context, e notifyEvent, text string, choices []choice) bool {
+func (n *notifier) notifyButtons(ctx context.Context, e notifyEvent, text string, choices []choice) delivery {
 	cfg, err := n.store.Get()
 	if err != nil {
 		n.log.Error("notifier.notify: the notification settings cannot be read", "error", err)
 
-		return false
+		return deliveryOff
 	}
 
-	if !cfg.configured() || !cfg.wants(e) || !n.allow(e) {
-		return false
+	if !cfg.configured() || !cfg.wants(e) {
+		return deliveryOff
+	}
+
+	at, ok := n.allow(e)
+	if !ok {
+		return deliveryCapped
 	}
 
 	m := message{text: text}
@@ -104,33 +139,48 @@ func (n *notifier) notifyButtons(ctx context.Context, e notifyEvent, text string
 		m.buttons = n.bot.buttons.add(choices)
 	}
 
-	if err := n.sender.send(ctx, cfg, m); err != nil {
+	sent, err := n.sender.send(ctx, cfg, m)
+	if err != nil {
 		logSendError(n.log, "notifier.notify", err)
-
-		return false
 	}
 
-	return true
+	if !sent {
+		n.release(e, at)
+
+		return deliveryFailed
+	}
+
+	return deliverySent
 }
 
-// allow counts a message of kind e against the last hour's.
-func (n *notifier) allow(e notifyEvent) bool {
+// allow counts a message of kind e, sent at the time it returns, against the last hour's.
+func (n *notifier) allow(e notifyEvent) (time.Time, bool) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 
 	now := n.now()
 	recent := slices.DeleteFunc(n.sent[e], func(t time.Time) bool { return now.Sub(t) >= time.Hour })
 
-	if len(recent) >= eventsPerHour {
+	if len(recent) >= e.perHour() {
 		n.sent[e] = recent
 		n.log.Info("notifier.allow: hourly cap reached; a message is dropped", "event", int(e))
 
-		return false
+		return now, false
 	}
 
 	n.sent[e] = append(recent, now)
 
-	return true
+	return now, true
+}
+
+// release takes back what allow counted at at: nobody got that message, so it must not use up the cap.
+func (n *notifier) release(e notifyEvent, at time.Time) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+
+	if i := slices.Index(n.sent[e], at); i >= 0 {
+		n.sent[e] = slices.Delete(n.sent[e], i, i+1)
+	}
 }
 
 // deviceIDs are the ids of the devices known now.
@@ -207,7 +257,7 @@ func (o *Ops) notifyNewDevices(ctx context.Context, before map[string]bool, host
 }
 
 // notifyThreats tells about queries the threats lists blocked since the last round: once per device and
-// domain a day.
+// domain a day. One that no channel took is told in a later round, within threatScanWindow.
 func (o *Ops) notifyThreats(ctx context.Context) {
 	n := o.notify
 
@@ -234,11 +284,15 @@ func (o *Ops) notifyThreats(ctx context.Context) {
 		return
 	}
 
+	if len(page.Items) > 0 {
+		n.logRestarted(page.Items[0].ID)
+	}
+
 	names := o.devices.NamesByIP()
 	lang := o.lang()
 
 	for _, e := range slices.Backward(page.Items) {
-		if !n.firstThreat(e) {
+		if !n.newThreat(e) {
 			continue
 		}
 
@@ -247,16 +301,27 @@ func (o *Ops) notifyThreats(ctx context.Context) {
 			device = e.ClientIP
 		}
 
-		o.notify.notify(ctx, eventThreat, fmt.Sprintf(tr(lang,
+		got := n.notify(ctx, eventThreat, fmt.Sprintf(tr(lang,
 			"spikehog: заблоковано загрозу. %s звертався до %s — це адреса зі списку фішингу або шкідливого ПЗ.",
 			"spikehog: a threat was blocked. %s asked for %s, an address on the phishing or malware list."),
 			device, e.Domain))
+		if got == deliveryCapped {
+			got = n.notify(ctx, eventMoreThreats, tr(lang,
+				"spikehog: заблоковано ще загрози, більше ніж вміщує година повідомлень. Подивіться в панелі.",
+				"spikehog: more threats were blocked than an hour of messages holds. Look in the panel."))
+		}
+
+		if got == deliveryFailed {
+			return
+		}
+
+		n.toldThreat(e)
 	}
 }
 
-// firstThreat records a threat entry and reports whether it is new: not looked at before, and the first
-// of its device and domain today.
-func (n *notifier) firstThreat(e QueryEntry) bool {
+// newThreat reports whether a threat entry is still to be told: not looked at before, and the first of its
+// device and domain today.
+func (n *notifier) newThreat(e QueryEntry) bool {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 
@@ -264,23 +329,53 @@ func (n *notifier) firstThreat(e QueryEntry) bool {
 		return false
 	}
 
+	if n.threatSeen[threatKey(e)] == threatDay(e) {
+		n.threatLastID = e.ID
+
+		return false
+	}
+
+	return true
+}
+
+// toldThreat records that the user knows about e, or need not.
+func (n *notifier) toldThreat(e QueryEntry) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+
 	n.threatLastID = e.ID
 
-	day := e.Time.Local().Format(time.DateOnly)
+	today := threatDay(e)
 	for k, d := range n.threatSeen {
-		if d != day {
+		if d != today {
 			delete(n.threatSeen, k)
 		}
 	}
 
-	key := e.ClientIP + " " + e.Domain
-	if n.threatSeen[key] == day {
-		return false
+	n.threatSeen[threatKey(e)] = today
+}
+
+func threatKey(e QueryEntry) string { return e.ClientIP + " " + e.Domain }
+
+func threatDay(e QueryEntry) string { return e.Time.Local().Format(time.DateOnly) }
+
+// logCleared: the query log was emptied, so its row ids start from 1 again.
+func (n *notifier) logCleared() {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+
+	n.threatLastID = 0
+}
+
+// logRestarted notices a log emptied while a round was running: ids grow with time, so the newest entry
+// cannot be older than one already looked at.
+func (n *notifier) logRestarted(newest int64) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+
+	if newest < n.threatLastID {
+		n.threatLastID = 0
 	}
-
-	n.threatSeen[key] = day
-
-	return true
 }
 
 // watchDNS checks the DNS server every dnsWatchEvery until ctx ends.
@@ -299,40 +394,79 @@ func (o *Ops) watchDNS(ctx context.Context) {
 }
 
 // dnsRound checks the DNS server once: it says when the server stopped answering, and when it is back
-// after that message.
+// after that message. A message no channel took is sent again (dnsMessageDue).
 func (o *Ops) dnsRound(ctx context.Context) {
 	_, err := o.probeDNS(ctx)
 	if ctx.Err() != nil {
 		return
 	}
 
-	n := o.notify
-
-	n.mu.Lock()
-	var down, up bool
-
-	if err != nil {
-		n.dnsFails++
-		down = n.dnsFails == dnsDownAfter
-	} else {
-		up = n.dnsDownSent
-		n.dnsFails, n.dnsDownSent = 0, false
-	}
-	n.mu.Unlock()
-
-	switch {
-	case down:
+	switch fails := o.notify.countDNS(err == nil); {
+	case fails == dnsDownAfter:
 		o.log.Warn("Ops.dnsRound: the DNS server does not answer", "addr", o.cfg.DNSAddr, "error", err)
-
-		if n.notify(ctx, eventDNS, tr(o.lang(), "spikehog: DNS-сервер не відповідає. Пристрої в мережі зараз без інтернету.",
-			"spikehog: the DNS server does not answer. Devices in the network have no internet now.")) {
-			n.mu.Lock()
-			n.dnsDownSent = true
-			n.mu.Unlock()
-		}
-	case up:
-		o.log.Info("Ops.dnsRound: the DNS server answers again")
-		n.notify(ctx, eventDNS,
-			tr(o.lang(), "spikehog: DNS-сервер знову відповідає.", "spikehog: the DNS server answers again."))
+	case fails > 0 && fails < dnsDownAfter:
+		return
 	}
+
+	down := err != nil
+	if !o.notify.dnsMessageDue(down) {
+		return
+	}
+
+	text := tr(o.lang(), "spikehog: DNS-сервер знову відповідає.", "spikehog: the DNS server answers again.")
+	if down {
+		text = tr(o.lang(), "spikehog: DNS-сервер не відповідає. Пристрої в мережі зараз без інтернету.",
+			"spikehog: the DNS server does not answer. Devices in the network have no internet now.")
+	}
+
+	o.notify.dnsMessageSent(down, o.notify.notify(ctx, eventDNS, text))
+}
+
+// countDNS counts the checks the DNS server failed in a row.
+func (n *notifier) countDNS(answered bool) int {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+
+	if answered {
+		n.dnsFails = 0
+	} else {
+		n.dnsFails++
+	}
+
+	return n.dnsFails
+}
+
+// dnsMessageDue: the user does not know the server's state yet, and the pause after a failed send is over.
+func (n *notifier) dnsMessageDue(down bool) bool {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+
+	if down == n.dnsDownSent {
+		n.dnsNextTry, n.dnsRetry = time.Time{}, 0
+
+		return false
+	}
+
+	return !n.now().Before(n.dnsNextTry)
+}
+
+// dnsMessageSent records what the user knows after a message, or when to try it again.
+func (n *notifier) dnsMessageSent(down bool, got delivery) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+
+	switch got {
+	case deliverySent:
+		n.dnsDownSent = down
+	case deliveryOff:
+		// nobody was told, so there is nothing to take back later
+		n.dnsDownSent = false
+	case deliveryFailed, deliveryCapped:
+		n.dnsRetry = min(max(2*n.dnsRetry, dnsRetryFirst), dnsRetryMax)
+		n.dnsNextTry = n.now().Add(n.dnsRetry)
+
+		return
+	}
+
+	n.dnsNextTry, n.dnsRetry = time.Time{}, 0
 }

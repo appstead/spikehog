@@ -103,7 +103,7 @@ func (c NotifyConfig) wants(e notifyEvent) bool {
 	switch e {
 	case eventNewDevice:
 		return c.Events.NewDevice
-	case eventThreat:
+	case eventThreat, eventMoreThreats:
 		return c.Events.Threat
 	case eventDNS:
 		return c.Events.DNSDown
@@ -224,6 +224,10 @@ func fallbackDNS() []string { return []string{"9.9.9.9:53", "1.1.1.1:53"} }
 
 const fallbackDNSTimeout = 3 * time.Second
 
+// systemDNSTimeout leaves most of notifyTimeout to fallbackDNS when the system's DNS server, often spikehog
+// itself, hangs instead of refusing.
+const systemDNSTimeout = 2 * time.Second
+
 // notifyDialer resolves with the system first and fallbackDNS second, then connects (public addresses only).
 type notifyDialer struct {
 	dialer   *net.Dialer
@@ -262,7 +266,11 @@ func (d *notifyDialer) DialContext(ctx context.Context, network, address string)
 		return d.dialer.DialContext(ctx, network, address)
 	}
 
-	addrs, err := d.system.LookupNetIP(ctx, "ip", host)
+	systemCtx, cancel := context.WithTimeout(ctx, systemDNSTimeout)
+	addrs, err := d.system.LookupNetIP(systemCtx, "ip", host)
+
+	cancel()
+
 	if err != nil {
 		addrs, err = d.fallback.LookupNetIP(ctx, "ip", host)
 	}
@@ -393,8 +401,8 @@ type sender struct {
 	telegramAPI string
 }
 
-// send posts m to every configured channel and returns their errors joined.
-func (s *sender) send(ctx context.Context, cfg NotifyConfig, m message) error {
+// send posts m to every configured channel; it reports whether one took it, and their errors joined.
+func (s *sender) send(ctx context.Context, cfg NotifyConfig, m message) (bool, error) {
 	var errs []error
 
 	if cfg.Telegram != nil {
@@ -405,7 +413,7 @@ func (s *sender) send(ctx context.Context, cfg NotifyConfig, m message) error {
 		errs = append(errs, s.ntfy(ctx, *cfg.Ntfy, m.text))
 	}
 
-	return errors.Join(errs...)
+	return slices.Contains(errs, nil), errors.Join(errs...)
 }
 
 func (s *sender) telegram(ctx context.Context, t TelegramChannel, m message) error {
