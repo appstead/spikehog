@@ -2,16 +2,18 @@ import { useState } from 'preact/hooks';
 
 import { setQuarantine, updateDevice } from '../../api/devices';
 import type { Device, QuarantineMode } from '../../api/devices';
+import { t } from '../../i18n';
+import type { Key } from '../../i18n';
 import { Badge } from '../../ui/Badge';
 import { deviceTitle } from '../../ui/DeviceIcon';
 import { errorText } from '../../ui/errors';
 import { Segmented } from '../../ui/Segmented';
 import { showToast } from '../../ui/toast';
 
-const modeHints: Readonly<Record<QuarantineMode, string>> = {
-  '': 'Новий пристрій одразу отримує те саме, що й решта мережі.',
-  filter: 'Новий пристрій, поки ви його не дозволите, отримує фільтр дитячого профілю: реклама, загрози, 18+, обхід DNS.',
-  block: 'Новий пристрій не отримує інтернету, поки ви його не дозволите. Пристрої, які вже є в списку, вважаються своїми.',
+const modeHints: Readonly<Record<QuarantineMode, Key>> = {
+  '': 'quarantine.offHint',
+  filter: 'quarantine.filterHint',
+  block: 'quarantine.blockHint',
 };
 
 /** Devices → what a device the user has not approved gets. */
@@ -27,7 +29,7 @@ export function QuarantineBar({ mode, onSaved }: { readonly mode: QuarantineMode
       const applied = await setQuarantine(next);
       showToast({
         tone: 'success',
-        text: applied ? (next === '' ? 'Карантин вимкнено.' : 'Карантин увімкнено.') : 'Збережено. Застосується, щойно spikehog відповість.',
+        text: applied ? (next === '' ? t('quarantine.off') : t('quarantine.on')) : t('devices.pending'),
       });
       onSaved();
     } catch (err) {
@@ -38,19 +40,19 @@ export function QuarantineBar({ mode, onSaved }: { readonly mode: QuarantineMode
   };
 
   return (
-    <section class="quarantine-bar" aria-label="Карантин для нових пристроїв">
-      <strong>Нові пристрої</strong>
+    <section class="quarantine-bar" aria-label={t('quarantine.bar')}>
+      <strong>{t('quarantine.newDevices')}</strong>
       <Segmented
-        label="Що отримує новий пристрій"
+        label={t('quarantine.mode')}
         value={mode}
         options={[
-          { value: '', label: 'Пускати' },
-          { value: 'filter', label: 'Карантин: фільтр' },
-          { value: 'block', label: 'Карантин: без інтернету' },
+          { value: '', label: t('quarantine.letIn') },
+          { value: 'filter', label: t('quarantine.filter') },
+          { value: 'block', label: t('quarantine.block') },
         ]}
         onChange={(v) => void change(v)}
       />
-      <p class="muted">{modeHints[mode]}</p>
+      <p class="muted">{t(modeHints[mode])}</p>
     </section>
   );
 }
@@ -61,7 +63,7 @@ export async function approve(d: Device): Promise<boolean> {
     const res = await updateDevice(d.id, { approve: true });
     showToast({
       tone: 'success',
-      text: res.applied ? `«${deviceTitle(d)}» дозволено.` : 'Збережено. Застосується, щойно spikehog відповість.',
+      text: res.applied ? t('quarantine.approved', { name: deviceTitle(d) }) : t('devices.pending'),
     });
 
     return true;
@@ -78,13 +80,13 @@ export function QuarantineRow({ device, onSaved }: { readonly device: Device; re
 
   return (
     <div class="device-quarantine">
-      <Badge tone="warning">Карантин</Badge>
-      <span class="muted">Чекає, поки ви його дозволите або дасте назву.</span>
+      <Badge tone="warning">{t('quarantine.badge')}</Badge>
+      <span class="muted">{t('quarantine.waiting')}</span>
       <button
         type="button"
         class="button button-secondary button-small"
         disabled={busy}
-        aria-label={`Дозволити «${deviceTitle(device)}» (${device.ip})`}
+        aria-label={t('quarantine.approve', { name: deviceTitle(device), ip: device.ip })}
         onClick={() => {
           setBusy(true);
           void approve(device).then((ok) => {
@@ -95,7 +97,7 @@ export function QuarantineRow({ device, onSaved }: { readonly device: Device; re
           });
         }}
       >
-        Дозволити
+        {t('devices.allow')}
       </button>
     </div>
   );

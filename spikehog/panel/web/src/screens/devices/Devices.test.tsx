@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/preact';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
+import { setLang } from '../../i18n';
 import { fakeApi } from '../../test/fakeApi';
 import { anomaliesBody, devicesBody, dgaFinding, fail, ok, stranger, tablet } from '../../test/fixtures';
 import { Toasts } from '../../ui/toast';
@@ -20,6 +21,7 @@ afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
   history.replaceState(null, '', '/');
+  setLang('uk');
 });
 
 const page = () =>
@@ -39,6 +41,21 @@ describe('Devices', () => {
     expect(screen.getByText('2 пристрої у мережі · 2 зараз онлайн')).toBeTruthy();
     expect(screen.getByText('192.168.0.131 · d0:c5:d3:…:17')).toBeTruthy();
     expect(screen.getByText('24%')).toBeTruthy();
+  });
+
+  it('speaks English: counts, brands, profiles and the device types', async () => {
+    setLang('en');
+    fakeApi({
+      'GET /api/devices': ok(devicesBody({
+        devices: [{ ...stranger, hostname: undefined, vendor: 'Apple' }, { ...tablet, mac: 'da:a1:19:00:00:01', privateMac: true }],
+      })),
+    });
+    page();
+
+    expect(await screen.findByText('2 devices in the network · 2 online now')).toBeTruthy();
+    expect(screen.getByText('Apple device', { selector: 'strong' })).toBeTruthy();
+    expect(screen.getByText('192.168.0.131 · da:a1:19:…:01 · private address')).toBeTruthy();
+    expect(screen.getAllByRole('option', { name: 'Profile: Kids' }).length).toBeGreaterThan(0);
   });
 
   it('names a device the router does not name by its brand, and marks a made-up MAC address', async () => {

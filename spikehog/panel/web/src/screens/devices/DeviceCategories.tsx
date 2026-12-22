@@ -2,12 +2,11 @@ import { useState } from 'preact/hooks';
 
 import { categories, updateDevice } from '../../api/devices';
 import type { Category, Device } from '../../api/devices';
+import { t } from '../../i18n';
 import { groupTitle } from '../../lib/groups';
 import { deviceTitle } from '../../ui/DeviceIcon';
 import { errorText } from '../../ui/errors';
 import { showToast } from '../../ui/toast';
-
-const restartNote = 'DNS-сервер перезапускається з новим списком — кілька секунд без інтернету в мережі.';
 
 /** The categories a kids device has blocked besides its profile: one toggle each, saved at once. */
 export function DeviceCategories({ device: d, onSaved }: { readonly device: Device; readonly onSaved: () => void }) {
@@ -20,8 +19,8 @@ export function DeviceCategories({ device: d, onSaved }: { readonly device: Devi
     setBusy(true);
     try {
       const res = await updateDevice(d.id, { categories: next });
-      const done = `«${title}»: ${groupTitle(c).toLowerCase()} ${on ? 'блокуються' : 'дозволено'}.`;
-      showToast({ tone: 'success', text: res.restarting ? `${done} ${restartNote}` : done });
+      const done = t(on ? 'categories.blocked' : 'categories.allowed', { name: title, group: groupTitle(c).toLowerCase() });
+      showToast({ tone: 'success', text: res.restarting ? `${done} ${t('categories.restart')}` : done });
       onSaved();
     } catch (err) {
       showToast({ tone: 'error', text: errorText(err) });
@@ -30,8 +29,8 @@ export function DeviceCategories({ device: d, onSaved }: { readonly device: Devi
   };
 
   return (
-    <div class="device-categories" role="group" aria-label={`Також блокувати на «${title}» (${d.ip})`}>
-      <span class="device-categories-label">Також блокувати</span>
+    <div class="device-categories" role="group" aria-label={t('categories.groupFor', { name: title, ip: d.ip })}>
+      <span class="device-categories-label">{t('categories.label')}</span>
       {categories.map((c) => {
         const on = d.categories.includes(c);
 

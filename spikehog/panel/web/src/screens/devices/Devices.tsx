@@ -5,13 +5,14 @@ import { getAnomalies } from '../../api/anomalies';
 import type { Anomalies } from '../../api/anomalies';
 import { deviceKinds, getDevices, maxDeviceName, updateDevice } from '../../api/devices';
 import type { Device, DeviceChange, DeviceKind, DeviceList, Profile } from '../../api/devices';
+import { t } from '../../i18n';
+import type { Key } from '../../i18n';
 import { ago, num, percent } from '../../lib/format';
-import { plural } from '../../lib/plural';
 import { navigate } from '../../lib/router';
 import { useLoad } from '../../lib/useLoad';
 import { Alert } from '../../ui/Alert';
 import { AnomalyList } from '../../ui/Anomalies';
-import { DeviceIcon, autoName, deviceTitle, kindTitles } from '../../ui/DeviceIcon';
+import { DeviceIcon, autoName, deviceTitle, kindTitle } from '../../ui/DeviceIcon';
 import { errorText } from '../../ui/errors';
 import { LoadError, PageHeader, Skeleton } from '../../ui/Page';
 import { Segmented } from '../../ui/Segmented';
@@ -30,18 +31,11 @@ const highBlockedShare = 0.3;
 type Tab = 'all' | 'online' | 'new';
 type Sort = 'queries' | 'name' | 'seen';
 
-const sortLabels: Readonly<Record<Sort, string>> = {
-  queries: 'За кількістю запитів',
-  name: 'За назвою',
-  seen: 'За останньою активністю',
+const sortLabels: Readonly<Record<Sort, Key>> = {
+  queries: 'devices.sortQueries',
+  name: 'devices.sortName',
+  seen: 'devices.sortSeen',
 };
-
-const kidsHint =
-  'Дитячий: блокує вміст 18+ і вмикає безпечний пошук Google, YouTube, Bing і DuckDuckGo. Вимкніть на пристрої «Приватний DNS», інакше він обходить spikehog.';
-const iotHint =
-  'IoT: тиждень spikehog записує, куди ходить пристрій, і пропонує список. Після вашого перегляду пристрій отримуватиме лише ці домени.';
-const noKidsGroups =
-  'У вашому config.yml немає групи для дитячих пристроїв — зараз діє лише безпечний пошук. Додайте spikehog-kids у clientGroupsBlock.';
 
 /** Saves what changed on a device and says what happened; resolves to true on success. */
 async function save(d: Device, change: DeviceChange, done: string): Promise<boolean> {
@@ -49,7 +43,7 @@ async function save(d: Device, change: DeviceChange, done: string): Promise<bool
     const res = await updateDevice(d.id, change);
     showToast({
       tone: 'success',
-      text: res.applied ? done : 'Збережено. Застосується, щойно spikehog відповість.',
+      text: res.applied ? done : t('devices.pending'),
     });
 
     return true;
@@ -71,7 +65,7 @@ export function Devices() {
   if (state.kind === 'loading') {
     return (
       <>
-        <PageHeader title="Пристрої" subtitle="Пристрої у вашій мережі" />
+        <PageHeader title={t('devices.title')} subtitle={t('devices.subtitle')} />
         <Skeleton height={320} />
       </>
     );
@@ -80,7 +74,7 @@ export function Devices() {
   if (state.kind === 'error') {
     return (
       <>
-        <PageHeader title="Пристрої" subtitle="Пристрої у вашій мережі" />
+        <PageHeader title={t('devices.title')} subtitle={t('devices.subtitle')} />
         <LoadError text={errorText(state.error)} onRetry={reload} />
       </>
     );
@@ -103,8 +97,8 @@ export function Devices() {
   return (
     <>
       <PageHeader
-        title="Пристрої"
-        subtitle={`${num(counts.all)} ${plural(counts.all, 'пристрій', 'пристрої', 'пристроїв')} у мережі · ${num(counts.online)} зараз онлайн`}
+        title={t('devices.title')}
+        subtitle={t('devices.count', { count: counts.all, n: num(counts.all), online: num(counts.online) })}
       >
         <DevicesTransfer onImported={reload} />
       </PageHeader>
@@ -120,18 +114,18 @@ export function Devices() {
         />
       )}
 
-      {kidsGroups.length === 0 && devices.some((d) => d.profile === 'kids') && <Alert tone="info">{noKidsGroups}</Alert>}
+      {kidsGroups.length === 0 && devices.some((d) => d.profile === 'kids') && <Alert tone="info">{t('devices.noKidsGroups')}</Alert>}
 
       <QuarantineBar mode={quarantine} onSaved={reload} />
 
       <div class="filters">
         <Segmented
-          label="Показати"
+          label={t('devices.show')}
           value={tab}
           options={[
-            { value: 'all', label: 'Усі', count: counts.all },
-            { value: 'online', label: 'Онлайн', count: counts.online },
-            { value: 'new', label: 'Нові', count: counts.new },
+            { value: 'all', label: t('devices.tabAll'), count: counts.all },
+            { value: 'online', label: t('devices.tabOnline'), count: counts.online },
+            { value: 'new', label: t('devices.tabNew'), count: counts.new },
           ]}
           onChange={setTab}
         />
@@ -139,8 +133,8 @@ export function Devices() {
           <Search size={16} aria-hidden="true" />
           <input
             type="search"
-            placeholder="Назва або IP…"
-            aria-label="Пошук пристрою"
+            placeholder={t('devices.searchPlaceholder')}
+            aria-label={t('devices.search')}
             value={search}
             onInput={(e) => {
               setSearch(e.currentTarget.value);
@@ -149,7 +143,7 @@ export function Devices() {
         </label>
         <span class="filters-end">
           <label class="select">
-            <span class="sr-only">Сортувати</span>
+            <span class="sr-only">{t('devices.sort')}</span>
             <select
               value={sort}
               onChange={(e) => {
@@ -159,7 +153,7 @@ export function Devices() {
             >
               {(Object.keys(sortLabels) as Sort[]).map((s) => (
                 <option key={s} value={s}>
-                  {sortLabels[s]}
+                  {t(sortLabels[s])}
                 </option>
               ))}
             </select>
@@ -170,13 +164,13 @@ export function Devices() {
 
       {devices.length === 0 ? (
         <section class="card empty">
-          <strong>Пристроїв ще немає</strong>
-          <p>Вони з’являться тут, щойно почнуть ходити в інтернет через spikehog — переконайтесь, що роутер роздає його як DNS.</p>
+          <strong>{t('devices.none')}</strong>
+          <p>{t('devices.noneText')}</p>
         </section>
       ) : shown.length === 0 ? (
         <section class="card empty">
-          <strong>Нічого не знайдено</strong>
-          <p>Спробуйте іншу назву, адресу або вкладку.</p>
+          <strong>{t('devices.nothingFound')}</strong>
+          <p>{t('devices.nothingFoundText')}</p>
         </section>
       ) : (
         <ul class="device-grid">
@@ -207,7 +201,7 @@ function NewDeviceBanner({ device, onSaved, onLater }: { readonly device: Device
       return;
     }
     setBusy(true);
-    if (await save(device, { name: name.trim() }, `Збережено: «${name.trim()}».`)) {
+    if (await save(device, { name: name.trim() }, t('devices.savedName', { name: name.trim() }))) {
       onSaved();
     }
     setBusy(false);
@@ -219,18 +213,19 @@ function NewDeviceBanner({ device, onSaved, onLater }: { readonly device: Device
         <Wifi size={18} />
       </span>
       <div class="banner-text">
-        <strong>{device.quarantined ? 'Новий пристрій у карантині' : 'У мережі новий пристрій'}</strong>
+        <strong>{device.quarantined ? t('devices.newQuarantined') : t('devices.newDevice')}</strong>
         <p class="muted">
-          {[autoName(device), device.ip].filter((s) => s !== null).join(' · ')} · підключився {ago(device.firstSeen, Date.now())}.
-          {device.quarantined
-            ? ' Якщо ви знаєте цей пристрій, дозвольте його або дайте назву. Телефон, що змінює MAC-адресу, теж потрапляє сюди знову.'
-            : ' Дайте йому назву, щоб журнал був зрозумілим.'}
+          {t('devices.connected', {
+            what: [autoName(device), device.ip].filter((s) => s !== null).join(' · '),
+            ago: ago(device.firstSeen, Date.now()),
+          })}
+          {device.quarantined ? t('devices.newQuarantinedText') : t('devices.newDeviceText')}
         </p>
       </div>
       <label class="input banner-input">
-        <span class="sr-only">Назва пристрою</span>
+        <span class="sr-only">{t('devices.deviceName')}</span>
         <input
-          placeholder="Наприклад, «Ноутбук гостя»"
+          placeholder={t('devices.guestPlaceholder')}
           value={name}
           maxLength={maxDeviceName}
           onInput={(e) => {
@@ -239,7 +234,7 @@ function NewDeviceBanner({ device, onSaved, onLater }: { readonly device: Device
         />
       </label>
       <button type="submit" class="button button-primary" disabled={busy || name.trim() === ''}>
-        Зберегти
+        {t('devices.save')}
       </button>
       {device.quarantined && (
         <button
@@ -256,11 +251,11 @@ function NewDeviceBanner({ device, onSaved, onLater }: { readonly device: Device
             });
           }}
         >
-          Дозволити
+          {t('devices.allow')}
         </button>
       )}
       <button type="button" class="button button-ghost" onClick={onLater}>
-        Пізніше
+        {t('devices.later')}
       </button>
     </form>
   );
@@ -297,7 +292,8 @@ function DeviceCard({ device: d, clock, dhcp, onSaved, anomalies, onAnomaliesCha
 
   const setProfile = async (profile: Profile) => {
     setBusy(true);
-    const done = profile === 'kids' ? kidsHint : profile === 'iot' ? iotHint : `«${deviceTitle(d)}»: профіль «Стандартний».`;
+    const done =
+      profile === 'kids' ? t('devices.kidsHint') : profile === 'iot' ? t('devices.iotHint') : t('devices.standardSet', { name: deviceTitle(d) });
     if (await save(d, { profile }, done)) {
       onSaved();
     }
@@ -326,7 +322,7 @@ function DeviceCard({ device: d, clock, dhcp, onSaved, anomalies, onAnomaliesCha
               <button
                 type="button"
                 class="icon-button icon-button-small"
-                aria-label={`Перейменувати «${deviceTitle(d)}» (${d.ip})`}
+                aria-label={t('devices.rename', { name: deviceTitle(d), ip: d.ip })}
                 onClick={() => {
                   setEditing(true);
                 }}
@@ -337,20 +333,20 @@ function DeviceCard({ device: d, clock, dhcp, onSaved, anomalies, onAnomaliesCha
             <span class="mono muted device-address">
               {d.ip}
               {d.mac !== null && ` · ${shortMAC(d.mac)}`}
-              {d.privateMac && ' · приватна адреса'}
-              {d.fixedIp !== null && ' · постійна адреса'}
+              {d.privateMac && t('devices.privateMac')}
+              {d.fixedIp !== null && t('devices.fixedIp')}
             </span>
           </div>
-          <span class={d.online ? 'presence presence-on' : 'presence'}>{d.online ? 'онлайн' : ago(d.lastSeen, Date.now())}</span>
+          <span class={d.online ? 'presence presence-on' : 'presence'}>{d.online ? t('devices.online') : ago(d.lastSeen, Date.now())}</span>
         </div>
       )}
       <div class="device-stats">
         <div class="tile">
-          <span>Запитів за добу</span>
+          <span>{t('devices.queriesDay')}</span>
           <strong>{num(d.queriesDay)}</strong>
         </div>
         <div class="tile">
-          <span>Заблоковано</span>
+          <span>{t('devices.blocked')}</span>
           <strong class={share >= highBlockedShare ? 'text-blocked' : undefined}>{percent(d.blockedDay, d.queriesDay)}</strong>
         </div>
       </div>
@@ -362,7 +358,7 @@ function DeviceCard({ device: d, clock, dhcp, onSaved, anomalies, onAnomaliesCha
       <div class="device-foot">
         <label class={d.profile === 'kids' ? 'select select-small profile-kids' : 'select select-small'}>
           {d.profile === 'kids' ? <Lock size={14} aria-hidden="true" /> : <ShieldCheck size={14} aria-hidden="true" />}
-          <span class="sr-only">{`Профіль для «${deviceTitle(d)}» (${d.ip})`}</span>
+          <span class="sr-only">{t('devices.profileFor', { name: deviceTitle(d), ip: d.ip })}</span>
           <select
             value={d.profile}
             disabled={busy}
@@ -371,9 +367,9 @@ function DeviceCard({ device: d, clock, dhcp, onSaved, anomalies, onAnomaliesCha
               void setProfile(v === 'kids' || v === 'iot' ? v : 'standard');
             }}
           >
-            <option value="standard">Профіль: Стандартний</option>
-            <option value="kids">Профіль: Дитячий</option>
-            <option value="iot">Профіль: IoT, лише дозволене</option>
+            <option value="standard">{t('devices.profileStandard')}</option>
+            <option value="kids">{t('devices.profileKids')}</option>
+            <option value="iot">{t('devices.profileIoT')}</option>
           </select>
           <ChevronDown size={14} aria-hidden="true" />
         </label>
@@ -384,7 +380,7 @@ function DeviceCard({ device: d, clock, dhcp, onSaved, anomalies, onAnomaliesCha
             navigate('journal', { client: d.ip });
           }}
         >
-          Журнал
+          {t('devices.journal')}
           <ChevronRight size={16} aria-hidden="true" />
         </button>
       </div>
@@ -421,7 +417,8 @@ function EditDevice({ device: d, fixedIpEditable, onDone }: EditProps) {
       return;
     }
     setBusy(true);
-    const done = trimmed !== '' ? `Збережено: «${trimmed}».` : change.name === undefined ? 'Збережено.' : 'Назву прибрано.';
+    const done =
+      trimmed !== '' ? t('devices.savedName', { name: trimmed }) : change.name === undefined ? t('devices.saved') : t('devices.nameRemoved');
     const ok = await save(d, change, done);
     setBusy(false);
     if (ok) {
@@ -432,12 +429,12 @@ function EditDevice({ device: d, fixedIpEditable, onDone }: EditProps) {
   return (
     <form class="device-edit" onSubmit={(e) => void submit(e)}>
       <label class="field">
-        <span class="field-label">Назва</span>
+        <span class="field-label">{t('devices.name')}</span>
         <span class="input">
           <input
             value={name}
             maxLength={maxDeviceName}
-            placeholder={autoName(d) ?? 'Наприклад, «Телевізор у вітальні»'}
+            placeholder={autoName(d) ?? t('devices.tvPlaceholder')}
             onInput={(e) => {
               setName(e.currentTarget.value);
             }}
@@ -445,7 +442,7 @@ function EditDevice({ device: d, fixedIpEditable, onDone }: EditProps) {
         </span>
       </label>
       <label class="field">
-        <span class="field-label">Тип</span>
+        <span class="field-label">{t('devices.kind')}</span>
         <span class="select">
           <select
             value={kind ?? ''}
@@ -454,10 +451,10 @@ function EditDevice({ device: d, fixedIpEditable, onDone }: EditProps) {
               setKind(deviceKinds.find((k) => k === v) ?? null);
             }}
           >
-            <option value="">Не вказано</option>
+            <option value="">{t('devices.noKind')}</option>
             {deviceKinds.map((k) => (
               <option key={k} value={k}>
-                {kindTitles[k]}
+                {kindTitle(k)}
               </option>
             ))}
           </select>
@@ -467,7 +464,7 @@ function EditDevice({ device: d, fixedIpEditable, onDone }: EditProps) {
       {fixedIpEditable && (
         <div class="field">
           <label class="field-label" for={`fixed-ip-${d.id}`}>
-            Постійна адреса
+            {t('devices.fixedAddress')}
           </label>
           <span class="input">
             <input
@@ -482,12 +479,12 @@ function EditDevice({ device: d, fixedIpEditable, onDone }: EditProps) {
               }}
             />
           </span>
-          <p class="field-hint">DHCP-сервер spikehog завжди видаватиме пристрою цю адресу. Порожньо — будь-яка вільна.</p>
+          <p class="field-hint">{t('devices.fixedAddressHint')}</p>
         </div>
       )}
       <div class="device-edit-actions">
         <button type="submit" class="button button-primary button-small" disabled={busy}>
-          Зберегти
+          {t('devices.save')}
         </button>
         <button
           type="button"
@@ -496,7 +493,7 @@ function EditDevice({ device: d, fixedIpEditable, onDone }: EditProps) {
             onDone(false);
           }}
         >
-          Скасувати
+          {t('devices.cancel')}
         </button>
       </div>
     </form>

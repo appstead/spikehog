@@ -5,33 +5,26 @@ import { maxBackupBytes } from '../../api/backup';
 import { ApiError } from '../../api/client';
 import type { ErrorCode } from '../../api/client';
 import { devicesExportURL, importDevices, summarizeDevicesFile } from '../../api/devices';
+import { t } from '../../i18n';
+import type { Key } from '../../i18n';
 import { num } from '../../lib/format';
-import { plural } from '../../lib/plural';
 import { ConfirmDialog } from '../../ui/ConfirmDialog';
 import { errorText } from '../../ui/errors';
 import { showToast } from '../../ui/toast';
 
-const tooLarge = 'Файл завеликий для файлу пристроїв spikehog.';
-
-const importProblems: Partial<Record<ErrorCode, string>> = {
-  bad_devices: 'Цей файл не вдалося імпортувати: він пошкоджений або зроблений новішою версією spikehog. Нічого не змінено.',
-  too_large: tooLarge,
+const importProblems: Partial<Record<ErrorCode, Key>> = {
+  bad_devices: 'transfer.bad',
+  too_large: 'transfer.tooLarge',
 };
 
 function importErrorText(err: unknown): string {
-  return (err instanceof ApiError ? importProblems[err.code] : undefined) ?? errorText(err);
-}
+  const key = err instanceof ApiError ? importProblems[err.code] : undefined;
 
-function devicesWord(n: number): string {
-  return plural(n, 'пристрій', 'пристрої', 'пристроїв');
+  return key === undefined ? errorText(err) : t(key);
 }
 
 export function importText(devices: number): string {
-  return (
-    `У файлі ${num(devices)} ${devicesWord(devices)}. Ті, що spikehog уже бачив, отримають назви, типи й профілі з файлу: ` +
-    'він знаходить їх за MAC-адресою, а без неї — за IP. Решту буде додано, і spikehog упізнає їх, щойно вони підключаться. ' +
-    'Правила й налаштування не зміняться.'
-  );
+  return t('transfer.text', { count: devices, n: num(devices) });
 }
 
 type Pending = { readonly file: unknown; readonly devices: number };
@@ -46,7 +39,7 @@ export function DevicesTransfer({ onImported }: DevicesTransferProps) {
 
   const pick = async (picked: File) => {
     if (picked.size > maxBackupBytes) {
-      showToast({ tone: 'error', text: tooLarge });
+      showToast({ tone: 'error', text: t('transfer.tooLarge') });
 
       return;
     }
@@ -62,14 +55,14 @@ export function DevicesTransfer({ onImported }: DevicesTransferProps) {
     if (summary === null) {
       showToast({
         tone: 'error',
-        text: 'Це не файл пристроїв spikehog. Виберіть файл, збережений кнопкою «Експорт» тут або в налаштуваннях.',
+        text: t('transfer.notDevices'),
       });
 
       return;
     }
 
     if (summary.devices === 0) {
-      showToast({ tone: 'error', text: 'У цьому файлі немає пристроїв.' });
+      showToast({ tone: 'error', text: t('transfer.empty') });
 
       return;
     }
@@ -83,7 +76,7 @@ export function DevicesTransfer({ onImported }: DevicesTransferProps) {
       const r = await importDevices(p.file);
       showToast({
         tone: 'success',
-        text: `Пристрої імпортовано: оновлено ${num(r.updated)}, додано ${num(r.added)}.`,
+        text: t('transfer.done', { updated: num(r.updated), added: num(r.added) }),
       });
       setPending(null);
       onImported();
@@ -100,10 +93,10 @@ export function DevicesTransfer({ onImported }: DevicesTransferProps) {
         class="button button-secondary button-small"
         href={devicesExportURL}
         download
-        title="Назви, типи й профілі пристроїв в одному файлі"
+        title={t('transfer.exportTitle')}
       >
         <Download size={14} aria-hidden="true" />
-        Експорт
+        {t('transfer.export')}
       </a>
       <button
         type="button"
@@ -113,7 +106,7 @@ export function DevicesTransfer({ onImported }: DevicesTransferProps) {
         }}
       >
         <Upload size={14} aria-hidden="true" />
-        Імпорт
+        {t('transfer.import')}
       </button>
       <input
         ref={input}
@@ -122,7 +115,7 @@ export function DevicesTransfer({ onImported }: DevicesTransferProps) {
         class="sr-only"
         tabIndex={-1}
         aria-hidden="true"
-        aria-label="Файл пристроїв"
+        aria-label={t('transfer.file')}
         onChange={(e) => {
           const picked = e.currentTarget.files?.[0];
           e.currentTarget.value = '';
@@ -134,8 +127,8 @@ export function DevicesTransfer({ onImported }: DevicesTransferProps) {
       {pending !== null && (
         <ConfirmDialog
           icon={<Upload size={20} />}
-          title="Імпортувати пристрої?"
-          confirmLabel="Імпортувати"
+          title={t('transfer.confirm')}
+          confirmLabel={t('transfer.confirmLabel')}
           busy={busy}
           onConfirm={() => void run(pending)}
           onCancel={() => {

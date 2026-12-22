@@ -4,6 +4,8 @@ import { useState } from 'preact/hooks';
 import { ApiError } from '../../api/client';
 import { maxAllow, maxWindows, updateDevice, weekDays } from '../../api/devices';
 import type { Device, DeviceChange, DeviceList, ScheduleWindow, WeekDay } from '../../api/devices';
+import { t } from '../../i18n';
+import type { Key } from '../../i18n';
 import { clockTime } from '../../lib/format';
 import { DeviceIcon, deviceTitle } from '../../ui/DeviceIcon';
 import { errorText } from '../../ui/errors';
@@ -12,42 +14,39 @@ import { showToast } from '../../ui/toast';
 /** How long "pause" and "more time" last, in minutes. */
 export const overrideMinutes = 30;
 
-const dayLabels: Readonly<Record<WeekDay, string>> = {
-  mon: 'Пн', tue: 'Вт', wed: 'Ср', thu: 'Чт', fri: 'Пт', sat: 'Сб', sun: 'Нд',
+const dayLabels: Readonly<Record<WeekDay, Key>> = {
+  mon: 'day.mon', tue: 'day.tue', wed: 'day.wed', thu: 'day.thu', fri: 'day.fri', sat: 'day.sat', sun: 'day.sun',
 };
 
 /** A new window: school nights. */
 const schoolNights: ScheduleWindow = { days: ['mon', 'tue', 'wed', 'thu', 'sun'], from: '22:00', to: '07:00' };
 
-const badSchedule =
-  'Розклад не збережено: у кожного проміжку мають бути дні й час, а дозволені — справжні домени (наприклад, school.example).';
-
 /** What a kids device gets now, in words; null when it has no timetable. */
 export function modeText(d: Device, now: number): string | null {
-  const until = d.modeUntil === null ? '' : ` до ${clockTime(d.modeUntil, now)}`;
+  const until = d.modeUntil === null ? '' : t('schedule.until', { time: clockTime(d.modeUntil, now) });
 
   switch (d.mode) {
     case null:
       return null;
     case 'blocked':
-      return d.override === null ? `Без інтернету за розкладом${until}` : `Пауза${until}`;
+      return d.override === null ? t('schedule.blocked', { until }) : t('schedule.paused', { until });
     case 'kids':
       if (d.override !== null) {
-        return `Додатковий час${until}`;
+        return t('schedule.extra', { until });
       }
 
-      return d.modeUntil === null ? 'Інтернет без обмежень за часом' : `Інтернет${until}, далі — за розкладом`;
+      return d.modeUntil === null ? t('schedule.free') : t('schedule.open', { until });
   }
 }
 
 async function send(d: Device, change: DeviceChange, done: string): Promise<boolean> {
   try {
     const res = await updateDevice(d.id, change);
-    showToast({ tone: 'success', text: res.applied ? done : 'Збережено. Застосується, щойно spikehog відповість.' });
+    showToast({ tone: 'success', text: res.applied ? done : t('devices.pending') });
 
     return true;
   } catch (err) {
-    showToast({ tone: 'error', text: err instanceof ApiError && err.code === 'bad_schedule' ? badSchedule : errorText(err) });
+    showToast({ tone: 'error', text: err instanceof ApiError && err.code === 'bad_schedule' ? t('schedule.bad') : errorText(err) });
 
     return false;
   }
@@ -94,7 +93,7 @@ export function DeviceScheduleRow({ device: d, clock, onSaved }: ScheduleProps) 
     <div class={d.mode === 'blocked' ? 'device-schedule device-schedule-blocked' : 'device-schedule'}>
       <span class="device-schedule-status">
         <Clock size={14} aria-hidden="true" />
-        {status ?? 'Розкладу немає'}
+        {status ?? t('schedule.none')}
       </span>
       <span class="device-schedule-actions">
         {d.override !== null ? (
@@ -102,9 +101,9 @@ export function DeviceScheduleRow({ device: d, clock, onSaved }: ScheduleProps) 
             type="button"
             class="button button-ghost button-small"
             disabled={busy}
-            onClick={() => void override({ override: { mode: null } }, `«${title}»: знову за розкладом.`)}
+            onClick={() => void override({ override: { mode: null } }, t('schedule.back', { name: title }))}
           >
-            Скасувати
+            {t('schedule.cancel')}
           </button>
         ) : d.mode === 'blocked' ? (
           <button
@@ -112,10 +111,10 @@ export function DeviceScheduleRow({ device: d, clock, onSaved }: ScheduleProps) 
             class="button button-ghost button-small"
             disabled={busy}
             onClick={() =>
-              void override({ override: { mode: 'kids', minutes: overrideMinutes } }, `«${title}»: ще ${String(overrideMinutes)} хв.`)
+              void override({ override: { mode: 'kids', minutes: overrideMinutes } }, t('schedule.moreDone', { name: title, minutes: overrideMinutes }))
             }
           >
-            Ще {overrideMinutes} хв
+            {t('schedule.more', { minutes: overrideMinutes })}
           </button>
         ) : (
           <button
@@ -125,22 +124,22 @@ export function DeviceScheduleRow({ device: d, clock, onSaved }: ScheduleProps) 
             onClick={() =>
               void override(
                 { override: { mode: 'blocked', minutes: overrideMinutes } },
-                `«${title}»: пауза на ${String(overrideMinutes)} хв.`,
+                t('schedule.pauseDone', { name: title, minutes: overrideMinutes }),
               )
             }
           >
-            Пауза {overrideMinutes} хв
+            {t('schedule.pause', { minutes: overrideMinutes })}
           </button>
         )}
         <button
           type="button"
           class="button button-ghost button-small"
-          aria-label={`Розклад для «${title}» (${d.ip})`}
+          aria-label={t('schedule.for', { name: title, ip: d.ip })}
           onClick={() => {
             setEditing(true);
           }}
         >
-          Розклад
+          {t('schedule.title')}
         </button>
       </span>
     </div>
@@ -172,7 +171,7 @@ function ScheduleEditor({ device: d, clock, onDone }: EditorProps) {
   const submit = async (e: Event) => {
     e.preventDefault();
     setBusy(true);
-    const ok = await send(d, { schedule: { blocked: windows, allow: domains } }, `«${deviceTitle(d)}»: розклад збережено.`);
+    const ok = await send(d, { schedule: { blocked: windows, allow: domains } }, t('schedule.saved', { name: deviceTitle(d) }));
     setBusy(false);
     if (ok) {
       onDone(true);
@@ -183,18 +182,18 @@ function ScheduleEditor({ device: d, clock, onDone }: EditorProps) {
     <form class="schedule-editor" onSubmit={(e) => void submit(e)}>
       <div class="schedule-editor-head">
         <DeviceIcon kind={d.kind} size={18} />
-        <strong>Без інтернету</strong>
+        <strong>{t('schedule.offline')}</strong>
         <span class="muted">
-          Час сервера: {clock.time} {clock.zone}
+          {t('schedule.serverTime', { time: clock.time, zone: clock.zone })}
         </span>
       </div>
 
-      {windows.length === 0 && <p class="muted">Проміжків немає — пристрій працює з дитячим профілем цілодобово.</p>}
+      {windows.length === 0 && <p class="muted">{t('schedule.noWindows')}</p>}
 
       {windows.map((w, i) => (
         <fieldset key={i} class="schedule-window">
-          <legend class="sr-only">{`Проміжок ${String(i + 1)}`}</legend>
-          <div class="schedule-days" role="group" aria-label={`Дні проміжку ${String(i + 1)}`}>
+          <legend class="sr-only">{t('schedule.window', { n: i + 1 })}</legend>
+          <div class="schedule-days" role="group" aria-label={t('schedule.days', { n: i + 1 })}>
             {weekDays.map((day) => {
               const on = w.days.includes(day);
 
@@ -208,14 +207,14 @@ function ScheduleEditor({ device: d, clock, onDone }: EditorProps) {
                     change(i, { ...w, days: on ? w.days.filter((x) => x !== day) : weekDays.filter((x) => x === day || w.days.includes(x)) });
                   }}
                 >
-                  {dayLabels[day]}
+                  {t(dayLabels[day])}
                 </button>
               );
             })}
           </div>
           <div class="schedule-times">
             <label class="input input-time">
-              <span class="sr-only">{`Початок проміжку ${String(i + 1)}`}</span>
+              <span class="sr-only">{t('schedule.start', { n: i + 1 })}</span>
               <input
                 type="time"
                 required
@@ -227,7 +226,7 @@ function ScheduleEditor({ device: d, clock, onDone }: EditorProps) {
             </label>
             <span aria-hidden="true">–</span>
             <label class="input input-time">
-              <span class="sr-only">{`Кінець проміжку ${String(i + 1)}`}</span>
+              <span class="sr-only">{t('schedule.end', { n: i + 1 })}</span>
               <input
                 type="time"
                 required
@@ -240,7 +239,7 @@ function ScheduleEditor({ device: d, clock, onDone }: EditorProps) {
             <button
               type="button"
               class="icon-button"
-              aria-label={`Прибрати проміжок ${String(i + 1)}`}
+              aria-label={t('schedule.remove', { n: i + 1 })}
               onClick={() => {
                 setWindows(windows.filter((_, j) => j !== i));
               }}
@@ -260,13 +259,13 @@ function ScheduleEditor({ device: d, clock, onDone }: EditorProps) {
           }}
         >
           <Plus size={16} aria-hidden="true" />
-          Додати проміжок
+          {t('schedule.add')}
         </button>
       )}
 
       <div class="field">
         <label class="field-label" for={`allow-${d.id}`}>
-          Доступні й у цей час
+          {t('schedule.allow')}
         </label>
         <textarea
           id={`allow-${d.id}`}
@@ -279,13 +278,13 @@ function ScheduleEditor({ device: d, clock, onDone }: EditorProps) {
           }}
         />
         <span class="field-hint">
-          Домен на рядок, до {maxAllow}. «*.» на початку — разом із піддоменами. Проміжок 22:00–07:00 закінчується наступного ранку.
+          {t('schedule.allowHint', { max: maxAllow })}
         </span>
       </div>
 
       <div class="device-edit-actions">
         <button type="submit" class="button button-primary button-small" disabled={busy || incomplete || domains.length > maxAllow}>
-          Зберегти
+          {t('schedule.save')}
         </button>
         <button
           type="button"
@@ -294,7 +293,7 @@ function ScheduleEditor({ device: d, clock, onDone }: EditorProps) {
             onDone(false);
           }}
         >
-          Скасувати
+          {t('schedule.cancel')}
         </button>
       </div>
     </form>
