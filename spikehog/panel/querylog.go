@@ -297,12 +297,16 @@ func (q *QueryLog) conditions(ctx context.Context, f QueryFilter) (string, []any
 	return strings.Join(where, " AND "), args, nil
 }
 
+// rowidBounds asks for each end apart: SQLite reads one end from the table's edge, but both at once by
+// scanning a whole index.
+const rowidBounds = "SELECT (SELECT min(rowid) FROM log_entries), (SELECT max(rowid) FROM log_entries)"
+
 // sinceRowid returns a rowid such that rows at or above it were made at or after since. It binary
 // searches rowids, comparing times inside SQLite, which parses the zone offset Blocky writes.
 // Blocky inserts rows in time order, so time grows with rowid; gaps left by the retention cleanup are fine.
 func (q *QueryLog) sinceRowid(ctx context.Context, since time.Time) (int64, error) {
 	var lo, hi sql.NullInt64
-	if err := q.db.QueryRowContext(ctx, "SELECT min(rowid), max(rowid) FROM log_entries").Scan(&lo, &hi); err != nil {
+	if err := q.db.QueryRowContext(ctx, rowidBounds).Scan(&lo, &hi); err != nil {
 		return 0, fmt.Errorf("query log bounds: %w", err)
 	}
 	if !lo.Valid {

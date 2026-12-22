@@ -566,3 +566,33 @@ func TestQueryLogActivityKeepsTheLatestClientsWhenCapped(t *testing.T) {
 		t.Fatalf("over the cap the clients that queried last are kept: %v", ips)
 	}
 }
+
+func TestTheLogsBoundsAreReadWithoutAScan(t *testing.T) {
+	h := newHarness(t)
+	writeBlockyLog(t, h.cfg.QueryLogPath(), time.Now(), []logRow{
+		{time.Minute, time.UTC, "192.168.0.10", "a.example", "RESOLVED", "RESOLVED (upstream)"},
+	})
+
+	rows, err := h.ops.queries.db.QueryContext(t.Context(), "EXPLAIN QUERY PLAN "+rowidBounds)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var (
+			id, parent, unused int
+			detail             string
+		)
+		if err := rows.Scan(&id, &parent, &unused, &detail); err != nil {
+			t.Fatal(err)
+		}
+
+		if strings.HasPrefix(detail, "SCAN log_entries") {
+			t.Errorf("the whole log is scanned: %s", detail)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+}
