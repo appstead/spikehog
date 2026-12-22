@@ -10,6 +10,7 @@ import { navigate, routePaths } from '../lib/router';
 import type { Route } from '../lib/router';
 import { effectiveTheme, toggleTheme } from '../lib/theme';
 import { useServerLang } from '../lib/language';
+import { useNewRelease } from '../lib/release';
 import { useStandby } from '../lib/standby';
 import { narrowQuery, useMedia } from '../lib/useMedia';
 import { Alert } from '../ui/Alert';
@@ -47,6 +48,7 @@ export function Shell({ route, onLoggedOut, children }: ShellProps) {
   const [theme, setTheme] = useState(effectiveTheme);
   const narrow = useMedia(narrowQuery);
   const standby = useStandby();
+  const release = useNewRelease();
   useServerLang();
 
   const leave = async () => {
@@ -120,6 +122,20 @@ export function Shell({ route, onLoggedOut, children }: ShellProps) {
         </aside>
       )}
       <main class="main" id="main" tabIndex={-1}>
+        {release !== null && (
+          <Alert tone="info">
+            {t('update.updated', { version: release })}{' '}
+            <button
+              type="button"
+              class="link-button"
+              onClick={() => {
+                location.reload();
+              }}
+            >
+              {t('update.reload')}
+            </button>
+          </Alert>
+        )}
         {standby?.primary != null && (
           <Alert tone="info">{t('shell.standbyBanner', { address: standby.primary.address })}</Alert>
         )}

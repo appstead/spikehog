@@ -96,7 +96,7 @@ describe('UpdateCard', () => {
     });
   });
 
-  it('offers a page reload once the panel answers from the new release', async () => {
+  it('waits for the outcome while the update runs', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     let polls = 0;
     fakeApi({
@@ -111,7 +111,6 @@ describe('UpdateCard', () => {
     expect(await screen.findByText(/Оновлення встановлюється/)).toBeTruthy();
     await vi.advanceTimersByTimeAsync(3000);
 
-    expect(await screen.findByText(/spikehog оновлено до 0.4.0/)).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Перезавантажити сторінку' })).toBeTruthy();
+    expect(await screen.findByText('Встановлено 0.4.0 — це остання версія.')).toBeTruthy();
   });
 });

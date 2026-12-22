@@ -1,6 +1,6 @@
 import { RefreshCw } from 'lucide-preact';
 import type { ComponentChildren } from 'preact';
-import { useEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useState } from 'preact/hooks';
 
 import { ApiError } from '../../api/client';
 import type { ErrorCode } from '../../api/client';
@@ -10,6 +10,7 @@ import type { UpdateInfo, UpdateResult } from '../../api/update';
 import { t, tRich } from '../../i18n';
 import type { Key } from '../../i18n';
 import { useCommands } from '../../lib/platform';
+import { sawRelease } from '../../lib/release';
 import { useLoad } from '../../lib/useLoad';
 import { Alert } from '../../ui/Alert';
 import { errorText } from '../../ui/errors';
@@ -63,12 +64,13 @@ export function UpdateCard() {
   const [info, reload, replace] = useLoad(getUpdate, polling ? pendingPollMs : undefined);
   const [busy, setBusy] = useState(false);
   const commands = useCommands();
-  // the release this page was loaded with: once another answers, its scripts are out of date
-  const loadedWith = useRef<string | null>(null);
-
-  if (info.kind === 'ok') {
-    loadedWith.current ??= info.data.current;
-  }
+  const current = info.kind === 'ok' ? info.data.current : null;
+  // once another release answers, the shell offers to reload the page
+  useEffect(() => {
+    if (current !== null) {
+      sawRelease(current);
+    }
+  }, [current]);
   const pending = info.kind === 'ok' && info.data.pending;
   useEffect(() => {
     setPolling(pending);
@@ -111,7 +113,6 @@ export function UpdateCard() {
         <UpdateBody
           info={info.data}
           busy={busy}
-          updated={loadedWith.current !== null && loadedWith.current !== info.data.current}
           command={commands.update}
           onUpdate={(v) => void update(v)}
           onCheck={(on) => void setCheck(on)}
@@ -133,14 +134,12 @@ export function UpdateCard() {
 type UpdateBodyProps = {
   readonly info: UpdateInfo;
   readonly busy: boolean;
-  /** The panel now runs another release than the one this page came with. */
-  readonly updated: boolean;
   readonly command: string;
   readonly onUpdate: (version: string) => void;
   readonly onCheck: (on: boolean) => void;
 };
 
-function UpdateBody({ info, busy, updated, command, onUpdate, onCheck }: UpdateBodyProps) {
+function UpdateBody({ info, busy, command, onUpdate, onCheck }: UpdateBodyProps) {
   const { latest, last } = info;
   const outcome = last !== null && last.version === latest && !info.pending ? outcomeText(last) : null;
 
@@ -159,20 +158,6 @@ function UpdateBody({ info, busy, updated, command, onUpdate, onCheck }: UpdateB
 
   return (
     <>
-      {updated && !info.pending && (
-        <Alert tone="info">
-          {t('update.updated', { version: info.current })}{' '}
-          <button
-            type="button"
-            class="link-button"
-            onClick={() => {
-              location.reload();
-            }}
-          >
-            {t('update.reload')}
-          </button>
-        </Alert>
-      )}
       {outcome !== null && <Alert tone="error">{outcome}</Alert>}
       <p class="setting-text" role="status">
         {state}
