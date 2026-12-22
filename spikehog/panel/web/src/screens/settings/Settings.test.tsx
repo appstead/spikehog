@@ -100,6 +100,23 @@ describe('Settings', () => {
     });
   });
 
+  it('keeps what is typed in a card that a restore does not change', async () => {
+    fakeApi({ ...routes(), 'POST /api/backup': ok({ rules: 9, devices: 9, settings: false }) });
+    page();
+    await screen.findByRole('button', { name: 'Імпорт' });
+    fireEvent.input(screen.getByLabelText('Новий пароль'), { target: { value: 'half typed' } });
+    fireEvent.input(await screen.findByLabelText('Токен бота'), { target: { value: '123:abc' } });
+
+    chooseFile(JSON.stringify(backup));
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Відновити' }));
+
+    await vi.waitFor(() => {
+      expect(screen.queryByRole('dialog')).toBeNull();
+    });
+    expect(screen.getByLabelText<HTMLInputElement>('Новий пароль').value).toBe('half typed');
+    expect(screen.getByLabelText<HTMLInputElement>('Токен бота').value).toBe('123:abc');
+  });
+
   it('speaks English, the restore question and its outcome included', async () => {
     setLang('en');
     fakeApi({ ...routes(), 'POST /api/backup': ok({ rules: 2, devices: 1, settings: true }) });

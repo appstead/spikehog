@@ -345,6 +345,43 @@ describe('Devices: unusual behaviour', () => {
     expect(await screen.findByText('Цю адресу вже закріплено за іншим пристроєм.')).toBeTruthy();
   });
 
+  it('sends only what the form changed, whatever was changed elsewhere meanwhile', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let name = 'Планшет';
+    const calls = fakeApi({
+      'GET /api/devices': () => ok(devicesBody({ devices: [{ ...tablet, name }] })),
+      'PUT /api/devices': ok({ id: tablet.id, applied: true }),
+    });
+    render(<Devices />);
+    fireEvent.click(await screen.findByRole('button', { name: /Перейменувати/ }));
+    name = 'Планшет Марка';
+    await vi.advanceTimersByTimeAsync(31_000);
+
+    fireEvent.change(screen.getByLabelText('Тип'), { target: { value: 'laptop' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Зберегти' }));
+
+    await vi.waitFor(() => {
+      expect(calls.find((c) => c.key === 'PUT /api/devices')?.body).toEqual({ id: tablet.id, kind: 'laptop' });
+    });
+    vi.useRealTimers();
+  });
+
+  it('keeps the typed name of a new device when the order of the list changes', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const other = { ...stranger, id: '001122334455', ip: '192.168.0.150', addresses: ['192.168.0.150'], hostname: 'other' };
+    let list = [stranger, other];
+    fakeApi({ 'GET /api/devices': () => ok(devicesBody({ devices: list })) });
+    render(<Devices />);
+    const input = await screen.findByLabelText<HTMLInputElement>('Назва пристрою');
+    fireEvent.input(input, { target: { value: 'Ноутбук гостя' } });
+
+    list = [other, stranger];
+    await vi.advanceTimersByTimeAsync(31_000);
+
+    expect(screen.getByLabelText<HTMLInputElement>('Назва пристрою').value).toBe('Ноутбук гостя');
+    vi.useRealTimers();
+  });
+
   it('says that another device has the fixed address', async () => {
     fakeApi({ 'GET /api/devices': ok(devicesBody({ devices: [{ ...tablet, fixedIp: '192.168.0.20', fixedIpBusy: true }], dhcp: true })) });
     render(<Devices />);

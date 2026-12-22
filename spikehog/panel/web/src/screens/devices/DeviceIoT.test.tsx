@@ -103,4 +103,27 @@ describe('IoT profile', () => {
     expect(await screen.findByText('«Телевізор»: навчання почалося.')).toBeTruthy();
     expect(calls.find((x) => x.key === 'PUT /api/devices')?.body).toEqual({ id: tablet.id, learn: true });
   });
+
+  it('keeps the edited list while the devices are polled', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const calls = fakeApi({
+      'GET /api/devices': () => ok(devicesBody({ devices: [tv({ iotAllow: ['api.samsung.com', 'ads.samsung.com'] })] })),
+      'GET /api/iot/learned': ok({
+        since: new Date().toISOString(), until: new Date().toISOString(), domains: [], proposal: ['api.samsung.com', 'ads.samsung.com'],
+      }),
+    });
+    page();
+    fireEvent.click((await card()).getByRole('button', { name: 'Змінити список' }));
+    const list = await screen.findByLabelText<HTMLTextAreaElement>('Список');
+    await vi.waitFor(() => {
+      expect(list.disabled).toBe(false);
+    });
+
+    fireEvent.input(list, { target: { value: 'api.samsung.com' } });
+    await vi.advanceTimersByTimeAsync(31_000);
+
+    expect(calls.filter((c) => c.key === 'GET /api/devices').length).toBeGreaterThan(1);
+    expect(list.value).toBe('api.samsung.com');
+    vi.useRealTimers();
+  });
 });

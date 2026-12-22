@@ -1,5 +1,5 @@
 import { ChevronDown, ChevronRight, Lock, Pencil, Search, ShieldCheck, Wifi } from 'lucide-preact';
-import { useState } from 'preact/hooks';
+import { useRef, useState } from 'preact/hooks';
 
 import { getAnomalies } from '../../api/anomalies';
 import type { Anomalies } from '../../api/anomalies';
@@ -62,6 +62,8 @@ export function Devices() {
   const [sort, setSort] = useState<Sort>('queries');
   const [search, setSearch] = useState('');
   const [later, setLater] = useState<ReadonlySet<string>>(new Set());
+  // the banner stays on its device while that is new: the list's order changes with every poll
+  const asked = useRef<string | null>(null);
 
   if (state.kind === 'loading') {
     return (
@@ -82,7 +84,9 @@ export function Devices() {
   }
 
   const { devices, counts, kidsGroups, clock, quarantine, dhcp, you } = state.data;
-  const newcomer = devices.find((d) => d.new && !later.has(d.id));
+  const newcomers = devices.filter((d) => d.new && !later.has(d.id));
+  const newcomer = newcomers.find((d) => d.id === asked.current) ?? newcomers[0];
+  asked.current = newcomer?.id ?? null;
   const q = search.trim().toLowerCase();
   const shown = devices
     .filter((d) => (tab === 'online' ? d.online : tab === 'new' ? d.new : true))
@@ -411,6 +415,8 @@ type EditProps = {
 };
 
 function EditDevice({ device: d, fixedIpEditable, onDone }: EditProps) {
+  // what the form was filled from: the polls go on, and an untouched field must not undo a change made elsewhere
+  const [opened] = useState(d);
   const [name, setName] = useState(d.name ?? '');
   const [kind, setKind] = useState<DeviceKind | null>(d.kind);
   const [fixedIp, setFixedIp] = useState(d.fixedIp ?? '');
@@ -420,11 +426,10 @@ function EditDevice({ device: d, fixedIpEditable, onDone }: EditProps) {
     e.preventDefault();
     const trimmed = name.trim();
     const ip = fixedIp.trim();
-    // only what this form changed: the rest may have been changed elsewhere since the list loaded
     const change: DeviceChange = {
-      ...(trimmed === (d.name ?? '') ? {} : { name: trimmed }),
-      ...(kind === d.kind ? {} : { kind }),
-      ...(ip === (d.fixedIp ?? '') ? {} : { fixedIp: ip }),
+      ...(trimmed === (opened.name ?? '') ? {} : { name: trimmed }),
+      ...(kind === opened.kind ? {} : { kind }),
+      ...(ip === (opened.fixedIp ?? '') ? {} : { fixedIp: ip }),
     };
     if (change.name === undefined && change.kind === undefined && change.fixedIp === undefined) {
       onDone(false);

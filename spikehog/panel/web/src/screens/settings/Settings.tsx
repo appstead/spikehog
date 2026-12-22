@@ -1,3 +1,4 @@
+import { Fragment } from 'preact';
 import type { ComponentChildren } from 'preact';
 import { Download, Router as RouterIcon, Trash2, Upload } from 'lucide-preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
@@ -130,10 +131,11 @@ export function Settings() {
     <>
       <PageHeader title={t('settings.title')} subtitle={t('settings.subtitle')} />
       {apply !== null && <ApplyNotice state={apply} />}
-      {/* a restore changes what every card shows: a new key loads them all again */}
-      <div class="settings-grid" key={generation}>
+      {/* a new key loads again the cards that show what a restore or a sync changed; the others keep what is
+          typed in them */}
+      <div class="settings-grid">
         <div class="settings-column">
-          {dnsCards}
+          <Fragment key={generation}>{dnsCards}</Fragment>
           <DhcpCard />
           <StandbyCard
             onCopied={() => {
@@ -143,19 +145,19 @@ export function Settings() {
           />
         </div>
         <div class="settings-column">
-          {state.kind === 'ok' && <JournalCard settings={state.data} busy={busy} save={save} onCleared={reload} />}
-          <LanguageCard />
+          {state.kind === 'ok' && <JournalCard key={`journal-${String(generation)}`} settings={state.data} busy={busy} save={save} onCleared={reload} />}
+          <LanguageCard key={`language-${String(generation)}`} />
           <NotificationsCard />
           <PasswordCard />
           <PasskeysCard />
-          <HttpsCard />
+          <HttpsCard key={`https-${String(generation)}`} />
           <SystemCard
             onRestored={() => {
               setGeneration((g) => g + 1);
               reload();
             }}
           />
-          <UpdateCard />
+          <UpdateCard key={`update-${String(generation)}`} />
         </div>
       </div>
       <div class="settings-wide">

@@ -1,5 +1,5 @@
 import { ListChecks } from 'lucide-preact';
-import { useEffect, useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
 
 import { ApiError } from '../../api/client';
 import { getLearned, maxIoTAllow, updateDevice } from '../../api/devices';
@@ -107,6 +107,8 @@ function IoTListDialog({ device: d, busy, onClose, onSave }: DialogProps) {
   const [text, setText] = useState<string | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
   const [asked, setAsked] = useState(0);
+  // read once per opening: every devices poll brings a new array, which must not replace the text being edited
+  const current = useRef(d.iotAllow);
 
   useEffect(() => {
     let live = true;
@@ -121,7 +123,7 @@ function IoTListDialog({ device: d, busy, onClose, onSave }: DialogProps) {
         // the current list still can be edited without the query log
         if (live) {
           setFailed(errorText(err));
-          setText(d.iotAllow.join('\n'));
+          setText(current.current.join('\n'));
         }
       },
     );
@@ -129,7 +131,7 @@ function IoTListDialog({ device: d, busy, onClose, onSave }: DialogProps) {
     return () => {
       live = false;
     };
-  }, [d.id, d.iotAllow]);
+  }, [d.id]);
 
   const lines = (text ?? '').split('\n').map((l) => l.trim()).filter((l) => l !== '');
 
