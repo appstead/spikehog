@@ -210,7 +210,7 @@ func TestNotificationsGoToPublicAddressesOnly(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	s := &sender{client: newNotifyClient()}
+	s := &sender{client: newNotifyClient(notifyTimeout)}
 	err := s.post(t.Context(), ChannelNtfy, srv.URL+"/topic", "text/plain", []byte("x"))
 	if err == nil || !strings.Contains(err.Error(), "not public") {
 		t.Fatalf("err = %v", err)

@@ -86,6 +86,7 @@ export function codeText(code: ErrorCode): string {
     case 'bad_quarantine':
     case 'bad_iot_allow':
     case 'bad_telegram':
+    case 'bad_telegram_users':
     case 'bad_ntfy':
     case 'bad_report_time':
     case 'bad_version':

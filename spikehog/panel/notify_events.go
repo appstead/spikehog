@@ -21,6 +21,8 @@ const (
 	eventTest
 	// eventDHCP: another DHCP server answers while spikehog's serves (dhcp.go); it has no switch.
 	eventDHCP
+	// eventKidsTime: a kids device's schedule starts a time without internet (kids_time.go).
+	eventKidsTime
 )
 
 const (
@@ -42,6 +44,7 @@ const (
 type notifier struct {
 	store  *notifyStore
 	sender *sender
+	bot    *telegramBot
 	log    *slog.Logger
 	now    func() time.Time
 
@@ -54,23 +57,36 @@ type notifier struct {
 	threatSeen   map[string]string
 	dnsFails     int
 	dnsDownSent  bool
+	// kidsBlocked: whether each kids device's schedule kept it off the internet at the last round.
+	kidsBlocked map[string]bool
 }
 
 func newNotifier(panelDir string, log *slog.Logger) *notifier {
 	return &notifier{
-		store:       newNotifyStore(panelDir),
-		sender:      &sender{client: newNotifyClient(), telegramAPI: telegramAPI},
+		store: newNotifyStore(panelDir),
+		sender: &sender{
+			client:      newNotifyClient(notifyTimeout),
+			poll:        newNotifyClient(botPollWait + notifyTimeout),
+			telegramAPI: telegramAPI,
+		},
+		bot:         newTelegramBot(panelDir),
 		log:         log,
 		now:         time.Now,
 		sent:        map[notifyEvent][]time.Time{},
 		threatsFrom: time.Now(),
 		threatSeen:  map[string]string{},
+		kidsBlocked: map[string]bool{},
 	}
 }
 
 // notify sends text when a channel is set up and the user wants e, within the hourly cap; it reports
 // whether a channel took it.
 func (n *notifier) notify(ctx context.Context, e notifyEvent, text string) bool {
+	return n.notifyButtons(ctx, e, text, nil)
+}
+
+// notifyButtons is notify with choices: Telegram shows them as buttons under the message.
+func (n *notifier) notifyButtons(ctx context.Context, e notifyEvent, text string, choices []choice) bool {
 	cfg, err := n.store.Get()
 	if err != nil {
 		n.log.Error("notifier.notify: the notification settings cannot be read", "error", err)
@@ -82,7 +98,12 @@ func (n *notifier) notify(ctx context.Context, e notifyEvent, text string) bool 
 		return false
 	}
 
-	if err := n.sender.send(ctx, cfg, text); err != nil {
+	m := message{text: text}
+	if cfg.Telegram != nil && len(choices) > 0 {
+		m.buttons = n.bot.buttons.add(choices)
+	}
+
+	if err := n.sender.send(ctx, cfg, m); err != nil {
 		logSendError(n.log, "notifier.notify", err)
 
 		return false
@@ -161,11 +182,17 @@ func (o *Ops) notifyNewDevices(ctx context.Context, before map[string]bool, host
 			text = "spikehog: у мережі новий пристрій — " + name + " (" + d.IP() + ")."
 		}
 
+		var choices []choice
+
 		if d.Quarantined {
 			text += " Він у карантині, поки ви не дозволите його в панелі."
+			choices = o.offer(
+				choice{label: "Дозволити", action: buttonAction{kind: buttonApprove, device: d.ID}},
+				choice{label: "Лишити в карантині", action: buttonAction{kind: buttonKeep, device: d.ID}},
+			)
 		}
 
-		o.notify.notify(ctx, eventNewDevice, text)
+		o.notify.notifyButtons(ctx, eventNewDevice, text, choices)
 	}
 }
 

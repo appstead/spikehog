@@ -140,6 +140,14 @@ that the router hands out as the second DNS server keeps the network up.
 
 ## 4. Telegram messages with buttons
 
+**Done.** `panel/telegram_bot.go` polls `getUpdates` while a Telegram channel is set (not on a standby) and keeps
+the offset in `panel/telegram.json`. Buttons: a new device in quarantine (Дозволити / Лишити в карантині) and a
+new event, bedtime on a kids device (`panel/kids_time.go`, "+30 хв"). There is no "Вимкнути на 10 хв": pausing
+the whole network from a threat message is the wrong answer to a threat. Callback data is a random message id
+and a button index; the actions live in memory, so a restart makes the buttons of earlier messages say they
+no longer work. Settings show a poll that Telegram refuses (webhook or another reader, a bad token) and keep
+an optional list of Telegram users who may press.
+
 **Why.** A notification such as "новий пристрій" or "дитина просить ще часу" asks for a decision, and today the
 user has to open the panel to make it.
 

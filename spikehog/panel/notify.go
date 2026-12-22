@@ -15,6 +15,8 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -28,6 +30,8 @@ const (
 	// notifyBodyLimit bounds how much of a channel's answer is read: only its status matters.
 	notifyBodyLimit = 4 << 10
 	maxNtfyURL      = 256
+	// maxTelegramUsers bounds the list of people who may press a message's buttons.
+	maxTelegramUsers = 20
 	// defaultReportHour: the weekly report goes out on Monday morning unless the user picks another time.
 	defaultReportHour = 9
 )
@@ -47,6 +51,8 @@ var (
 
 	// ErrBadTelegram is a bot token or chat id that cannot be Telegram's.
 	ErrBadTelegram = errors.New("a bot token is <digits>:<secret> and a chat id is a number or @name")
+	// ErrBadTelegramUsers is a list of Telegram user ids that is too long or holds one that is not a user's.
+	ErrBadTelegramUsers = fmt.Errorf("telegram users are up to %d positive numeric ids", maxTelegramUsers)
 	// ErrBadNtfy is an ntfy address that is not https://<public host>/<topic>.
 	ErrBadNtfy = errors.New("an ntfy address is https://<public host>/<topic>")
 	// ErrNotConfigured is a test of a channel that has no settings.
@@ -60,6 +66,8 @@ var (
 type TelegramChannel struct {
 	BotToken string `json:"botToken"`
 	ChatID   string `json:"chatId"`
+	// Users may press a message's buttons; empty lets anyone in the chat.
+	Users []int64 `json:"users,omitempty"`
 }
 
 // NtfyChannel posts to an ntfy topic. Its URL is a secret: anyone who knows the topic can read it.
@@ -75,6 +83,8 @@ type NotifyEvents struct {
 	Anomaly   bool `json:"anomaly"`
 	// Report is the weekly report, sent at NotifyConfig.Report.
 	Report bool `json:"report"`
+	// KidsTime: a kids device's schedule starts a time without internet.
+	KidsTime bool `json:"kidsTime"`
 }
 
 // NotifyConfig is panel/notify.json.
@@ -99,6 +109,8 @@ func (c NotifyConfig) wants(e notifyEvent) bool {
 		return c.Events.Anomaly
 	case eventReport:
 		return c.Events.Report
+	case eventKidsTime:
+		return c.Events.KidsTime
 	case eventTest, eventDHCP:
 		return true
 	}
@@ -113,7 +125,35 @@ func (t TelegramChannel) normalized() (TelegramChannel, error) {
 		return TelegramChannel{}, ErrBadTelegram
 	}
 
+	if !validTelegramUsers(t.Users) {
+		return TelegramChannel{}, ErrBadTelegramUsers
+	}
+
 	return t, nil
+}
+
+func validTelegramUsers(users []int64) bool {
+	return len(users) <= maxTelegramUsers && !slices.ContainsFunc(users, func(id int64) bool { return id <= 0 })
+}
+
+// botID is the bot's public number, the part of its token before the secret.
+func (t TelegramChannel) botID() string {
+	id, _, _ := strings.Cut(t.BotToken, ":")
+
+	return id
+}
+
+// mayPress: the button was pressed in the channel's chat, by someone the channel lets press.
+func (t TelegramChannel) mayPress(chat botChat, user int64) bool {
+	if name, ok := strings.CutPrefix(t.ChatID, "@"); ok {
+		if !strings.EqualFold(chat.Username, name) {
+			return false
+		}
+	} else if strconv.FormatInt(chat.ID, 10) != t.ChatID {
+		return false
+	}
+
+	return len(t.Users) == 0 || slices.Contains(t.Users, user)
 }
 
 // normalized checks an ntfy address: HTTPS, a host name or public address, one topic, nothing else. The
@@ -241,10 +281,11 @@ func (d *notifyDialer) DialContext(ctx context.Context, network, address string)
 	return nil, errors.Join(errs...)
 }
 
-// newNotifyClient is the HTTP client for notifications: public addresses only, no redirects, no proxy.
-func newNotifyClient() *http.Client {
+// newNotifyClient is the HTTP client for notifications: public addresses only, no redirects, no proxy, and
+// timeout for a whole request.
+func newNotifyClient(timeout time.Duration) *http.Client {
 	return &http.Client{
-		Timeout: notifyTimeout,
+		Timeout: timeout,
 		Transport: &http.Transport{
 			DialContext:         newNotifyDialer().DialContext,
 			TLSHandshakeTimeout: notifyTimeout,
@@ -276,7 +317,7 @@ func (s *notifyStore) Get() (NotifyConfig, error) {
 func (s *notifyStore) read() (NotifyConfig, error) {
 	// a file from before an event existed keeps its default: json leaves fields it does not name alone
 	cfg := NotifyConfig{
-		Events: NotifyEvents{NewDevice: true, Threat: true, DNSDown: true, Anomaly: true, Report: true},
+		Events: NotifyEvents{NewDevice: true, Threat: true, DNSDown: true, Anomaly: true, Report: true, KidsTime: true},
 		Report: ReportSchedule{Weekday: int(time.Monday), Hour: defaultReportHour},
 	}
 
@@ -326,29 +367,48 @@ type SendError struct {
 
 func (e *SendError) Error() string { return e.Channel + ": " + e.Reason }
 
+// message is a notification: its text, and the buttons Telegram shows under it (ntfy shows none).
+type message struct {
+	text    string
+	buttons []botButton
+}
+
+// botButton is a Telegram inline keyboard button; Data comes back when it is pressed.
+type botButton struct {
+	Text string `json:"text"`
+	Data string `json:"callback_data"`
+}
+
 // sender posts messages to the channels.
 type sender struct {
-	client      *http.Client
+	client *http.Client
+	// poll is the client for getUpdates: its requests wait for Telegram's long poll.
+	poll        *http.Client
 	telegramAPI string
 }
 
-// send posts text to every configured channel and returns their errors joined.
-func (s *sender) send(ctx context.Context, cfg NotifyConfig, text string) error {
+// send posts m to every configured channel and returns their errors joined.
+func (s *sender) send(ctx context.Context, cfg NotifyConfig, m message) error {
 	var errs []error
 
 	if cfg.Telegram != nil {
-		errs = append(errs, s.telegram(ctx, *cfg.Telegram, text))
+		errs = append(errs, s.telegram(ctx, *cfg.Telegram, m))
 	}
 
 	if cfg.Ntfy != nil {
-		errs = append(errs, s.ntfy(ctx, *cfg.Ntfy, text))
+		errs = append(errs, s.ntfy(ctx, *cfg.Ntfy, m.text))
 	}
 
 	return errors.Join(errs...)
 }
 
-func (s *sender) telegram(ctx context.Context, t TelegramChannel, text string) error {
-	body, err := json.Marshal(map[string]any{"chat_id": t.ChatID, "text": text, "disable_web_page_preview": true})
+func (s *sender) telegram(ctx context.Context, t TelegramChannel, m message) error {
+	params := botSend{ChatID: t.ChatID, Text: m.text, NoPreview: true}
+	if len(m.buttons) > 0 {
+		params.Keyboard = &botKeyboard{Rows: [][]botButton{m.buttons}}
+	}
+
+	body, err := json.Marshal(params)
 	if err != nil {
 		return &SendError{Channel: ChannelTelegram, Reason: "encode the message"}
 	}
@@ -375,16 +435,7 @@ func (s *sender) post(ctx context.Context, channel, target, contentType string, 
 
 	resp, err := s.client.Do(req)
 	if err != nil {
-		reason := "no connection"
-
-		var ue *url.Error
-		if errors.As(err, &ue) && ue.Timeout() {
-			reason = "timed out"
-		} else if errors.Is(err, errPrivateAddress) {
-			reason = "the address is not public"
-		}
-
-		return &SendError{Channel: channel, Reason: reason}
+		return &SendError{Channel: channel, Reason: failureReason(err)}
 	}
 	defer resp.Body.Close()
 
@@ -395,6 +446,20 @@ func (s *sender) post(ctx context.Context, channel, target, contentType string, 
 	}
 
 	return nil
+}
+
+// failureReason says why a request got no answer, without its URL.
+func failureReason(err error) string {
+	var ue *url.Error
+
+	switch {
+	case errors.As(err, &ue) && ue.Timeout():
+		return "timed out"
+	case errors.Is(err, errPrivateAddress):
+		return "the address is not public"
+	default:
+		return "no connection"
+	}
 }
 
 // logSendError logs a failed send without anything secret: SendError holds none.

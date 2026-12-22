@@ -165,10 +165,13 @@ export const checkBody = (over: Record<string, unknown> = {}) => ({
   ...over,
 });
 
+/** GET /api/notifications' Telegram channel: anyone in the chat may press, presses arrive. */
+export const telegramBody = (over: Record<string, unknown> = {}) => ({ chatId: '-1001234', users: [], problem: '', ...over });
+
 export const notificationsBody = (over: Record<string, unknown> = {}) => ({
   telegram: null,
   ntfy: null,
-  events: { newDevice: true, threat: true, dnsDown: true, anomaly: true, report: true },
+  events: { newDevice: true, threat: true, dnsDown: true, anomaly: true, report: true, kidsTime: true },
   report: { weekday: 1, hour: 9 },
   ...over,
 });

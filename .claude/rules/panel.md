@@ -59,7 +59,8 @@ password, sessions, and the endpoints the web UI needs. It runs as its own proce
 ## Data and secrets
 
 - Panel state lives in `Config.PanelDir()` (`auth.json`, `tokens.json`, `rules.json`, `devices.json`,
-  `settings.yml`, `preferences.json` — the panel's own choices, which restart nothing; `notify.json` — the
+  `settings.yml`, `preferences.json` — the panel's own choices, which restart nothing; `telegram.json` — the next Telegram update to read, for the
+  bot it belongs to (`telegram_bot.go`: button presses come by `getUpdates`, outbound only); `notify.json` — the
   notification channels, whose secrets no answer, log or backup carries; `anomalies.json` — the findings
   of the anomaly passes and their mutes; `report.json` — when the weekly report last went out (`report.go`);
   `update-request` — the release `spikehog-update` is asked to install (`update.go`, native installs only;

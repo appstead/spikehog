@@ -4,7 +4,8 @@ import { useState } from 'preact/hooks';
 import { ApiError } from '../../api/client';
 import type { ErrorCode } from '../../api/client';
 import { changeNotifications, getNotifications, removeChannel, testChannel } from '../../api/notifications';
-import type { Channel, Notifications, NotificationsChange, NotifyEvents, ReportSchedule } from '../../api/notifications';
+import type { Channel, Notifications, NotificationsChange, NotifyEvents, ReportSchedule, TelegramInfo, TelegramProblem } from '../../api/notifications';
+import { Alert } from '../../ui/Alert';
 import { useLoad } from '../../lib/useLoad';
 import { errorText } from '../../ui/errors';
 import { LoadError, Skeleton } from '../../ui/Page';
@@ -16,6 +17,7 @@ const channelTitles: Readonly<Record<Channel, string>> = { telegram: 'Telegram',
 function notifyErrorText(err: unknown, channel: Channel): string {
   const problems: Partial<Record<ErrorCode, string>> = {
     bad_telegram: 'Перевірте токен бота (вигляд 123456:ABC…) і chat id (число або @назва каналу).',
+    bad_telegram_users: 'Telegram id — це числа через кому, до 20 штук.',
     bad_ntfy: 'Адреса ntfy має вигляд https://<сервер>/<тема>, і сервер має бути в інтернеті, а не в домашній мережі.',
     notify_failed: `${channelTitles[channel]} не прийняв повідомлення. Перевірте налаштування каналу.`,
   };
@@ -25,7 +27,16 @@ function notifyErrorText(err: unknown, channel: Channel): string {
 
 const eventRows: readonly { readonly key: keyof NotifyEvents; readonly title: string; readonly text: string }[] = [
   { key: 'dnsDown', title: 'DNS-сервер не відповідає', text: 'І коли він знову запрацює. Без нього вся мережа без інтернету.' },
-  { key: 'newDevice', title: 'Новий пристрій у мережі', text: 'Його назва або адреса.' },
+  {
+    key: 'newDevice',
+    title: 'Новий пристрій у мережі',
+    text: 'Його назва або адреса. Якщо він у карантині, у Telegram будуть кнопки «Дозволити» і «Лишити в карантині».',
+  },
+  {
+    key: 'kidsTime',
+    title: 'Час без інтернету на дитячому пристрої',
+    text: 'Коли за розкладом починається час без інтернету. У Telegram буде кнопка «+30 хв».',
+  },
   { key: 'threat', title: 'Заблоковано загрозу', text: 'Фішинг або шкідливе ПЗ: який пристрій і куди звертався, раз на добу.' },
   { key: 'anomaly', title: 'Підозріла активність', text: 'Пристрій поводиться як заражений: шукає неіснуючі сайти, передає дані через DNS або засипає запитами.' },
   { key: 'report', title: 'Тижневий звіт', text: 'Запити, блокування, загрози, нові пристрої й підозріла активність за тиждень.' },
@@ -41,6 +52,13 @@ const weekdays: readonly { readonly value: number; readonly label: string }[] = 
   { value: 6, label: 'Субота' },
   { value: 0, label: 'Неділя' },
 ];
+
+const problemTexts: Readonly<Record<TelegramProblem, string>> = {
+  conflict:
+    'Telegram не передає натискання кнопок: у бота є webhook або його вже опитує інша програма, наприклад інший spikehog. Створіть для spikehog окремого бота.',
+  unauthorized: 'Telegram не приймає токен бота. Вимкніть Telegram і підключіть заново.',
+  unreachable: 'Немає зв’язку з Telegram, тож натискання кнопок не доходять.',
+};
 
 const hours = Array.from({ length: 24 }, (_, h) => h);
 
@@ -86,7 +104,15 @@ export function NotificationsCard() {
           {n.telegram === null ? (
             <TelegramForm busy={busy} onSave={(t) => void save('telegram', { telegram: t })} />
           ) : (
-            <ChannelRow title="Telegram" detail={`чат ${n.telegram.chatId}`} busy={busy} {...actions('telegram')} />
+            <>
+              <ChannelRow title="Telegram" detail={`чат ${n.telegram.chatId}`} busy={busy} {...actions('telegram')} />
+              {n.telegram.problem !== null && <Alert tone="error">{problemTexts[n.telegram.problem]}</Alert>}
+              <TelegramUsersForm
+                telegram={n.telegram}
+                busy={busy}
+                onSave={(telegramUsers) => void run('telegram', () => changeNotifications({ telegramUsers }), 'Збережено.')}
+              />
+            </>
           )}
           {n.ntfy === null ? (
             <NtfyForm busy={busy} onSave={(url) => void save('ntfy', { ntfy: { url } })} />
@@ -253,6 +279,53 @@ function TelegramForm({ busy, onSave }: { readonly busy: boolean; readonly onSav
       </label>
       <button type="submit" class="button button-primary button-small" disabled={busy || botToken.trim() === '' || chatId.trim() === ''}>
         Підключити Telegram
+      </button>
+    </form>
+  );
+}
+
+/** Who may press the buttons: Telegram user ids, for a group chat. */
+function TelegramUsersForm({
+  telegram,
+  busy,
+  onSave,
+}: {
+  readonly telegram: TelegramInfo;
+  readonly busy: boolean;
+  readonly onSave: (users: readonly number[]) => void;
+}) {
+  const [text, setText] = useState(telegram.users.join(', '));
+  const parts = text.split(/[\s,]+/).filter((p) => p !== '');
+  const valid = parts.every((p) => /^[1-9][0-9]{0,15}$/.test(p));
+
+  return (
+    <form
+      class="notify-form"
+      onSubmit={(e) => {
+        e.preventDefault();
+        onSave(parts.map(Number));
+      }}
+    >
+      <p class="setting-text">
+        Кнопки під повідомленнями може натиснути будь-хто в чаті, тож найкраще — особистий чат із ботом. Для групи впишіть, хто
+        може натискати: їхні Telegram id покаже @userinfobot. Порожньо — будь-хто.
+      </p>
+      <label class="input">
+        <span class="sr-only">Хто може натискати кнопки</span>
+        <input
+          inputMode="numeric"
+          autoComplete="off"
+          placeholder="Telegram id через кому"
+          value={text}
+          aria-invalid={!valid}
+          onInput={(e) => {
+            setText(e.currentTarget.value);
+          }}
+        />
+      </label>
+      {!valid && <p class="setting-text">Telegram id — це лише цифри.</p>}
+      <button type="submit" class="button button-ghost button-small" disabled={busy || !valid}>
+        Зберегти, хто може натискати
       </button>
     </form>
   );

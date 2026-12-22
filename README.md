@@ -446,6 +446,8 @@ site), and *Показувати знову* on the overview undoes those. The p
 - **A new device joined the network**, by its name or the host name the router gave it, and its address.
 - **A threat was blocked**: a device asked for a phishing or malware domain. Once per device and domain
   a day.
+- **Bedtime started on a kids device**: its schedule began a time without internet. Not sent when you
+  already gave the device more time or paused it.
 - **The weekly report**: queries and the blocked share, threats and the devices they came from, the
   domains blocked most, new devices and unusual behaviour, for the last 7 days. It goes out once a week, on
   Monday at 9:00 unless you pick another day and hour, by the clock of the spikehog machine (its `TZ`,
@@ -463,6 +465,22 @@ the panel looks up the channel's host name at Quad9 (`9.9.9.9`) or Cloudflare (`
 message that DNS stopped still goes out. The bot token and the topic stay on the spikehog machine
 (`panel/notify.json`, readable by the panel alone); the panel never shows them again, logs them, or puts
 them in a backup.
+
+### Buttons in Telegram
+
+Some Telegram messages ask for a decision, and carry buttons for it:
+
+- a new device in quarantine: **Дозволити** (lets it out) and **Лишити в карантині**;
+- bedtime on a kids device: **+30 хв** (more time, from the moment you press).
+
+A press works once and for an hour; the message then says what was done ("Дозволено о 21:04"). The panel
+learns about presses by asking Telegram (`getUpdates`, a long poll), so nothing from outside has to reach
+it, and it only reads presses from the chat it sends to. Anyone in that chat may press, so a private chat
+with the bot is best; for a group, list the Telegram ids of the people who may press. A bot that has a
+webhook, or that another program already reads (a second spikehog, say), cannot hand its presses to the
+panel: the settings say so, and a separate bot for spikehog fixes it. ntfy gets the same messages without
+buttons: its buttons would need the panel reachable from the internet. A standby sends no buttons and reads
+no presses: its devices are its primary's to change.
 
 If the spikehog machine itself dies, nothing is left to send a message. For that, watch it from outside:
 an uptime check on the router, or a ping monitor on another always-on machine.
