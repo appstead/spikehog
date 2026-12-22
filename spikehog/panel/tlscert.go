@@ -65,6 +65,8 @@ func privateRanges() []*net.IPNet {
 type HostNames struct {
 	DNS []string
 	IPs []net.IP
+	// Asked are the names in DNS the user set up: only for them a CA that cannot sign one is replaced.
+	Asked []string
 }
 
 func (h HostNames) key() string {
@@ -79,7 +81,8 @@ func (h HostNames) key() string {
 }
 
 // SystemHostNames are this host's: localhost, its host name (also as .local and .lan), the extra names
-// (SPIKEHOG_PANEL_HOSTS) and every address of its interfaces but IPv6 link-local ones, which need a zone.
+// (SPIKEHOG_PANEL_HOSTS) and the addresses of its interfaces but IPv6 link-local ones, which need a zone,
+// and public IPv6 ones, which change by themselves (privacy addresses, a new prefix from the provider).
 func SystemHostNames(extra []string) HostNames {
 	names := []string{localhost}
 
@@ -98,7 +101,7 @@ func SystemHostNames(extra []string) HostNames {
 
 	if addrs, err := net.InterfaceAddrs(); err == nil {
 		for _, a := range addrs {
-			if n, ok := a.(*net.IPNet); ok && !n.IP.IsLinkLocalUnicast() {
+			if n, ok := a.(*net.IPNet); ok && !n.IP.IsLinkLocalUnicast() && !publicIPv6(n.IP) {
 				ips = append(ips, n.IP)
 			}
 		}
@@ -106,7 +109,11 @@ func SystemHostNames(extra []string) HostNames {
 
 	slices.Sort(names)
 
-	return HostNames{DNS: slices.Compact(names), IPs: ips}
+	return HostNames{DNS: slices.Compact(names), IPs: ips, Asked: extra}
+}
+
+func publicIPv6(ip net.IP) bool {
+	return ip.To4() == nil && !ip.IsPrivate() && !ip.IsLoopback() && !ip.IsLinkLocalUnicast()
 }
 
 // PanelTLS is the panel's own certificate authority, kept in panel/tls, and the certificate it issues for
@@ -133,8 +140,9 @@ func LoadTLS(panelDir string, names func() HostNames, log *slog.Logger) (*PanelT
 	return t, t.Refresh()
 }
 
-// Refresh issues a new certificate when the host's names or addresses changed or it nears its end, and a
-// new CA when the old one cannot sign them; the user must trust a new CA again.
+// Refresh issues a new certificate when the host's names or addresses changed or it nears its end. A new CA,
+// which every device must trust again, comes only when the old one nears its end or cannot sign a name the
+// user asked for; anything else it cannot sign is left out of the certificate.
 func (t *PanelTLS) Refresh() error {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -142,10 +150,12 @@ func (t *PanelTLS) Refresh() error {
 	names := t.names()
 
 	if t.ca == nil {
-		t.ca, t.caKey = t.loadCA()
+		if err := t.loadCA(); err != nil {
+			return err
+		}
 	}
 
-	if t.ca == nil || t.now().Add(renewBefore).After(t.ca.NotAfter) || !permits(t.ca, names) {
+	if t.ca == nil || t.now().Add(renewBefore).After(t.ca.NotAfter) || !permitsAll(t.ca, names.Asked) {
 		if t.ca != nil {
 			t.log.Warn("PanelTLS.Refresh: a new certificate authority replaces the old one; trust it again on "+
 				"your devices", "names", names.key())
@@ -156,11 +166,16 @@ func (t *PanelTLS) Refresh() error {
 		}
 	}
 
-	if cur := t.currentLeaf(); cur != nil && t.leafFits(cur, names) {
+	signable, left := signableNames(t.ca, names)
+	if cur := t.currentLeaf(); cur != nil && t.leafFits(cur, signable) {
 		return nil
 	}
 
-	return t.issue(names)
+	if left != "" {
+		t.log.Warn("PanelTLS.Refresh: the certificate leaves out what its authority may not sign", "names", left)
+	}
+
+	return t.issue(signable)
 }
 
 func (t *PanelTLS) currentLeaf() *x509.Certificate {
@@ -191,22 +206,36 @@ func (t *PanelTLS) leafFits(leaf *x509.Certificate, names HostNames) bool {
 	return HostNames{DNS: leaf.DNSNames, IPs: leaf.IPAddresses}.key() == names.key()
 }
 
-func (t *PanelTLS) loadCA() (*x509.Certificate, *ecdsa.PrivateKey) {
-	pair, err := tls.LoadX509KeyPair(filepath.Join(t.dir, caFile), filepath.Join(t.dir, caKeyFile))
-	if err != nil {
-		if !errors.Is(err, os.ErrNotExist) {
-			t.log.Warn("PanelTLS.loadCA: the certificate authority cannot be read; making a new one", "error", err)
+// loadCA reads the CA; t.ca stays nil when there is none, or its files hold no usable one. A file that
+// cannot be read is an error instead: the CA in it may be fine, and a new one must not overwrite it.
+func (t *PanelTLS) loadCA() error {
+	files := [2][]byte{}
+
+	for i, name := range []string{caFile, caKeyFile} {
+		raw, err := os.ReadFile(filepath.Join(t.dir, name))
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
 		}
 
-		return nil, nil
+		if err != nil {
+			return fmt.Errorf("read the certificate authority: %w", err)
+		}
+
+		files[i] = raw
 	}
 
-	key, ok := pair.PrivateKey.(*ecdsa.PrivateKey)
-	if !ok || !pair.Leaf.IsCA {
-		return nil, nil
+	pair, err := tls.X509KeyPair(files[0], files[1])
+	if err != nil {
+		t.log.Warn("PanelTLS.loadCA: the certificate authority is damaged; making a new one", "error", err)
+
+		return nil
 	}
 
-	return pair.Leaf, key
+	if key, ok := pair.PrivateKey.(*ecdsa.PrivateKey); ok && pair.Leaf.IsCA {
+		t.ca, t.caKey = pair.Leaf, key
+	}
+
+	return nil
 }
 
 func (t *PanelTLS) newCA(names HostNames) error {
@@ -345,21 +374,34 @@ func permittedRanges(names HostNames) []*net.IPNet {
 	return out
 }
 
-// permits reports whether ca's name constraints cover every name and address.
-func permits(ca *x509.Certificate, names HostNames) bool {
+// permitsAll reports whether ca's name constraints cover every one of names.
+func permitsAll(ca *x509.Certificate, names []string) bool {
+	return !slices.ContainsFunc(names, func(n string) bool {
+		return !permitsDNS(ca.PermittedDNSDomains, strings.TrimPrefix(n, "*."))
+	})
+}
+
+// signableNames are the names and addresses ca's name constraints cover, and the others as text.
+func signableNames(ca *x509.Certificate, names HostNames) (HostNames, string) {
+	var out, left HostNames
+
 	for _, n := range names.DNS {
-		if !permitsDNS(ca.PermittedDNSDomains, strings.TrimPrefix(n, "*.")) {
-			return false
+		if permitsAll(ca, []string{n}) {
+			out.DNS = append(out.DNS, n)
+		} else {
+			left.DNS = append(left.DNS, n)
 		}
 	}
 
 	for _, ip := range names.IPs {
-		if !permitsIP(ca.PermittedIPRanges, ip) {
-			return false
+		if permitsIP(ca.PermittedIPRanges, ip) {
+			out.IPs = append(out.IPs, ip)
+		} else {
+			left.IPs = append(left.IPs, ip)
 		}
 	}
 
-	return true
+	return out, left.key()
 }
 
 // permitsDNS matches the way x509 name constraints do: a domain covers itself and its subdomains.

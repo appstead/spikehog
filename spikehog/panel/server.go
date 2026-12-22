@@ -21,9 +21,12 @@ import (
 )
 
 const (
-	cookieName   = "spikehog_session"
-	maxBodyBytes = 4 << 10
-	maxPause     = 24 * time.Hour
+	// Two names, since a browser drops a plain HTTP cookie that would replace a Secure one of the same name,
+	// and cookies ignore the port; __Host- also ties the HTTPS one to this host.
+	cookieName       = "spikehog_login"
+	secureCookieName = "__Host-spikehog_login"
+	maxBodyBytes     = 4 << 10
+	maxPause         = 24 * time.Hour
 
 	// img-src lets the setup check load an image from a probe name (rulefile.BrowserCheckDomain), which
 	// never resolves: only the DNS lookup it makes matters, and spikehog answers it locally
@@ -446,7 +449,7 @@ func (s *Server) cookie(r *http.Request, value string, maxAge int) *http.Cookie 
 	// Secure cookie would never be sent back. HttpOnly and SameSite=Strict always apply.
 	return &http.Cookie{ //nolint:gosec // G124: Secure is set whenever the request came over TLS
 
-		Name:     cookieName,
+		Name:     sessionCookie(r),
 		Value:    value,
 		Path:     "/",
 		MaxAge:   maxAge,
@@ -468,8 +471,17 @@ func (s *Server) requireSession(next http.Handler) http.Handler {
 	})
 }
 
+// sessionCookie is the name of the session cookie on r's connection.
+func sessionCookie(r *http.Request) string {
+	if r.TLS != nil {
+		return secureCookieName
+	}
+
+	return cookieName
+}
+
 func sessionToken(r *http.Request) string {
-	c, err := r.Cookie(cookieName)
+	c, err := r.Cookie(sessionCookie(r))
 	if err != nil {
 		return ""
 	}

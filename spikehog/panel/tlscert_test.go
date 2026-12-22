@@ -160,7 +160,7 @@ func TestANameTheCACannotSignGetsANewCA(t *testing.T) {
 	before := certs.Fingerprint()
 
 	// SPIKEHOG_PANEL_HOSTS got a name of a domain the user owns
-	names.DNS = append(names.DNS, "panel.example.com")
+	names.DNS, names.Asked = append(names.DNS, "panel.example.com"), []string{"panel.example.com"}
 	if err := certs.Refresh(); err != nil {
 		t.Fatal(err)
 	}
@@ -170,5 +170,63 @@ func TestANameTheCACannotSignGetsANewCA(t *testing.T) {
 	}
 	if err := verify(certs, "panel.example.com", now); err != nil {
 		t.Errorf("new name: %v", err)
+	}
+}
+
+func TestAChangedPublicAddressOrHostNameKeepsTheCA(t *testing.T) {
+	names, now := testNames("192.168.1.5", "203.0.113.7"), time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
+	certs := loadTestTLS(t, t.TempDir(), &names, &now)
+	before := certs.Fingerprint()
+
+	// another public address, and the host name a network gave the machine
+	names = testNames("192.168.1.5", "203.0.113.8", "2001:db8::2")
+	names.DNS = append(names.DNS, "host-7.provider.example")
+
+	if err := certs.Refresh(); err != nil {
+		t.Fatal(err)
+	}
+
+	if certs.Fingerprint() != before {
+		t.Fatal("the CA changed: every device would have to trust it again")
+	}
+	if err := verify(certs, "192.168.1.5", now); err != nil {
+		t.Errorf("the home address: %v", err)
+	}
+	if err := verify(certs, "203.0.113.8", now); err == nil {
+		t.Error("the certificate names an address its CA may not sign")
+	}
+}
+
+func TestPublicIPv6AddressesStayOutOfTheCertificate(t *testing.T) {
+	for ip, want := range map[string]bool{
+		"2001:db8::1": true, "fd12::1": false, "::1": false, "fe80::1": false, "192.168.1.5": false, "203.0.113.7": false,
+	} {
+		if got := publicIPv6(net.ParseIP(ip)); got != want {
+			t.Errorf("publicIPv6(%s) = %v", ip, got)
+		}
+	}
+}
+
+func TestACAThatCannotBeReadIsNotReplaced(t *testing.T) {
+	dir := t.TempDir()
+	names, now := testNames("192.168.1.5"), time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
+	loadTestTLS(t, dir, &names, &now)
+
+	path := filepath.Join(dir, tlsDirName, caFile)
+	kept := filepath.Join(dir, "kept.pem")
+
+	// a directory in the file's place fails to read for every user, root in CI included
+	if err := os.Rename(path, kept); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(path, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := LoadTLS(dir, func() HostNames { return names }, slog.New(slog.DiscardHandler)); err == nil {
+		t.Fatal("no error for a CA that cannot be read")
+	}
+	if info, err := os.Stat(path); err != nil || !info.IsDir() {
+		t.Error("the unreadable CA was overwritten")
 	}
 }
