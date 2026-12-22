@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"log/slog"
 	"os"
 	"os/exec"
@@ -11,6 +10,8 @@ import (
 )
 
 const (
+	// dhcpArg makes spikehog-dns run as the DHCP server, in a process of its own.
+	dhcpArg = "dhcp"
 	// dhcpLookEvery is how often spikehog-dns looks for the DHCP directory the panel creates.
 	dhcpLookEvery = 5 * time.Second
 	// dhcpRestart grows from dhcpRestartMin to dhcpRestartMax while spikehog-dhcp keeps failing; leases
@@ -49,11 +50,6 @@ func (d *dhcpSupervisor) run(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
-		if errors.Is(err, exec.ErrNotFound) || errors.Is(err, os.ErrNotExist) {
-			d.log.Warn("spikehog-dns: no spikehog-dhcp next to it; DHCP is off", "error", err)
-
-			return
-		}
 		if time.Since(started) >= d.healthy {
 			delay = d.restartMin
 		}
@@ -83,8 +79,16 @@ func (d *dhcpSupervisor) runOnce(ctx context.Context) error {
 	return cmd.Wait()
 }
 
-func dhcpCommand(bin string) func(context.Context) *exec.Cmd {
-	return func(ctx context.Context) *exec.Cmd { return exec.CommandContext(ctx, bin) }
+// dhcpCommand starts bin, or self as the DHCP server where bin is missing: the updater of spikehog 0.4.0
+// does not install spikehog-dhcp.
+func dhcpCommand(bin, self string) func(context.Context) *exec.Cmd {
+	return func(ctx context.Context) *exec.Cmd {
+		if _, err := os.Stat(bin); err != nil {
+			return exec.CommandContext(ctx, self, dhcpArg)
+		}
+
+		return exec.CommandContext(ctx, bin)
+	}
 }
 
 // sleep waits d, and reports false when ctx ended first.

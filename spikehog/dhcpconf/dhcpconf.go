@@ -276,6 +276,8 @@ type Status struct {
 	Error string `json:"error,omitempty"`
 	// Conflict is the last time another DHCP server answered on the network while this one served.
 	Conflict *Conflict `json:"conflict,omitempty"`
+	// ReservedBusy are the reserved addresses their devices cannot have now: another device uses them.
+	ReservedBusy []netip.Addr `json:"reservedBusy,omitempty"`
 }
 
 // Status error codes.

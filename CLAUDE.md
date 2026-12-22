@@ -80,7 +80,8 @@ spikehog/
   panel/web/           the UI's source: Preact + TypeScript, Vite; tokens.css from the Penpot tokens
   cmd/spikehog-panel/  panel binary: serve · healthcheck · reset-password · setup-code · ca-fingerprint · allow-http
   cmd/spikehog-dns/    the entrypoint: runs Blocky (the spikehog binary next to it), restarts it on new settings;
-                       starts spikehog-dhcp once data/dhcp exists (not on macOS)
+                       starts spikehog-dhcp once data/dhcp exists (not on macOS), or itself as `spikehog-dns dhcp`
+                       where that binary is missing
   cmd/spikehog-dhcp/   the DHCP server process (dhcpd); serves only while the panel's settings say so
   dhcpd/               DHCP server: pool, handler, socket (IP_PKTINFO, no raw sockets), probe for other servers
   dhcpconf/            files in data/dhcp shared by the panel (config, probe requests) and spikehog-dhcp (leases, status)

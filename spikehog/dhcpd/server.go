@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/netip"
 	"os"
+	"reflect"
 	"slices"
 	"sync"
 	"time"
@@ -23,15 +24,17 @@ const (
 	defaultPoll          = 2 * time.Second // how soon a saved setting or a probe request is seen
 	defaultHeartbeat     = 5 * time.Minute // how often the status is rewritten while nothing changes
 	defaultConflictEvery = time.Hour
-	defaultRetry         = 30 * time.Second // after the interface was missing or the port busy
+	// after the interface was missing or the port busy; also how often a served interface is looked at again
+	defaultRetry = 30 * time.Second
 )
 
 // Options configure Run.
 type Options struct {
 	Paths dhcpconf.Paths
 	Log   *slog.Logger
-	// Neighbours reads the host's neighbour table (IP → MAC, spikehog/neigh); nil checks nothing.
-	Neighbours func() (map[string]string, error)
+	// Neighbours reads the host's neighbour table (IP → MAC) and its entries confirmed lately
+	// (neigh.ReadLive); nil checks nothing.
+	Neighbours func() (all, live map[string]string, err error)
 
 	// for tests; zero values take the defaults
 	now           func() time.Time
@@ -95,8 +98,10 @@ type server struct {
 	cfgRaw    []byte
 	cfgOK     bool
 	conn      packetConn
+	ifIndex   int        // of the interface conn was opened on
 	served    chan error // the serving goroutine's end
 	nextOpen  time.Time
+	nextLook  time.Time
 	nextCheck time.Time
 	status    dhcpconf.Status
 	written   dhcpconf.Status
@@ -144,17 +149,53 @@ func (s *server) tick(ctx context.Context) {
 		}
 	}
 
+	s.checkInterface()
+
 	if s.cfgOK && s.cfg.Enabled && s.conn == nil && !s.now().Before(s.nextOpen) {
 		s.open(ctx)
 	}
 
+	s.report() // before the probes: each takes up to 10 s, and the user has just turned DHCP on
+
 	s.answerProbe(ctx)
 	s.checkConflict(ctx)
+	s.report()
+}
 
+// report writes the status when it changed, or every heartbeat.
+func (s *server) report() {
 	s.status.Serving = s.conn != nil
-	if s.status != s.written || s.now().Sub(s.written.At) >= s.heartbeat {
+	s.status.ReservedBusy = nil
+
+	if s.conn != nil {
+		s.mu.Lock()
+		s.status.ReservedBusy = s.pool.ReservedBusy(s.now())
+		s.mu.Unlock()
+	}
+
+	if !reflect.DeepEqual(s.status, s.written) || s.now().Sub(s.written.At) >= s.heartbeat {
 		s.writeStatus()
 	}
+}
+
+// checkInterface closes the socket when its interface is gone, came back with another index (a USB adapter
+// plugged in again) or lost ServerIP: the socket would hear nothing, or hand out a dead DNS server.
+func (s *server) checkInterface() {
+	if s.conn == nil || s.now().Before(s.nextLook) {
+		return
+	}
+
+	s.nextLook = s.now().Add(s.retry)
+
+	iface, err := s.servedInterface()
+	if err == nil && iface.Index == s.ifIndex {
+		return
+	}
+
+	s.log.Warn("dhcpd: the network interface changed; opening the socket again", "interface", s.cfg.Interface,
+		"error", err)
+	s.stop()
+	s.nextOpen = time.Time{}
 }
 
 // loadConfig applies the settings file when it changed.
@@ -227,12 +268,9 @@ func (s *server) apply(cfg dhcpconf.Config) {
 
 // open starts serving on the configured interface.
 func (s *server) open(ctx context.Context) {
-	iface, addrs, err := s.net.Interface(s.cfg.Interface)
-	if err == nil && !slices.Contains(addrs, s.cfg.ServerIP) {
-		err = fmt.Errorf("%v is not an address of it", s.cfg.ServerIP)
-	}
+	iface, err := s.servedInterface()
 	if err != nil {
-		s.fail(dhcpconf.ErrInterface, fmt.Errorf("interface %s: %w", s.cfg.Interface, err))
+		s.fail(dhcpconf.ErrInterface, err)
 
 		return
 	}
@@ -244,13 +282,28 @@ func (s *server) open(ctx context.Context) {
 		return
 	}
 
-	s.conn, s.status.Error = conn, ""
+	s.conn, s.ifIndex, s.status.Error = conn, iface.Index, ""
+	s.nextLook = s.now().Add(s.retry)
 	s.served = make(chan error, 1)
 	s.nextCheck = s.now() // look for another server right away
 
 	go func() { s.served <- s.serve(conn, iface.Index) }()
 
 	s.log.Info("dhcpd: serving", "interface", iface.Name, "address", s.cfg.ServerIP)
+}
+
+// servedInterface is the configured interface, when it is there and has ServerIP.
+func (s *server) servedInterface() (*net.Interface, error) {
+	iface, addrs, err := s.net.Interface(s.cfg.Interface)
+	if err != nil {
+		return nil, fmt.Errorf("interface %s: %w", s.cfg.Interface, err)
+	}
+
+	if !slices.Contains(addrs, s.cfg.ServerIP) {
+		return nil, fmt.Errorf("interface %s: %v is not an address of it", s.cfg.Interface, s.cfg.ServerIP)
+	}
+
+	return iface, nil
 }
 
 func (s *server) fail(code string, err error) {
@@ -315,23 +368,29 @@ func (s *server) inUse() InUse {
 	}
 
 	var (
-		table map[string]string
-		read  bool
+		all, live map[string]string
+		read      bool
 	)
 
-	return func(ip netip.Addr, mac string) bool {
+	return func(ip netip.Addr, mac string) Presence {
 		if !read {
 			read = true
 
 			var err error
-			if table, err = s.Neighbours(); err != nil {
+			if all, live, err = s.Neighbours(); err != nil {
 				s.log.Debug("dhcpd: no neighbour table", "error", err)
 			}
 		}
 
-		other, ok := table[ip.String()]
+		key := ip.String()
+		if other, ok := live[key]; ok && other != mac {
+			return Live
+		}
+		if other, ok := all[key]; ok && other != mac {
+			return Stale
+		}
 
-		return ok && other != mac
+		return Absent
 	}
 }
 
@@ -374,6 +433,10 @@ func (s *server) answerProbe(ctx context.Context) {
 	res.Servers, res.Error = s.probe(ctx, req.Interface)
 	res.At = s.now()
 
+	if ctx.Err() != nil {
+		return // cut short by the shutdown; the next start runs it again
+	}
+
 	if err := dhcpconf.Write(s.Paths.ProbeResult(), res); err != nil {
 		s.log.Error("dhcpd: cannot save the probe result", "error", err)
 	}
@@ -394,7 +457,13 @@ func (s *server) probe(ctx context.Context, name string) ([]netip.Addr, string) 
 	}
 	defer conn.Close()
 
-	servers, err := probe(conn, s.net.Own(), probeWait)
+	// a shutdown does not wait for the probe: Docker kills the container, DNS included, after 10 s
+	defer context.AfterFunc(ctx, func() { conn.Close() })()
+
+	servers, err := probe(conn, s.net.Own(), probeRounds())
+	if ctx.Err() != nil {
+		return []netip.Addr{}, dhcpconf.ErrSocket
+	}
 	if err != nil {
 		s.log.Warn("dhcpd.probe: failed", "error", err)
 

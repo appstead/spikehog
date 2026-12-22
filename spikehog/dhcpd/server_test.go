@@ -29,12 +29,13 @@ type fakeConn struct {
 	closed chan struct{}
 	once   sync.Once
 	net    *fakeNet
-	queue  [][]byte // offers a probe reads before its deadline
+	queue  [][]byte      // offers a probe reads before its deadline
+	waited time.Duration // of a probe's time so far
 }
 
 func (c *fakeConn) ReadFrom(b []byte) (int, int, netip.AddrPort, error) {
 	if c.port == clientPort { // a probe: answer from the queue, then time out
-		if len(c.queue) == 0 {
+		if len(c.queue) == 0 || c.waited <= c.net.offerDelay {
 			return 0, 0, netip.AddrPort{}, os.ErrDeadlineExceeded
 		}
 
@@ -59,6 +60,9 @@ func (c *fakeConn) WriteTo(b []byte, to netip.AddrPort) error {
 	}
 
 	if c.port == clientPort { // a probe's discover: the router answers when the test says so
+		c.net.discovers++
+		c.queue = nil // a repeated discover gets the same offers
+
 		for _, server := range c.net.otherServers {
 			offer, _ := dhcpv4.NewReplyFromRequest(msg, dhcpv4.WithMessageType(dhcpv4.MessageTypeOffer),
 				dhcpv4.WithOption(dhcpv4.OptServerIdentifier(ip4(server))))
@@ -73,7 +77,11 @@ func (c *fakeConn) WriteTo(b []byte, to netip.AddrPort) error {
 	return nil
 }
 
-func (c *fakeConn) SetReadDeadline(time.Time) error { return nil }
+func (c *fakeConn) SetReadDeadline(at time.Time) error {
+	c.waited += time.Until(at).Round(time.Second)
+
+	return nil
+}
 
 func (c *fakeConn) Close() error {
 	c.once.Do(func() { close(c.closed) })
@@ -85,8 +93,12 @@ type fakeNet struct {
 	mu           sync.Mutex
 	missing      bool
 	otherServers []netip.Addr
+	offerDelay   time.Duration // the other servers' answer to the first discover
+	discovers    int
 	server       *fakeConn
 	listens      int
+	index        int        // the interface's; 0 means 2
+	self         netip.Addr // its address; unset means 192.168.0.5
 }
 
 func (n *fakeNet) Interface(name string) (*net.Interface, []netip.Addr, error) {
@@ -94,7 +106,15 @@ func (n *fakeNet) Interface(name string) (*net.Interface, []netip.Addr, error) {
 		return nil, nil, errors.New("no such interface")
 	}
 
-	return &net.Interface{Index: 2, Name: name}, []netip.Addr{ip("192.168.0.5")}, nil
+	index, self := n.index, n.self
+	if index == 0 {
+		index = 2
+	}
+	if !self.IsValid() {
+		self = ip("192.168.0.5")
+	}
+
+	return &net.Interface{Index: index, Name: name}, []netip.Addr{self}, nil
 }
 
 func (n *fakeNet) Listen(_ context.Context, _ *net.Interface, _ netip.Addr, port int) (packetConn, error) {
@@ -298,5 +318,108 @@ func TestAnotherServerWhileServingIsAConflict(t *testing.T) {
 	st := readStatus(t, s)
 	if !st.Serving || st.Conflict == nil || st.Conflict.Server != ip("192.168.0.1") {
 		t.Fatalf("status %+v", st)
+	}
+}
+
+func TestAProbeHearsARouterThatPingsBeforeItOffers(t *testing.T) {
+	s, fn := testServer(t)
+	fn.otherServers = []netip.Addr{ip("192.168.0.1")}
+
+	for _, delay := range []time.Duration{0, 3500 * time.Millisecond, 9 * time.Second} {
+		fn.offerDelay = delay
+
+		if servers, code := s.probe(t.Context(), "eth0"); code != "" || len(servers) != 1 {
+			t.Errorf("an offer after %v: %v %q", delay, servers, code)
+		}
+	}
+
+	fn.otherServers, fn.discovers = nil, 0
+	if servers, code := s.probe(t.Context(), "eth0"); code != "" || len(servers) != 0 || fn.discovers != 3 {
+		t.Errorf("a quiet network: %v %q after %d discovers", servers, code, fn.discovers)
+	}
+}
+
+func TestAShutdownCutsAProbeShortAndLeavesItUnanswered(t *testing.T) {
+	s, _ := testServer(t)
+	if err := dhcpconf.Write(s.Paths.ProbeRequest(), dhcpconf.ProbeRequest{ID: "p1", Interface: "eth0"}); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	s.answerProbe(ctx)
+
+	var res dhcpconf.ProbeResult
+	if err := dhcpconf.Read(s.Paths.ProbeResult(), &res); !errors.Is(err, dhcpconf.ErrNotFound) {
+		t.Fatalf("a probe the shutdown ended was answered: %+v %v", res, err)
+	}
+}
+
+func TestAnInterfaceThatComesBackWithAnotherIndexIsServedAgain(t *testing.T) {
+	s, fn := testServer(t)
+	now := t0
+	s.now = func() time.Time { return now }
+	saveConfig(t, s, small())
+	s.tick(t.Context())
+
+	fn.index = 7 // the USB adapter was plugged in again
+	now = now.Add(s.retry)
+	s.tick(t.Context())
+
+	if st := readStatus(t, s); fn.listens != 2 || s.ifIndex != 7 || !st.Serving {
+		t.Fatalf("%d listens, on interface %d, status %+v", fn.listens, s.ifIndex, st)
+	}
+
+	now = now.Add(s.retry)
+	s.tick(t.Context())
+	if fn.listens != 2 {
+		t.Fatal("an unchanged interface was opened again")
+	}
+
+	fn.self = ip("192.168.0.77")
+	now = now.Add(s.retry)
+	s.tick(t.Context())
+
+	if st := readStatus(t, s); st.Serving || st.Error != dhcpconf.ErrInterface {
+		t.Fatalf("the machine's address changed: %+v", st)
+	}
+}
+
+func TestTheStatusNamesReservedAddressesInUse(t *testing.T) {
+	s, fn := testServer(t)
+	cfg := small()
+	saveConfig(t, s, cfg)
+	s.tick(t.Context())
+
+	offer := exchange(t, fn, discover(t, pc))
+	req, _ := dhcpv4.NewRequestFromOffer(offer.msg)
+	exchange(t, fn, req)
+
+	held := addr(offer.msg.YourIPAddr)
+	cfg.Reservations = []dhcpconf.Reservation{{MAC: nas, IP: held}}
+	saveConfig(t, s, cfg)
+	s.tick(t.Context())
+
+	if st := readStatus(t, s); len(st.ReservedBusy) != 1 || st.ReservedBusy[0] != held {
+		t.Fatalf("status %+v, want %v busy: the PC has it", st, held)
+	}
+}
+
+func TestTheNeighbourTableTellsLiveFromStale(t *testing.T) {
+	s, _ := testServer(t)
+	s.Neighbours = func() (all, live map[string]string, err error) {
+		return map[string]string{"192.168.0.100": pc, "192.168.0.101": pc}, map[string]string{"192.168.0.100": pc}, nil
+	}
+
+	inUse := s.inUse()
+	for _, c := range []struct {
+		ip, mac string
+		want    Presence
+	}{
+		{"192.168.0.100", tv, Live}, {"192.168.0.101", tv, Stale}, {"192.168.0.102", tv, Absent}, {"192.168.0.100", pc, Absent},
+	} {
+		if got := inUse(ip(c.ip), c.mac); got != c.want {
+			t.Errorf("%s for %s: %d, want %d", c.ip, c.mac, got, c.want)
+		}
 	}
 }

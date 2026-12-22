@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -100,23 +101,19 @@ func TestAFailingDHCPServerIsRestartedWithoutTouchingDNS(t *testing.T) {
 	<-done
 }
 
-func TestAMissingDHCPBinaryStopsTheSupervisor(t *testing.T) {
-	d, _, _ := testDHCP(t, "fail")
-	d.command = dhcpCommand(filepath.Join(t.TempDir(), "spikehog-dhcp"))
+func TestWithoutItsOwnProgramTheDHCPServerIsSpikehogDNSItself(t *testing.T) {
+	bin := filepath.Join(t.TempDir(), "spikehog-dhcp")
+	command := dhcpCommand(bin, "/opt/spikehog/bin/spikehog-dns")
 
-	if err := os.Mkdir(d.dir, 0o700); err != nil {
+	if got := command(t.Context()).Args; !slices.Equal(got, []string{"/opt/spikehog/bin/spikehog-dns", "dhcp"}) {
+		t.Fatalf("without spikehog-dhcp: %v", got)
+	}
+
+	if err := os.WriteFile(bin, nil, 0o700); err != nil {
 		t.Fatal(err)
 	}
 
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		d.run(t.Context())
-	}()
-
-	select {
-	case <-done:
-	case <-time.After(5 * time.Second):
-		t.Fatal("kept trying a binary that does not exist")
+	if got := command(t.Context()).Args; !slices.Equal(got, []string{bin}) {
+		t.Fatalf("once an update brought it: %v", got)
 	}
 }

@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/insomniacslk/dhcp/dhcpv4"
+
+	"github.com/0xERR0R/blocky/spikehog/dhcpconf"
 )
 
 var broadcast = netip.AddrPortFrom(ip("255.255.255.255"), clientPort)
@@ -113,7 +115,7 @@ func TestTakingAnotherServersOfferFreesOurs(t *testing.T) {
 	if out := h.Handle(req, t0, nil); out.Reply != nil || out.LeasesChanged {
 		t.Fatalf("answered a request to another server: %+v", out)
 	}
-	if !h.pool.Allowed(pc, ip("192.168.0.100"), t0) {
+	if !h.pool.Allowed(pc, ip("192.168.0.100"), t0, nil) {
 		t.Fatal("the offer was kept for a device that went elsewhere")
 	}
 }
@@ -164,8 +166,28 @@ func TestReleaseAndDeclineChangeTheLeases(t *testing.T) {
 	if out := h.Handle(decline, t0.Add(3*time.Minute), nil); !out.LeasesChanged {
 		t.Fatal("a decline did not drop the lease")
 	}
-	if h.pool.Allowed(nas, addr(ack.YourIPAddr), t0.Add(4*time.Minute)) {
+	if h.pool.Allowed(nas, addr(ack.YourIPAddr), t0.Add(4*time.Minute), nil) {
 		t.Fatal("a declined address was given out again at once")
+	}
+}
+
+func TestAStopgapLeaseSaysHowShortItIs(t *testing.T) {
+	cfg := small()
+	cfg.Reservations = []dhcpconf.Reservation{{MAC: nas, IP: ip("192.168.0.20")}}
+	h := NewHandler(cfg, NewPool(cfg, nil), slog.New(slog.DiscardHandler))
+
+	ack := lease(t, h, nas, t0)
+	if addr(ack.YourIPAddr) != ip("192.168.0.20") || ack.IPAddressLeaseTime(0) != time.Hour {
+		t.Fatalf("%v for %v", ack.YourIPAddr, ack.IPAddressLeaseTime(0))
+	}
+
+	decline := discover(t, nas, dhcpv4.WithMessageType(dhcpv4.MessageTypeDecline),
+		dhcpv4.WithOption(dhcpv4.OptRequestedIPAddress(ack.YourIPAddr)))
+	h.Handle(decline, t0, nil)
+
+	ack = lease(t, h, nas, t0)
+	if !cfg.InRange(addr(ack.YourIPAddr)) || ack.IPAddressLeaseTime(0) != stopgapLease {
+		t.Fatalf("after the decline: %v for %v", ack.YourIPAddr, ack.IPAddressLeaseTime(0))
 	}
 }
 

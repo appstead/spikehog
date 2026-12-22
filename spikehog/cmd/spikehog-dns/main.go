@@ -20,6 +20,7 @@ import (
 
 	"github.com/0xERR0R/blocky/spikehog/blockyconf"
 	"github.com/0xERR0R/blocky/spikehog/dhcpconf"
+	"github.com/0xERR0R/blocky/spikehog/dhcpd"
 	"github.com/0xERR0R/blocky/spikehog/layout"
 )
 
@@ -37,6 +38,8 @@ const (
 	validateTimeout = 15 * time.Second
 	// bytes of `spikehog validate` output kept in the error: its last lines say why the config failed
 	validateOutputTail = 512
+
+	platformMacOS = "macos"
 )
 
 func main() {
@@ -48,6 +51,10 @@ func run() int {
 
 	// Blocky's binary: /app/spikehog in the image, the one next to spikehog-dns in a native install
 	blockyBin := besideSelf(os.Executable, "spikehog")
+
+	if len(os.Args) == 2 && os.Args[1] == dhcpArg && layout.Platform != platformMacOS {
+		return dhcpd.Process(log)
+	}
 
 	if len(os.Args) > 1 {
 		log.Error("spikehog-dns takes no arguments; run other commands with " + blockyBin)
@@ -78,7 +85,7 @@ func run() int {
 		Now:        time.Now,
 	}
 
-	stopDHCP := startDHCP(ctx, sup.Paths.DataDir, besideSelf(os.Executable, "spikehog-dhcp"), log)
+	stopDHCP := startDHCP(ctx, sup.Paths.DataDir, log)
 	defer stopDHCP()
 
 	if err := sup.Run(ctx); err != nil {
@@ -92,15 +99,16 @@ func run() int {
 
 // startDHCP supervises spikehog-dhcp on Linux and in the image; macOS has no DHCP server of spikehog's. The
 // returned func stops it and waits.
-func startDHCP(ctx context.Context, dataDir, bin string, log *slog.Logger) func() {
-	if layout.Platform == "macos" {
+func startDHCP(ctx context.Context, dataDir string, log *slog.Logger) func() {
+	if layout.Platform == platformMacOS {
 		return func() {}
 	}
 
 	ctx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
+	command := dhcpCommand(besideSelf(os.Executable, "spikehog-dhcp"), besideSelf(os.Executable, "spikehog-dns"))
 	d := &dhcpSupervisor{
-		dir: dhcpconf.Dir(dataDir), command: dhcpCommand(bin), log: log,
+		dir: dhcpconf.Dir(dataDir), command: command, log: log,
 		lookEvery: dhcpLookEvery, restartMin: dhcpRestartMin, restartMax: dhcpRestartMax, healthy: dhcpHealthy,
 	}
 
