@@ -9,6 +9,7 @@ import { t } from '../../i18n';
 import type { Key } from '../../i18n';
 import { Alert } from '../../ui/Alert';
 import { useLoad } from '../../lib/useLoad';
+import { ConfirmDialog } from '../../ui/ConfirmDialog';
 import { errorText } from '../../ui/errors';
 import { LoadError, Skeleton } from '../../ui/Page';
 import { SettingRow, Toggle } from '../../ui/SettingRow';
@@ -223,6 +224,8 @@ type ChannelRowProps = {
 };
 
 function ChannelRow({ title, detail, busy, test, remove }: ChannelRowProps) {
+  const [removing, setRemoving] = useState(false);
+
   return (
     <SettingRow title={title} text={t('notify.connectedDetail', { detail })}>
       <span class="device-edit-actions">
@@ -234,11 +237,31 @@ function ChannelRow({ title, detail, busy, test, remove }: ChannelRowProps) {
           class="icon-button"
           aria-label={t('notify.remove', { channel: title })}
           disabled={busy}
-          onClick={() => void remove()}
+          onClick={() => {
+            setRemoving(true);
+          }}
         >
           <Trash2 size={16} />
         </button>
       </span>
+      {removing && (
+        <ConfirmDialog
+          icon={<Trash2 size={20} />}
+          title={t('notify.removeConfirm', { channel: title })}
+          confirmLabel={t('notify.removeLabel')}
+          busy={busy}
+          onConfirm={() => {
+            void remove().then(() => {
+              setRemoving(false);
+            });
+          }}
+          onCancel={() => {
+            setRemoving(false);
+          }}
+        >
+          {t('notify.removeText')}
+        </ConfirmDialog>
+      )}
     </SettingRow>
   );
 }

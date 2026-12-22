@@ -1,10 +1,20 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/preact';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/preact';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { fakeApi } from '../../test/fakeApi';
 import { fail, notificationsBody, ok, telegramBody } from '../../test/fixtures';
 import { Toasts } from '../../ui/toast';
 import { NotificationsCard } from './NotificationsCard';
+
+// jsdom has <dialog> but not its modal methods
+beforeAll(() => {
+  HTMLDialogElement.prototype.showModal = function showModal(this: HTMLDialogElement) {
+    this.setAttribute('open', '');
+  };
+  HTMLDialogElement.prototype.close = function close(this: HTMLDialogElement) {
+    this.removeAttribute('open');
+  };
+});
 
 afterEach(() => {
   cleanup();
@@ -83,6 +93,9 @@ describe('NotificationsCard', () => {
     });
 
     fireEvent.click(screen.getByRole('button', { name: 'Вимкнути Telegram' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Вимкнути Telegram?' });
+    expect(calls.some((c) => c.key.startsWith('DELETE'))).toBe(false);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Вимкнути' }));
     expect(await screen.findByText('Telegram вимкнено.')).toBeTruthy();
     expect(calls.find((c) => c.key === 'DELETE /api/notifications')?.body).toEqual({ channel: 'telegram' });
     expect(screen.getByRole<HTMLButtonElement>('switch', { name: 'Заблоковано загрозу' }).disabled).toBe(true);

@@ -3,6 +3,8 @@ import { useEffect, useId, useRef } from 'preact/hooks';
 
 import { t } from '../i18n';
 
+import { Toasts } from './toast';
+
 type ConfirmDialogProps = {
   /** An icon at its size (20) for what is about to happen. */
   readonly icon: ComponentChildren;
@@ -61,6 +63,7 @@ export function ConfirmDialog({ icon, title, children, confirmLabel, busy, onCon
           {confirmLabel}
         </button>
       </div>
+      <Toasts />
     </dialog>
   );
 }

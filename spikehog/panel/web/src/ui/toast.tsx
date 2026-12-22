@@ -22,12 +22,15 @@ const longText = 90;
 
 let toasts: readonly Toast[] = [];
 let nextId = 1;
-const listeners = new Set<(t: readonly Toast[]) => void>();
+const listeners = new Set<() => void>();
+
+/** The places toasts can show in; only the newest does: an open dialog, else the screen. */
+let hosts: readonly symbol[] = [];
 
 function publish(next: readonly Toast[]): void {
   toasts = next;
   for (const l of listeners) {
-    l(toasts);
+    l();
   }
 }
 
@@ -46,14 +49,26 @@ export function showToast(t: Omit<Toast, 'id'>): void {
 
 const icons = { success: CircleCheck, info: Info, error: ShieldAlert } as const;
 
+/**
+ * Shows the toasts. The screen has one, and so has every modal dialog: what is behind an open modal is
+ * dimmed, cannot be clicked and is not read out, so there the dialog's own takes over.
+ */
 export function Toasts() {
-  const [list, setList] = useState(toasts);
+  const [list, setList] = useState<readonly Toast[]>([]);
 
   useEffect(() => {
-    listeners.add(setList);
+    const host = Symbol('toasts');
+    const update = () => {
+      setList(hosts.at(-1) === host ? toasts : []);
+    };
+    listeners.add(update);
+    hosts = [...hosts, host];
+    publish(toasts);
 
     return () => {
-      listeners.delete(setList);
+      listeners.delete(update);
+      hosts = hosts.filter((h) => h !== host);
+      publish(toasts);
     };
   }, []);
 

@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen, within } from '@testing-library/pre
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { fakeApi } from '../../test/fakeApi';
-import { devicesBody, ok, tablet } from '../../test/fixtures';
+import { devicesBody, fail, ok, tablet } from '../../test/fixtures';
 import { Toasts } from '../../ui/toast';
 import { Devices } from './Devices';
 
@@ -125,5 +125,26 @@ describe('IoT profile', () => {
     expect(calls.filter((c) => c.key === 'GET /api/devices').length).toBeGreaterThan(1);
     expect(list.value).toBe('api.samsung.com');
     vi.useRealTimers();
+  });
+
+  it('says inside the dialog why the list was refused', async () => {
+    fakeApi({
+      'GET /api/devices': ok(devicesBody({ devices: [tv({ iotAllow: ['api.samsung.com'] })] })),
+      'GET /api/iot/learned': fail(503, 'querylog_unavailable'),
+      'PUT /api/devices': fail(422, 'bad_iot_allow'),
+    });
+    page();
+    fireEvent.click((await card()).getByRole('button', { name: 'Змінити список' }));
+    const dialog = await screen.findByRole('dialog');
+    const save = within(dialog).getByRole<HTMLButtonElement>('button', { name: 'Зберегти й обмежити' });
+    await vi.waitFor(() => {
+      expect(save.disabled).toBe(false);
+    });
+    fireEvent.click(save);
+
+    await vi.waitFor(() => {
+      expect(dialog.querySelector('.toast-error')).not.toBeNull();
+    });
+    expect(document.querySelectorAll('.toast-error')).toHaveLength(1);
   });
 });

@@ -1,6 +1,8 @@
 import type { ComponentChildren } from 'preact';
 import { useEffect, useId, useRef } from 'preact/hooks';
 
+import { Toasts } from './toast';
+
 type DialogProps = {
   /** An icon at its size (20) for what the dialog is about. */
   readonly icon: ComponentChildren;
@@ -53,6 +55,7 @@ export function Dialog({ icon, tone, title, text, busy, onClose, children }: Dia
         </div>
       </div>
       {children}
+      <Toasts />
     </dialog>
   );
 }
