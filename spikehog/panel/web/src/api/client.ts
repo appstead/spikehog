@@ -143,6 +143,8 @@ export const requestTimeoutMs = 15_000;
 export interface RequestOptions {
   /** Overrides requestTimeoutMs for a request the panel needs longer for (a backup restore). */
   readonly timeoutMs?: number;
+  /** Gives the request up: nobody waits for its answer any more. */
+  readonly signal?: AbortSignal;
 }
 
 /** Sends a request and returns the parsed JSON body (null for 204), or throws ApiError. */
@@ -166,14 +168,20 @@ export async function request(method: Method, path: string, body?: unknown, opti
       reject(new ApiError('network', 0, {}));
     });
   });
-  const timer = setTimeout(() => {
+  const abort = () => {
     controller.abort();
-  }, options.timeoutMs ?? requestTimeoutMs);
+  };
+  const timer = setTimeout(abort, options.timeoutMs ?? requestTimeoutMs);
+  options.signal?.addEventListener('abort', abort);
+  if (options.signal?.aborted === true) {
+    abort();
+  }
 
   try {
     return await answer(await Promise.race([send(path, init), timedOut]), timedOut);
   } finally {
     clearTimeout(timer);
+    options.signal?.removeEventListener('abort', abort);
   }
 }
 

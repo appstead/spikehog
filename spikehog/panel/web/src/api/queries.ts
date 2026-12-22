@@ -10,7 +10,9 @@ export type Window = (typeof windows)[number];
 
 export interface QueryFilter {
   readonly status: StatusFilter;
-  /** A device address, or null for every device. */
+  /** A device's id: every address it uses. Wins over client. */
+  readonly device: string | null;
+  /** One address, when no device is known there; null with device, or for every device. */
   readonly client: string | null;
   /** Text the domain contains. */
   readonly q: string;
@@ -79,7 +81,9 @@ export function parseEntry(v: unknown): QueryEntry {
 
 function filterParams(f: QueryFilter): URLSearchParams {
   const p = new URLSearchParams({ window: f.window });
-  if (f.client !== null) {
+  if (f.device !== null) {
+    p.set('device', f.device);
+  } else if (f.client !== null) {
     p.set('client', f.client);
   }
   const q = f.q.trim();
@@ -90,20 +94,26 @@ function filterParams(f: QueryFilter): URLSearchParams {
   return p;
 }
 
-export async function getQueries(f: QueryFilter, cursor: string | null = null): Promise<QueryPage> {
+export interface QueriesOptions {
+  /** Continues after a page's nextCursor. */
+  readonly cursor?: string;
+  readonly signal?: AbortSignal;
+}
+
+export async function getQueries(f: QueryFilter, { cursor, ...options }: QueriesOptions = {}): Promise<QueryPage> {
   const p = filterParams(f);
   p.set('status', f.status);
-  if (cursor !== null) {
+  if (cursor !== undefined) {
     p.set('cursor', cursor);
   }
 
-  const o = asRecord(await request('GET', `/api/queries?${p.toString()}`));
+  const o = asRecord(await request('GET', `/api/queries?${p.toString()}`, undefined, options));
 
   return { items: listField(o, 'items', parseEntry), nextCursor: optionalString(o, 'nextCursor') };
 }
 
-export async function getQueryCounts(f: QueryFilter): Promise<QueryCounts> {
-  const o = asRecord(await request('GET', `/api/queries/counts?${filterParams(f).toString()}`));
+export async function getQueryCounts(f: QueryFilter, options: Pick<QueriesOptions, 'signal'> = {}): Promise<QueryCounts> {
+  const o = asRecord(await request('GET', `/api/queries/counts?${filterParams(f).toString()}`, undefined, options));
 
   return {
     all: field(o, 'all', isNumber),

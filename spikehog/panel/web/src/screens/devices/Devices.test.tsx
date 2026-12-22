@@ -140,7 +140,7 @@ describe('Devices', () => {
     fireEvent.click(within(card).getByRole('button', { name: 'Журнал' }));
 
     expect(location.pathname).toBe('/journal');
-    expect(location.search).toBe('?client=192.168.0.131');
+    expect(location.search).toBe('?device=a1b2c3d4e5f6');
   });
 
   it('sends only the new name on a rename, so a profile set elsewhere stays', async () => {

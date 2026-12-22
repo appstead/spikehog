@@ -359,4 +359,114 @@ describe('Journal', () => {
     expect(await screen.findByText('googleads.g.doubleclick.net')).toBeTruthy();
     expect(location.search).not.toContain('client=');
   });
+
+  it('shows the answers of a server slower than the live interval, one request at a time', async () => {
+    vi.useFakeTimers();
+    const first = held();
+    const calls = fakeApi({ ...routes(), [listURL]: () => first.reply });
+    page();
+
+    await vi.advanceTimersByTimeAsync(2.5 * livePollMs);
+    expect(calls.filter((c) => c.key === listURL)).toHaveLength(1);
+
+    first.release(ok({ items: ids(42, 41), nextCursor: null }));
+    await settle();
+    expect(rows()).toEqual(['d42.example', 'd41.example']);
+  });
+
+  it('says that the first load failed even when live ticks passed meanwhile', async () => {
+    vi.useFakeTimers();
+    const first = held();
+    fakeApi({ ...routes(), [listURL]: () => first.reply });
+    page();
+    await vi.advanceTimersByTimeAsync(livePollMs + 1000);
+
+    first.release(fail(503, 'querylog_unavailable'));
+    await settle();
+
+    expect(screen.getByText(/Журнал зараз не читається/)).toBeTruthy();
+  });
+
+  it('drops the answer of a filter that was replaced', async () => {
+    vi.useFakeTimers();
+    const slow = held();
+    fakeApi({
+      ...routes(),
+      [listURL]: () => slow.reply,
+      'GET /api/queries?window=24h&status=blocked': ok({ items: ids(7, 7), nextCursor: null }),
+    });
+    page();
+    await settle();
+
+    fireEvent.click(screen.getByRole('button', { name: /Заблоковані/ }));
+    await settle();
+    slow.release(ok({ items: ids(42, 41), nextCursor: null }));
+    await settle();
+
+    expect(rows()).toEqual(['d7.example']);
+  });
+
+  it('shows every address of the device chosen, and keeps the device in the URL', async () => {
+    history.replaceState(null, '', '/journal?device=a1b2c3d4e5f6');
+    const calls = fakeApi(routes());
+    page();
+
+    await screen.findByText('googleads.g.doubleclick.net');
+    expect(calls.find((c) => c.key.startsWith('GET /api/queries?'))?.key).toContain('device=a1b2c3d4e5f6');
+    expect(calls.find((c) => c.key.startsWith('GET /api/queries/counts?'))?.key).toContain('device=a1b2c3d4e5f6');
+    const select = screen.getByRole<HTMLSelectElement>('combobox', { name: 'Пристрій' });
+    expect(select.value).toBe('a1b2c3d4e5f6');
+
+    fireEvent.change(select, { target: { value: 'ffeeddccbbaa' } });
+    await vi.waitFor(() => {
+      expect(location.search).toBe('?device=ffeeddccbbaa');
+    });
+  });
+
+  it('undoes a rule under the filter chosen since', async () => {
+    const calls = fakeApi({
+      ...routes(),
+      'POST /api/rules': ok({ applied: true, devicesMayCacheSec: 7200 }),
+      'DELETE /api/rules': ok({ applied: true }),
+    });
+    page();
+    fireEvent.click(await screen.findByRole('button', { name: 'googleads.g.doubleclick.net' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Дозволити для всіх пристроїв' }));
+    // toasts of the tests before may still be there: this rule's is the one that names two hours
+    const toast = (await screen.findByText(/протягом 2 год/)).closest<HTMLElement>('.toast') ?? document.body;
+    const undo = within(toast).getByRole('button', { name: 'Скасувати' });
+
+    fireEvent.click(screen.getByRole('button', { name: /Загрози/ }));
+    await vi.waitFor(() => {
+      expect(calls.some((c) => c.key.includes('status=threats'))).toBe(true);
+    });
+    const before = calls.length;
+    fireEvent.click(undo);
+
+    await vi.waitFor(() => {
+      const reloads = calls.slice(before).filter((c) => c.key.startsWith('GET /api/queries?'));
+      expect(reloads.map((c) => c.key)).toEqual(['GET /api/queries?window=24h&status=threats']);
+    });
+  });
+
+  it('goes live again when the open row is gone after a reload', async () => {
+    let gone = false;
+    fakeApi({
+      ...routes(),
+      'GET /api/queries': () => ok({ items: gone ? [allowedEntry] : [blockedEntry, allowedEntry], nextCursor: null }),
+      'POST /api/rules': () => {
+        gone = true;
+
+        return ok({ applied: true });
+      },
+    });
+    page();
+    fireEvent.click(await screen.findByRole('button', { name: 'googleads.g.doubleclick.net' }));
+    expect(screen.getByText('Чекає, поки рядок відкрито')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Дозволити для всіх пристроїв' }));
+
+    await vi.waitFor(() => {
+      expect(screen.queryByText('Чекає, поки рядок відкрито')).toBeNull();
+    });
+  });
 });

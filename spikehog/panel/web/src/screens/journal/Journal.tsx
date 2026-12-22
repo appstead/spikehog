@@ -45,7 +45,7 @@ const windowShort: Readonly<Record<Window, Key>> = { '1h': 'journal.short1h', '2
 const pick = <T extends string>(values: readonly T[], v: string | null, fallback: T): T =>
   values.find((x) => x === v) ?? fallback;
 
-const allQueries: QueryFilter = { status: 'all', client: null, q: '', window: '24h' };
+const allQueries: QueryFilter = { status: 'all', device: null, client: null, q: '', window: '24h' };
 
 const ipv4 = /^\d{1,3}(\.\d{1,3}){3}$/;
 const ipv6 = /^[\da-f:.]+(%[\w.-]+)?$/i;
@@ -61,12 +61,14 @@ function isAddress(s: string): boolean {
 
 /** The filter a link asks for; a part the panel would refuse falls back to showing everything. */
 function filterFromURL(): QueryFilter {
+  const device = queryParam('device')?.trim() ?? '';
   const client = queryParam('client')?.trim() ?? '';
   const q = queryParam('q') ?? '';
 
   return {
     status: pick(statusFilters, queryParam('status'), 'all'),
-    client: isAddress(client) ? client : null,
+    device: device === '' ? null : device,
+    client: device === '' && isAddress(client) ? client : null,
     q: new TextEncoder().encode(q.trim().toLowerCase()).length <= maxSearchBytes ? q : '',
     window: pick(windows, queryParam('window'), '24h'),
   };
@@ -113,9 +115,12 @@ export function Journal() {
   const [open, setOpen] = useState<number | null>(null);
   // addresses stay hidden until the preference says otherwise, so a shared screen never flashes them
   const [hide, setHide] = useState(true);
-  const seq = useRef(0);
-  // every replace starts a new list; an older page asked for under another one is dropped
-  const generation = useRef(0);
+  // every replace starts a new list and gives up the requests of the one before it
+  const current = useRef(new AbortController());
+  const loading = useRef(false);
+  // an undo in a toast outlives the filter it was offered under
+  const filterNow = useRef(filter);
+  filterNow.current = filter;
 
   useEffect(() => {
     getDevices().then((d) => {
@@ -139,15 +144,20 @@ export function Journal() {
   }, [devices]);
 
   const load = useCallback(async (f: QueryFilter, mode: 'replace' | 'live') => {
-    const mine = ++seq.current;
     if (mode === 'replace') {
-      ++generation.current;
+      current.current.abort();
+      current.current = new AbortController();
+    } else if (loading.current) {
+      return; // on a slow server a tick that replaced the request before it would leave no answer to show
     }
+    const { signal } = current.current;
+    loading.current = true;
     try {
-      const [page, c] = await Promise.all([getQueries(f), getQueryCounts(f)]);
-      if (mine !== seq.current) {
+      const [page, c] = await Promise.all([getQueries(f, { signal }), getQueryCounts(f, { signal })]);
+      if (signal.aborted) {
         return;
       }
+      loading.current = false;
       setCounts(c);
       setList((prev) =>
         mode === 'live' && prev.kind === 'ok'
@@ -155,15 +165,27 @@ export function Journal() {
           : { kind: 'ok', items: page.items, next: page.nextCursor, more: false },
       );
     } catch (error) {
-      if (mine === seq.current && mode === 'replace') {
+      if (signal.aborted) {
+        return;
+      }
+      loading.current = false;
+      if (mode === 'replace') {
         setList({ kind: 'error', error });
       }
     }
   }, []);
 
+  useEffect(
+    () => () => {
+      current.current.abort();
+    },
+    [],
+  );
+
   useEffect(() => {
     replaceQuery({
       status: filter.status === 'all' ? null : filter.status,
+      device: filter.device,
       client: filter.client,
       q: filter.q,
       window: filter.window === '24h' ? null : filter.window,
@@ -172,6 +194,13 @@ export function Journal() {
     setOpen(null);
     void load(filter, 'replace');
   }, [filter, load]);
+
+  // a reload may leave the open row out; live mode must not wait for a row nobody sees
+  useEffect(() => {
+    if (open !== null && list.kind === 'ok' && !list.items.some((e) => e.id === open)) {
+      setOpen(null);
+    }
+  }, [open, list]);
 
   // an open row holds the list still: new entries would push it, and its buttons, down the page
   const following = live && open === null;
@@ -206,14 +235,14 @@ export function Journal() {
       return;
     }
     const cursor = list.next;
-    const mine = generation.current;
+    const { signal } = current.current;
     setList({ ...list, more: true });
-    const ours = (prev: List): prev is Shown => mine === generation.current && prev.kind === 'ok' && prev.next === cursor;
+    const ours = (prev: List): prev is Shown => !signal.aborted && prev.kind === 'ok' && prev.next === cursor;
     try {
-      const page = await getQueries(filter, cursor);
+      const page = await getQueries(filter, { cursor, signal });
       setList((prev) => (ours(prev) ? { ...prev, items: [...prev.items, ...page.items], next: page.nextCursor, more: false } : prev));
     } catch (error) {
-      if (mine === generation.current) {
+      if (!signal.aborted) {
         setList((prev) => (ours(prev) ? { ...prev, more: false } : prev));
         showToast({ tone: 'error', text: errorText(error) });
       }
@@ -232,7 +261,16 @@ export function Journal() {
   const total = counts === null ? null : counts[filter.status];
   // rows re-render with every live tick, which keeps "today" and "вчора" current
   const now = Date.now();
-  const deviceOptions = devices.filter((d) => d.queriesDay > 0 || d.name !== null);
+  const deviceOptions = devices.filter((d) => d.queriesDay > 0 || d.name !== null || d.id === filter.device);
+  const label = (d: Device) => d.name ?? autoName(d) ?? (hide ? t('journal.unnamed') : d.ip);
+  const clientLabel = (ip: string) => {
+    const d = byIP.get(ip);
+    if (hide) {
+      return d === undefined ? t('journal.chosenDevice') : label(d);
+    }
+
+    return d === undefined || label(d) === ip ? ip : `${label(d)} · ${ip}`;
+  };
 
   return (
     <>
@@ -263,18 +301,21 @@ export function Journal() {
         <label class="select">
           <span class="sr-only">{t('journal.device')}</span>
           <select
-            value={filter.client ?? ''}
+            value={filter.device ?? filter.client ?? ''}
             onChange={(e) => {
-              update({ client: e.currentTarget.value === '' ? null : e.currentTarget.value });
+              const v = e.currentTarget.value;
+              // the one option that is an address is the client the link came with
+              update(v === filter.client ? { client: v } : { device: v === '' ? null : v, client: null });
             }}
           >
             <option value="">{t('journal.allDevices')}</option>
-            {filter.client !== null && !deviceOptions.some((d) => d.ip === filter.client) && (
-              <option value={filter.client}>{byIP.get(filter.client)?.name ?? (hide ? t('journal.chosenDevice') : filter.client)}</option>
+            {filter.client !== null && <option value={filter.client}>{clientLabel(filter.client)}</option>}
+            {filter.device !== null && !deviceOptions.some((d) => d.id === filter.device) && (
+              <option value={filter.device}>{t('journal.chosenDevice')}</option>
             )}
             {deviceOptions.map((d) => (
-              <option key={d.id} value={d.ip}>
-                {d.name ?? autoName(d) ?? (hide ? t('journal.unnamed') : d.ip)}
+              <option key={d.id} value={d.id}>
+                {label(d)}
               </option>
             ))}
           </select>
@@ -363,7 +404,7 @@ export function Journal() {
                     onToggle={() => {
                       setOpen(open === e.id ? null : e.id);
                     }}
-                    onChanged={() => void load(filter, 'replace')}
+                    onChanged={() => void load(filterNow.current, 'replace')}
                   />
                 ))}
               </tbody>
@@ -577,7 +618,7 @@ function Details({ entry: e, deviceName, hide, onChanged }: DetailsProps) {
 }
 
 function EmptyJournal({ filter }: { readonly filter: QueryFilter }) {
-  const filtered = filter.status !== 'all' || filter.client !== null || filter.q.trim() !== '';
+  const filtered = filter.status !== 'all' || filter.device !== null || filter.client !== null || filter.q.trim() !== '';
 
   return (
     <div class="empty">

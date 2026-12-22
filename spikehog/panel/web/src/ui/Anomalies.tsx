@@ -77,7 +77,7 @@ export function AnomalyList({ data, onChanged, showDevice }: ListProps) {
                   type="button"
                   class="link-button"
                   onClick={() => {
-                    navigate('journal', { client: a.ip });
+                    navigate('journal', a.device === null ? { client: a.ip } : { device: a.device });
                   }}
                 >
                   {t('anomaly.journal')}

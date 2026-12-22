@@ -389,7 +389,7 @@ function DeviceCard({ device: d, clock, dhcp, you, onSaved, anomalies, onAnomali
           type="button"
           class="link-button"
           onClick={() => {
-            navigate('journal', { client: d.ip });
+            navigate('journal', { device: d.id });
           }}
         >
           {t('devices.journal')}

@@ -33,7 +33,7 @@ import { WeekCard } from './WeekCard';
 /** The overview refreshes itself this often; Blocky's statistics move by the minute. */
 const pollMs = 60_000;
 
-const lastDay = { status: 'all', client: null, q: '', window: '24h' } as const;
+const lastDay = { status: 'all', device: null, client: null, q: '', window: '24h' } as const;
 
 export function Overview() {
   const [stats, reloadStats] = useLoad(getStats, pollMs);

@@ -31,9 +31,21 @@ func queryWindow(name string) (time.Duration, bool) {
 	}
 }
 
-// handleQueries serves GET /api/queries?status=&client=&q=&window=&cursor=&limit= .
-func (s *Server) handleQueries(w http.ResponseWriter, r *http.Request) {
+// queryFilter reads the journal's query string. device is a device's id and stands for all its addresses; an
+// unknown one has no queries.
+func (s *Server) queryFilter(r *http.Request) (QueryFilter, string) {
 	f, msg := parseQueryFilter(r.URL.Query(), time.Now())
+
+	if id := strings.TrimSpace(r.URL.Query().Get("device")); id != "" {
+		f.Clients = s.devices.AddressesOf(id)
+	}
+
+	return f, msg
+}
+
+// handleQueries serves GET /api/queries?status=&device=&client=&q=&window=&cursor=&limit= .
+func (s *Server) handleQueries(w http.ResponseWriter, r *http.Request) {
+	f, msg := s.queryFilter(r)
 	if msg != "" {
 		writeError(w, http.StatusUnprocessableEntity, "bad_filter", msg)
 
@@ -71,9 +83,9 @@ func (o *Ops) QueryCounts(ctx context.Context, f QueryFilter) (QueryCounts, erro
 	return o.queries.Counts(ctx, f)
 }
 
-// handleQueryCounts serves GET /api/queries/counts?client=&q=&window= : the journal's tab counts.
+// handleQueryCounts serves GET /api/queries/counts?device=&client=&q=&window= : the journal's tab counts.
 func (s *Server) handleQueryCounts(w http.ResponseWriter, r *http.Request) {
-	f, msg := parseQueryFilter(r.URL.Query(), time.Now())
+	f, msg := s.queryFilter(r)
 	if msg != "" {
 		writeError(w, http.StatusUnprocessableEntity, "bad_filter", msg)
 
@@ -143,7 +155,7 @@ func parseQueryFilter(v url.Values, now time.Time) (QueryFilter, string) {
 			return f, "client must be an IP address"
 		}
 
-		f.Client = addr.String()
+		f.Clients = []string{addr.String()}
 	}
 
 	f.Search = strings.ToLower(get("q"))

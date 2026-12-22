@@ -55,6 +55,14 @@ describe('AnomalyList', () => {
     fireEvent.click(screen.getByRole('button', { name: /Журнал пристрою/ }));
 
     expect(location.pathname).toBe('/journal');
+    expect(location.search).toBe('?device=a1b2c3d4e5f6');
+  });
+
+  it('opens the journal of the address when no device is known there', () => {
+    list([{ ...dgaFinding, device: undefined }]);
+
+    fireEvent.click(screen.getByRole('button', { name: /Журнал пристрою/ }));
+
     expect(location.search).toBe('?client=192.168.0.131');
   });
 

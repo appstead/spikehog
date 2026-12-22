@@ -51,8 +51,8 @@ const blockyBlocked = "BLOCKED"
 type QueryFilter struct {
 	// Status keeps only blocked or only allowed queries.
 	Status QueryStatus
-	// Client keeps the queries of one device address.
-	Client string
+	// Clients keeps the queries of these addresses; nil is every address, an empty list none.
+	Clients []string
 	// Search keeps domains containing this text (case-insensitive).
 	Search string
 	// Since keeps queries made at or after this time (inclusive, to the second).
@@ -284,9 +284,14 @@ func (q *QueryLog) conditions(ctx context.Context, f QueryFilter) (string, []any
 		args = append(args, blockyBlocked)
 	}
 
-	if f.Client != "" {
-		where = append(where, "client_ip = ?")
-		args = append(args, f.Client)
+	if f.Clients != nil {
+		clients, err := json.Marshal(f.Clients)
+		if err != nil {
+			return "", nil, fmt.Errorf("encode the addresses: %w", err)
+		}
+
+		where = append(where, "client_ip IN (SELECT value FROM json_each(?))")
+		args = append(args, string(clients))
 	}
 
 	if f.Search != "" {
@@ -538,6 +543,7 @@ func (q *QueryLog) Counts(ctx context.Context, f QueryFilter) (QueryCounts, erro
 
 	args = append([]any{blockyBlocked, blockyBlocked}, args...)
 
+	//nolint:gosec // G701: only fixed condition strings are joined; every value is a bound argument
 	err = q.db.QueryRowContext(ctx, `
 		SELECT count(*), coalesce(sum(response_type = ?), 0),
 		       coalesce(sum(response_type = ? AND `+threatsCondition+`), 0)

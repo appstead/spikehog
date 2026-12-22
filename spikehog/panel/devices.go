@@ -1036,6 +1036,21 @@ func (d *Devices) IDsByIP() map[string]string {
 	return out
 }
 
+// AddressesOf are the addresses IDsByIP gives the device with id; none for an unknown one.
+func (d *Devices) AddressesOf(id string) []string {
+	out := []string{}
+
+	for addr, owner := range d.IDsByIP() {
+		if owner == id {
+			out = append(out, addr)
+		}
+	}
+
+	slices.Sort(out)
+
+	return out
+}
+
 // owners maps every known address to the device seen at it most recently. Callers hold d.mu.
 func (d *Devices) owners() map[string]*storedDevice {
 	out := map[string]*storedDevice{}

@@ -196,7 +196,7 @@ func (o *Ops) Check(ctx context.Context, device string) checkView {
 	if device != "" {
 		view.ThisDevice.IP = device
 
-		counts, err := o.queries.Counts(ctx, QueryFilter{Client: device, Since: time.Now().Add(-seenWithin)})
+		counts, err := o.queries.Counts(ctx, QueryFilter{Clients: []string{device}, Since: time.Now().Add(-seenWithin)})
 		if err != nil {
 			o.log.Warn("Ops.Check: query log unavailable", "error", err)
 		}
