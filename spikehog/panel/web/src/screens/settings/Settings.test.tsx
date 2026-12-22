@@ -358,7 +358,8 @@ describe('Settings', () => {
     fireEvent.click(saveServers);
 
     expect(await screen.findByText(/Не вдалося прочитати адресу сервера/)).toBeTruthy();
-    expect(calls.at(-1)?.body).toEqual({ provider: 'custom', servers: ['1.1.1.1', 'https://'] });
+    const saved = calls.filter((c) => c.key === 'PUT /api/settings'); // the cards' polls go on meanwhile
+    expect(saved.at(-1)?.body).toEqual({ provider: 'custom', servers: ['1.1.1.1', 'https://'] });
   });
 
   it('changes the password and explains a wrong current one', async () => {

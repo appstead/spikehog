@@ -26,6 +26,8 @@ const ids = (newest: number, oldest: number) => Array.from({ length: newest - ol
 const settle = () => vi.advanceTimersByTimeAsync(0);
 
 const livePollMs = 5000;
+// a hundred renders of hundreds of rows: 2 s on a fast machine, past vitest's 5 s on a busy CI runner
+const manyRendersTimeout = 30_000;
 const listURL = 'GET /api/queries?window=24h&status=all';
 
 function rows(): string[] {
@@ -247,7 +249,7 @@ describe('Journal', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Завантажити ще' }));
     await settle();
     expect(calls.at(-1)?.key).toBe(`${listURL}&cursor=601`);
-  });
+  }, manyRendersTimeout);
 
   it('adds the older page even when a live update lands while it loads', async () => {
     vi.useFakeTimers();
