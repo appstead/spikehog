@@ -178,6 +178,12 @@ user has to open the panel to make it.
 
 ## 5. English interface
 
+**Done.** `panel/web/src/i18n`: `uk/` holds the keys per screen group, `en/` is typed from it; `t()` and `tRich()`
+at render time, plurals picked by `Intl.PluralRules`, numbers and dates by the language's locale. The language is
+`preferences.json`'s `language` (*Settings → Language*), else the browser's; the first setup saves it. Server
+texts (notifications, the weekly report, Telegram's buttons and answers) follow it through `tr()` in
+`panel/lang.go`; an install from before the setting stays Ukrainian. The README names the English labels.
+
 **Why.** spikehog lives on GitHub with an English README, but the UI is Ukrainian only. That limits who can use it.
 
 **How.**
