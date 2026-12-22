@@ -143,10 +143,10 @@ func (d *storedDevice) profile() Profile {
 	return d.Profile
 }
 
-// customized: the user named the device, typed it, gave it a profile or a schedule.
-func (d *storedDevice) customized() bool {
+// customized: the user named the device, typed it, or gave it a profile, a schedule, a pause or more time.
+func (d *storedDevice) customized(now time.Time) bool {
 	return d.Name != "" || d.Kind != "" || d.profile() != ProfileStandard || d.Schedule != nil ||
-		len(d.Categories) > 0
+		len(d.Categories) > 0 || d.activeOverride(now) != nil
 }
 
 // onlyLoopback: the device is the machine spikehog runs on, asking itself (the panel's own check, say).
@@ -446,7 +446,7 @@ func (d *Devices) prune() bool {
 	pruned := false
 
 	for id, dev := range d.devices {
-		if dev.onlyLoopback() && !dev.customized() {
+		if dev.onlyLoopback() && !dev.customized(d.now()) {
 			delete(d.devices, id)
 			delete(d.saved, id)
 
@@ -703,23 +703,41 @@ type BackupDevice struct {
 	IoTAllow []string `json:"iotAllow,omitempty"`
 	Learning bool     `json:"learning,omitempty"`
 	// Override is the device's pause or extra time while it lasts, so a standby gives the same.
-	Override  *DeviceOverride `json:"override,omitempty"`
-	FirstSeen time.Time       `json:"firstSeen,omitzero"`
-	LastSeen  time.Time       `json:"lastSeen,omitzero"`
+	Override *DeviceOverride `json:"override,omitempty"`
+	// Quarantined: the user has not approved the device yet; a device listed without it is approved.
+	Quarantined bool      `json:"quarantined,omitempty"`
+	FirstSeen   time.Time `json:"firstSeen,omitzero"`
+	LastSeen    time.Time `json:"lastSeen,omitzero"`
 }
 
 // ErrBadDeviceAddress is a backup device without a valid MAC address or IP address.
 var ErrBadDeviceAddress = fmt.Errorf("a device needs a valid MAC address or 1..%d IP addresses", maxDeviceAddrs)
 
-// Customized returns the devices the user named, typed or gave a profile; the rest find themselves again.
+// Customized returns the devices the user set something for; the rest find themselves again.
 func (d *Devices) Customized() []BackupDevice {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 
+	return d.backupDevices(func(dev *storedDevice) bool { return dev.customized(d.now()) })
+}
+
+// ForBackup returns the customized devices and, while quarantine is on, every approved one: a standby or a
+// new install would quarantine a device it is not told about.
+func (d *Devices) ForBackup() []BackupDevice {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
+	return d.backupDevices(func(dev *storedDevice) bool {
+		return dev.customized(d.now()) || (d.quarantine != QuarantineOff && !dev.Quarantined)
+	})
+}
+
+// backupDevices are the devices pick chooses, in an order that depends on nothing but them. Callers hold d.mu.
+func (d *Devices) backupDevices(pick func(*storedDevice) bool) []BackupDevice {
 	var out []BackupDevice
 
 	for _, dev := range d.devices {
-		if !dev.customized() {
+		if !pick(dev) {
 			continue
 		}
 
@@ -727,22 +745,31 @@ func (d *Devices) Customized() []BackupDevice {
 			MAC: dev.MAC, Addresses: maps.Clone(dev.Addresses), Name: dev.Name, Kind: dev.Kind,
 			Profile: dev.profile(), Schedule: dev.Schedule, Categories: dev.Categories,
 			IoTAllow: dev.IoTAllow, Learning: dev.learning(), Override: dev.activeOverride(d.now()),
-			FirstSeen: dev.FirstSeen, LastSeen: dev.LastSeen,
+			Quarantined: dev.Quarantined, FirstSeen: dev.FirstSeen, LastSeen: dev.LastSeen,
 		})
 	}
 
-	slices.SortFunc(out, func(a, b BackupDevice) int {
-		return strings.Compare(a.Name+"\x00"+a.MAC, b.Name+"\x00"+b.MAC)
-	})
+	slices.SortFunc(out, func(a, b BackupDevice) int { return strings.Compare(a.sortKey(), b.sortKey()) })
 
 	return out
 }
 
+func (b BackupDevice) sortKey() string {
+	return b.Name + "\x00" + b.MAC + "\x00" + strings.Join(slices.Sorted(maps.Keys(b.Addresses)), " ")
+}
+
+type importOptions struct {
+	// mirror: devices the import leaves out lose what the user set, as a standby copying its primary must.
+	mirror bool
+	// quarantine is the mode to set along with the devices; nil keeps the current one.
+	quarantine *QuarantineMode
+}
+
 // Import applies the settings of backup devices: to the device with the same MAC address (a device known
-// by its address only: the same address), else to a new device. Other devices keep theirs, unless mirror:
-// then they lose what the user set, as a standby copying its primary must. Nothing changes when a device is
-// invalid or the file cannot be written. It returns how many devices were new.
-func (d *Devices) Import(in []BackupDevice, mirror bool) (int, error) {
+// by its address only: the same address), else to a new device. Other devices keep theirs, unless
+// opts.mirror. Nothing changes when a device is invalid or the file cannot be written. It returns how many
+// devices were new.
+func (d *Devices) Import(in []BackupDevice, opts importOptions) (int, error) {
 	if len(in) > d.max {
 		return 0, fmt.Errorf("at most %d devices", d.max)
 	}
@@ -761,7 +788,7 @@ func (d *Devices) Import(in []BackupDevice, mirror bool) (int, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 
-	old, oldSaved := d.cloneAll(), maps.Clone(d.saved)
+	old, oldSaved, oldMode := d.cloneAll(), maps.Clone(d.saved), d.quarantine
 
 	added := 0
 	kept := map[*storedDevice]bool{}
@@ -781,24 +808,49 @@ func (d *Devices) Import(in []BackupDevice, mirror bool) (int, error) {
 		}
 	}
 
-	if mirror {
-		for _, dev := range d.devices {
-			if !kept[dev] && (dev.customized() || dev.Override != nil || len(dev.IoTAllow) > 0) {
-				dev.Name, dev.Kind, dev.Profile, dev.Schedule, dev.Override = "", "", "", nil, nil
-				dev.Categories, dev.IoTAllow, dev.LearnSince = nil, nil, nil
-			}
-		}
+	if opts.quarantine != nil {
+		d.setQuarantine(*opts.quarantine)
+	}
+
+	if opts.mirror {
+		d.resetOthers(kept)
 	}
 
 	d.prune()
 
 	if err := d.save(); err != nil {
-		d.devices, d.saved = old, oldSaved
+		d.devices, d.saved, d.quarantine = old, oldSaved, oldMode
 
 		return 0, err
 	}
 
 	return added, nil
+}
+
+// resetOthers makes the devices not in kept what they are to the primary: without settings and, while
+// quarantine is on, not approved. Callers hold d.mu.
+func (d *Devices) resetOthers(kept map[*storedDevice]bool) {
+	approvedAt := map[string]bool{}
+
+	for dev := range kept {
+		for addr := range dev.Addresses {
+			approvedAt[addr] = approvedAt[addr] || !dev.Quarantined
+		}
+	}
+
+	for _, dev := range d.devices {
+		if kept[dev] {
+			continue
+		}
+
+		dev.Name, dev.Kind, dev.Profile, dev.Schedule, dev.Override = "", "", "", nil, nil
+		dev.Categories, dev.IoTAllow, dev.LearnSince = nil, nil, nil
+
+		// a device known here by its address only can be one the primary knows by its MAC address
+		sameAddress := func(addr string) bool { return approvedAt[addr] }
+		dev.Quarantined = d.quarantine != QuarantineOff &&
+			(dev.MAC != "" || !slices.ContainsFunc(slices.Collect(maps.Keys(dev.Addresses)), sameAddress))
+	}
 }
 
 // stored validates b and returns it as a device without an ID.
@@ -810,7 +862,7 @@ func (b BackupDevice) stored() (storedDevice, error) {
 
 	dev := storedDevice{
 		Addresses: map[string]time.Time{}, Name: set.Name, Kind: set.Kind, Profile: set.Profile,
-		FirstSeen: b.FirstSeen.UTC(), LastSeen: b.LastSeen.UTC(),
+		Quarantined: b.Quarantined, FirstSeen: b.FirstSeen.UTC(), LastSeen: b.LastSeen.UTC(),
 	}
 
 	if b.Schedule != nil {
@@ -912,7 +964,7 @@ func (d *Devices) importOne(dev *storedDevice) (*storedDevice, bool, error) {
 
 	if same != nil {
 		same.Name, same.Kind, same.Profile, same.Schedule = dev.Name, dev.Kind, dev.Profile, dev.Schedule
-		same.Categories, same.Quarantined = dev.Categories, false
+		same.Categories, same.Quarantined = dev.Categories, dev.Quarantined
 		same.IoTAllow, same.LearnSince, same.Override = dev.IoTAllow, dev.LearnSince, dev.Override
 
 		return same, false, nil

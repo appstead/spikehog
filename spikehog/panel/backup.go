@@ -17,7 +17,8 @@ import (
 
 const (
 	backupFormat = "spikehog-backup"
-	// backupVersion 2 added the quarantine mode and device overrides; a restore still reads version 1.
+	// backupVersion 2 added the quarantine mode, the devices it lets in and device overrides; a restore still
+	// reads version 1.
 	backupVersion = 2
 	// maxBackupBytes fits maxRules rules and maxDevices devices with room to spare.
 	maxBackupBytes = 4 << 20
@@ -33,7 +34,8 @@ type backupFile struct {
 	CreatedAt time.Time `json:"createdAt,omitzero"`
 	// Rules are the panel's own rules; config/'s stay where they are.
 	Rules []backupRule `json:"rules"`
-	// Devices are those the user named, typed or gave a profile; a restore adds or updates them.
+	// Devices are those the user set something for, and while quarantine is on every approved one; a restore
+	// adds or updates them.
 	Devices []BackupDevice `json:"devices"`
 	// Settings are the panel's settings for the DNS server, as PUT /api/settings takes them; {} is
 	// config.yml's.
@@ -81,7 +83,7 @@ func (s *Server) handleBackup(w http.ResponseWriter, _ *http.Request) {
 func (o *Ops) Backup(now time.Time) (backupFile, error) {
 	b := backupFile{
 		Format: backupFormat, Version: backupVersion, CreatedAt: now.UTC(),
-		Rules: []backupRule{}, Devices: o.devices.Customized(), Settings: &settingsChange{},
+		Rules: []backupRule{}, Devices: o.devices.ForBackup(), Settings: &settingsChange{},
 	}
 
 	for _, r := range o.rules.Stored() {
@@ -249,14 +251,8 @@ func (o *Ops) restore(b backupFile, opts restoreOptions) (restoreResult, error) 
 		return restoreResult{}, err
 	}
 
-	if _, err := o.devices.Import(b.Devices, opts.mirror); err != nil {
+	if _, err := o.devices.Import(b.Devices, importOptions{mirror: opts.mirror, quarantine: b.Quarantine}); err != nil {
 		return restoreResult{}, fmt.Errorf("restore devices: %w", err)
-	}
-
-	if b.Quarantine != nil {
-		if err := o.devices.SetQuarantine(*b.Quarantine); err != nil {
-			return restoreResult{}, fmt.Errorf("restore the quarantine mode: %w", err)
-		}
 	}
 
 	if settingsChanged {

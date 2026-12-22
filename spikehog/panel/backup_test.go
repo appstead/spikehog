@@ -240,7 +240,7 @@ func TestDevicesImport(t *testing.T) {
 		{MAC: strings.ToUpper(macA), Name: "Ноутбук", Kind: KindLaptop},
 		{Addresses: map[string]time.Time{"192.168.0.20": t0}, Profile: ProfileKids},
 		{MAC: macB, Addresses: map[string]time.Time{"::ffff:192.168.0.30": t0}, Name: "TV", LastSeen: t0},
-	}, false)
+	}, importOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -263,7 +263,7 @@ func TestDevicesImport(t *testing.T) {
 		}
 	}
 
-	if _, err := d.Import([]BackupDevice{{MAC: macB, Name: "x"}, {Name: "no address"}}, false); !errors.Is(err, ErrBadDeviceAddress) {
+	if _, err := d.Import([]BackupDevice{{MAC: macB, Name: "x"}, {Name: "no address"}}, importOptions{}); !errors.Is(err, ErrBadDeviceAddress) {
 		t.Fatalf("invalid device: %v", err)
 	}
 	if got := d.Customized(); len(got) != 3 || got[1].Name != "TV" || got[1].FirstSeen != t0 {

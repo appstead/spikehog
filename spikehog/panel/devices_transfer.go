@@ -95,7 +95,7 @@ func (s *Server) handleImportDevices(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	added, err := s.devices.Import(in.Devices, false)
+	added, err := s.devices.Import(in.Devices, importOptions{})
 	if err != nil {
 		s.serverError(w, "import devices", err)
 

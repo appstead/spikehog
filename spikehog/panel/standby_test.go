@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/0xERR0R/blocky/spikehog/rulefile"
 	"github.com/miekg/dns"
 )
 
@@ -436,5 +437,82 @@ func TestThePrimarysFingerprintIsReadWithoutSendingTheToken(t *testing.T) {
 
 	if authorized.Load() || p.standby.ops.standby.paired() != "" {
 		t.Errorf("the token was sent: %v; paired: %q", authorized.Load(), p.standby.ops.standby.paired())
+	}
+}
+
+func TestAStandbyKnowsTheDevicesThePrimaryLetIn(t *testing.T) {
+	p := newPair(t)
+	primary, standby := p.primary.ops.devices, p.standby.ops.devices
+
+	// a device known before quarantine, one approved in it, one still waiting, and one paused; none has a name
+	observe(t, primary, seen("192.168.0.10", macA, 0), seen("192.168.0.20", "", 0))
+	if err := primary.SetQuarantine(QuarantineBlock); err != nil {
+		t.Fatal(err)
+	}
+
+	const macC, macD = "aa:bb:cc:dd:ee:0c", "aa:bb:cc:dd:ee:0d"
+
+	observe(t, primary, seen("192.168.0.30", macB, 0), seen("192.168.0.40", macC, 0), seen("192.168.0.50", macD, 0))
+	if _, err := primary.Update(idAt(t, primary, "192.168.0.30"), DeviceChange{Approve: true}); err != nil {
+		t.Fatal(err)
+	}
+
+	pause := DeviceChange{Approve: true, Override: &OverrideChange{Mode: rulefile.ModeBlocked, Minutes: 60}}
+	if _, err := primary.Update(idAt(t, primary, "192.168.0.50"), pause); err != nil {
+		t.Fatal(err)
+	}
+
+	// the standby has seen some of them itself, one without its MAC address
+	observe(t, standby, seen("192.168.0.10", "", time.Minute), seen("192.168.0.40", macC, time.Minute))
+
+	res, _ := p.connect()
+	expectStatus(t, res, http.StatusOK)
+
+	want, got := resolverView(primary), resolverView(standby)
+	for _, c := range []struct{ mac, ip, profile string }{
+		{macA, "192.168.0.10", ""}, {"", "192.168.0.10", ""}, {"", "192.168.0.20", ""}, {macB, "192.168.0.30", ""},
+		{macC, "192.168.0.40", rulefile.ProfileQuarantine},
+	} {
+		if w, g := want.Client(c.mac, c.ip).Profile, got.Client(c.mac, c.ip).Profile; w != c.profile || g != c.profile {
+			t.Errorf("%s %s: primary %q, standby %q, want %q", c.mac, c.ip, w, g, c.profile)
+		}
+	}
+
+	if !got.Client(macD, "192.168.0.50").Paused(time.Now()) {
+		t.Error("the paused device has internet through the standby")
+	}
+
+	// nothing changed: the document must not either, or the standby would restore it every minute
+	first, err := p.primary.ops.syncDocument(time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for range 10 {
+		if again, _ := p.primary.ops.syncDocument(time.Now()); again.Hash != first.Hash {
+			t.Fatal("the same devices give another hash")
+		}
+	}
+}
+
+func TestARestoreOnANewInstallKeepsTheApprovals(t *testing.T) {
+	from, _ := testDevices(t)
+	observe(t, from, seen("192.168.0.10", macA, 0))
+	if err := from.SetQuarantine(QuarantineBlock); err != nil {
+		t.Fatal(err)
+	}
+
+	to, _ := testDevices(t)
+	mode := from.Quarantine()
+
+	if _, err := to.Import(from.ForBackup(), importOptions{quarantine: &mode}); err != nil {
+		t.Fatal(err)
+	}
+
+	observe(t, to, seen("192.168.0.11", macA, time.Minute), seen("192.168.0.30", macB, time.Minute))
+
+	p := resolverView(to)
+	if a, b := p.Client(macA, "").Profile, p.Client(macB, "").Profile; a != "" || b != rulefile.ProfileQuarantine {
+		t.Fatalf("approved device %q, unknown device %q", a, b)
 	}
 }

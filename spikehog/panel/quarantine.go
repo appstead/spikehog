@@ -47,13 +47,7 @@ func (d *Devices) SetQuarantine(mode QuarantineMode) error {
 	defer d.mu.Unlock()
 
 	old, before := d.quarantine, d.cloneAll()
-	d.quarantine = mode
-
-	if mode == QuarantineOff {
-		for _, dev := range d.devices {
-			dev.Quarantined = false
-		}
-	}
+	d.setQuarantine(mode)
 
 	if err := d.save(); err != nil {
 		d.quarantine, d.devices = old, before
@@ -62,6 +56,17 @@ func (d *Devices) SetQuarantine(mode QuarantineMode) error {
 	}
 
 	return nil
+}
+
+// setQuarantine changes the mode in memory. Callers hold d.mu.
+func (d *Devices) setQuarantine(mode QuarantineMode) {
+	d.quarantine = mode
+
+	if mode == QuarantineOff {
+		for _, dev := range d.devices {
+			dev.Quarantined = false
+		}
+	}
 }
 
 // known lists the clients quarantine leaves alone: every approved device by its MAC address, and the
