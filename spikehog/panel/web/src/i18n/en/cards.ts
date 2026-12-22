@@ -269,6 +269,8 @@ export const cards: Readonly<Record<keyof typeof uk, Message>> = {
   'names.cancel': 'Cancel',
   'update.download': 'Version {version} could not be downloaded. Check the internet on the server and try later.',
   'update.badArchive': 'The downloaded archive of version {version} did not match the release checksum, so it was not installed.',
+  'update.badSignature': 'Release {version} is not signed with spikehog’s key, so it was not installed.',
+  'update.noSpace': 'The server’s disk has no room for version {version}. Nothing was changed.',
   'update.rollbackFailed': 'Version {version} did not start, and neither did the previous one. Check the spikehog services on the server.',
   'update.noAnswer': 'The update service on the server did not answer, so version {version} was not installed. Run the installer there again: {command}; settings and the journal stay.',
   'update.rolledBack': 'Version {version} did not start, so spikehog went back to the previous one{from}. Settings and the journal are in place.',

@@ -274,12 +274,23 @@ set_panel_env() {
     $SUDO plutil -replace EnvironmentVariables.SPIKEHOG_PANEL_HOSTS -string "$3" "$1"
 }
 
+# save_config <config.yml> <text>: replaces the file whole, so a full disk cannot cut it short; the one before
+# stays as config.yml.bak.
+save_config() {
+  if printf '%s\n' "$2" | $SUDO tee "$1.new" > /dev/null && printf '%s\n' "$2" | cmp -s - "$1.new" &&
+    $SUDO chmod 644 "$1.new" && $SUDO cp -p "$1" "$1.bak" && $SUDO mv -f "$1.new" "$1"; then
+    return 0
+  fi
+  $SUDO rm -f "${1:?}.new"
+  return 1
+}
+
 # upgrade_lists <config.yml>: an older config.yml named HaGeZi's domains-only lists, whose entries Blocky
 # blocks without their subdomains; point it at the "*.domain" lists instead. Other lines are the user's.
 upgrade_lists() {
   grep -Eq 'dns-blocklists@latest/wildcard/[a-z0-9.-]+-onlydomains\.txt' "$1" || return 0
   new=$(sed -E 's#(dns-blocklists@latest/wildcard/[a-z0-9.-]+)-onlydomains\.txt#\1.txt#g' "$1") || return 1
-  printf '%s\n' "$new" | $SUDO tee "$1" > /dev/null || return 1
+  save_config "$1" "$new" || return 1
   ok "config/config.yml: the HaGeZi lists now block subdomains too"
 }
 
@@ -305,7 +316,7 @@ upgrade_doh() {
     }
     END { if (kids) print "      - doh" }
   ' "$1") || return 1
-  printf '%s\n' "$new" | $SUDO tee "$1" > /dev/null || return 1
+  save_config "$1" "$new" || return 1
   ok "config/config.yml: kids devices are now blocked from encrypted DNS servers (doh list)"
 }
 

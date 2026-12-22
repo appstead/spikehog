@@ -72,7 +72,8 @@ spikehog/
   Dockerfile           multi-arch scratch image
   docker-compose.yml   the service(s), host networking, data volume
   install.sh           one-command installer (POSIX sh): Docker, or native with systemd; on macOS it hands over to macos/install.sh
-  update.sh            spikehog-update: installs the release the panel asks for on a native install, as root; rolls back
+  update.sh            spikehog-update: installs the release the panel asks for on a native install, as root; rolls back;
+                       its `apply` does the installers' reinstalls too
   build-archive.sh     the native release archives (macOS, Linux)
   macos/               native macOS install: install.sh, launchd plists
   linux/               native Linux install: the systemd units, incl. spikehog-update.path (install.sh installs them)

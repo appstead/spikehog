@@ -25,6 +25,8 @@ const pendingPollMs = 3000;
 const failures: Readonly<Record<string, Key>> = {
   download: 'update.download',
   bad_archive: 'update.badArchive',
+  bad_signature: 'update.badSignature',
+  no_space: 'update.noSpace',
   rollback_failed: 'update.rollbackFailed',
   no_answer: 'update.noAnswer',
 };

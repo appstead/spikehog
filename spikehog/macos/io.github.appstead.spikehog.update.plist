@@ -10,6 +10,9 @@
   <array>
     <string>/opt/spikehog/bin/spikehog-update</string>
   </array>
+  <!-- a request written just before a power cut, or an update it stopped, is picked up at the next start -->
+  <key>RunAtLoad</key>
+  <true/>
   <key>WatchPaths</key>
   <array>
     <string>/opt/spikehog/data/panel/update-request</string>

@@ -58,6 +58,7 @@ case $os in
     mkdir -p "$root/systemd"
     cp spikehog/linux/spikehog-dns.service spikehog/linux/spikehog-panel.service spikehog/linux/spikehog-update.path \
       spikehog/linux/spikehog-update.service "$root/systemd/"
+    cp spikehog/install.sh "$root/install.sh"
     ;;
 esac
 printf '%s\n' "$version" > "$root/VERSION"

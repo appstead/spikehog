@@ -6,6 +6,8 @@ Documentation=https://github.com/appstead/spikehog
 
 [Path]
 PathExists=/opt/spikehog/data/panel/update-request
+# left by an update that a power cut stopped: spikehog-update then puts the previous release back
+PathExists=/opt/spikehog/update/applying
 Unit=spikehog-update.service
 
 [Install]

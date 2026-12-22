@@ -598,8 +598,9 @@ The panel looks for a new release once a day (one request to GitHub's release li
 network; Settings → Updates turns it off) and says when one is out. On a native install (macOS, Linux
 without Docker) **Update to …** there installs it: `spikehog-update`, a small root job that watches for the
 panel's request, downloads that release from this project's GitHub releases, checks it against the
-release's `SHA256SUMS`, swaps the programs and restarts the services. If the new release does not pass its
-health checks, the previous one is put back. The panel itself never runs as root; under Docker it shows
+release's `SHA256SUMS` and, once the project signs its releases, the signature on that file, swaps the
+programs and restarts the services. If the new release does not pass its health checks, or a power cut stops
+the update halfway, the previous one is put back. The panel itself never runs as root; under Docker it shows
 the installer command instead, since it has no access to Docker. The last outcome is in
 `/opt/spikehog/update/status.json` (and `update.log` there on macOS; `journalctl -u spikehog-update` on Linux).
 
