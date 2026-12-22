@@ -93,9 +93,11 @@ is_private_ip() {
   return 1
 }
 
-# holders: reads `lsof -F c` output, prints each process name once, spikehog's own left out (a reinstall).
+# holders <port>: reads `lsof -F cn` output, prints the name of each process serving that local port once,
+# spikehog's own left out (a reinstall). lsof also lists clients of another machine's port ("a:51234->b:53").
 holders() {
-  sed -n 's/^c//p' | grep -v '^spikehog' | sort -u
+  awk -v port=":$1" '/^c/ { name = substr($0, 2) }
+    /^n/ && !/->/ && substr($0, length($0) - length(port) + 1) == port && name !~ /^spikehog/ { print name }' | sort -u
 }
 
 # ac_value <key>: reads `pmset -g custom`, prints the key's value in the "AC Power" section.
@@ -166,12 +168,12 @@ check_laptop() {
 }
 
 check_ports() {
-  dns=$($SUDO lsof -nP -F c -iUDP:53 -iTCP:53 -sTCP:LISTEN 2> /dev/null | holders || true)
+  dns=$($SUDO lsof -nP -F cn -iUDP:53 -iTCP:53 -sTCP:LISTEN 2> /dev/null | holders 53 || true)
   if [ -n "$dns" ]; then
     die "port 53 is already in use by: $(echo "$dns" | tr '\n' ' ')— spikehog must answer DNS on it.
    Internet Sharing (System Settings → General → Sharing), dnsmasq or Docker Desktop are the usual holders; stop it and rerun."
   fi
-  panel=$($SUDO lsof -nP -F c -iTCP:"$SPIKEHOG_PANEL_PORT" -sTCP:LISTEN 2> /dev/null | holders || true)
+  panel=$($SUDO lsof -nP -F cn -iTCP:"$SPIKEHOG_PANEL_PORT" -sTCP:LISTEN 2> /dev/null | holders "$SPIKEHOG_PANEL_PORT" || true)
   if [ -n "$panel" ]; then
     die "port $SPIKEHOG_PANEL_PORT is already in use by: $(echo "$panel" | tr '\n' ' ')— rerun with SPIKEHOG_PANEL_PORT=8081 (or another free port) for the panel."
   fi
@@ -181,7 +183,7 @@ check_ports() {
 # ---------- the release archive
 
 WORK=''
-cleanup() { [ -z "$WORK" ] || rm -rf "$WORK"; }
+cleanup() { [ -z "$WORK" ] || rm -rf "${WORK:?}"; }
 
 # get_archive: unpacks the release into $WORK/spikehog, checked against the release's SHA256SUMS.
 get_archive() {
@@ -240,13 +242,30 @@ ensure_user() {
 
 loaded() { $SUDO launchctl print "system/$1" > /dev/null 2>&1; }
 
+# unload <label>: stops a job and waits until it is gone: bootout returns earlier, and bootstrap fails until then.
+unload() {
+  loaded "$1" || return 0
+  info "stopping $1"
+  $SUDO launchctl bootout "system/$1" || warn "launchctl could not stop $1 at once"
+  i=0
+  while loaded "$1"; do
+    [ $i -lt 30 ] || return 1
+    sleep 1; i=$((i + 1))
+  done
+}
+
 stop_services() {
   for label in $UPDATE_LABEL $PANEL_LABEL $DNS_LABEL; do
-    if loaded "$label"; then
-      info "stopping $label"
-      $SUDO launchctl bootout "system/$label" || warn "could not stop $label"
-    fi
+    unload "$label" || warn "could not stop $label"
   done
+}
+
+# stop_updater: the panel's updater must not start while this script replaces the same files.
+stop_updater() {
+  if $SUDO launchctl print "system/$UPDATE_LABEL" 2> /dev/null | grep -q 'state = running'; then
+    die "an update from the panel is running; wait until it has finished (Settings → Updates) and rerun"
+  fi
+  unload "$UPDATE_LABEL" || die "could not stop $UPDATE_LABEL; rerun in a minute"
 }
 
 # choose_panel_port <plist>: SPIKEHOG_PANEL_PORT as given, else the installed job's port, else 8080.
@@ -262,16 +281,14 @@ choose_panel_port() {
   [ "$SPIKEHOG_PANEL_PORT" -le 65535 ] || die "SPIKEHOG_PANEL_PORT $SPIKEHOG_PANEL_PORT is not a port number"
 }
 
-# panel_hosts <plist>: the job's SPIKEHOG_PANEL_HOSTS, kept across a reinstall; nothing when there is no job.
-panel_hosts() {
-  [ -f "$1" ] || return 0
-  plutil -extract EnvironmentVariables.SPIKEHOG_PANEL_HOSTS raw -o - "$1" 2> /dev/null || true
-}
-
-# set_panel_env <plist> <port> <hosts>: plutil takes each value as one argument, so no quoting can break it.
-set_panel_env() {
-  $SUDO plutil -replace EnvironmentVariables.SPIKEHOG_PANEL_LISTEN -string ":$2" "$1" &&
-    $SUDO plutil -replace EnvironmentVariables.SPIKEHOG_PANEL_HOSTS -string "$3" "$1"
+# panel_job <installed plist> <new plist> <port>: gives the new job the installed one's environment
+# (SPIKEHOG_PANEL_HOSTS, SPIKEHOG_PANEL_TLS_LISTEN and the user's other lines) and the panel's port. plutil takes
+# each value as one argument, so no quoting can break it.
+panel_job() {
+  if [ -f "$1" ] && env=$(plutil -extract EnvironmentVariables xml1 -o - "$1" 2> /dev/null); then
+    plutil -replace EnvironmentVariables -xml "$env" "$2" || return 1
+  fi
+  plutil -replace EnvironmentVariables.SPIKEHOG_PANEL_LISTEN -string ":$3" "$2"
 }
 
 # save_config <config.yml> <text>: replaces the file whole, so a full disk cannot cut it short; the one before
@@ -320,24 +337,28 @@ upgrade_doh() {
   ok "config/config.yml: kids devices are now blocked from encrypted DNS servers (doh list)"
 }
 
-install_files() {
-  src=$WORK/spikehog
-  version=$(cat "$src/VERSION" 2> /dev/null || echo "$SPIKEHOG_VERSION")
-  info "installing spikehog $version into $DIR"
-  hosts=$(panel_hosts "$DAEMONS/$PANEL_LABEL.plist")
+# place <file in the archive> <mode> <destination>: copies next to the destination; commit_files renames everything
+# placed at once, so a running program keeps its file and a full disk leaves the old release whole.
+PLACED=''
+place() {
+  PLACED="$PLACED $3"
+  $SUDO install -m "$2" -o root -g wheel "$WORK/spikehog/$1" "$3.new" && return 0
+  # PLACED is split on purpose: the destinations have no spaces
+  for d in $PLACED; do $SUDO rm -f "${d:?}.new"; done
+  die "could not install $3 (is the disk full?); spikehog's services were not touched"
+}
 
+commit_files() {
+  for d in $PLACED; do $SUDO mv -f "$d.new" "$d" || die "could not replace $d"; done
+  PLACED=''
+}
+
+# prepare_files: directories, config, the saved installer and the panel's job (still in $WORK); the running
+# services are not touched.
+prepare_files() {
+  version=$(cat "$WORK/spikehog/VERSION" 2> /dev/null || echo "$SPIKEHOG_VERSION")
+  info "installing spikehog $version into $DIR"
   $SUDO mkdir -p "$DIR/bin" "$DIR/config" "$DIR/data" "$LOGS"
-  for f in spikehog spikehog-dns spikehog-panel; do
-    $SUDO install -m 755 -o root -g wheel "$src/bin/$f" "$DIR/bin/$f"
-  done
-  # an archive without the updater (an older release) leaves the panel showing the installer command
-  if [ -f "$src/bin/spikehog-update" ] && [ -f "$src/launchd/$UPDATE_LABEL.plist" ]; then
-    $SUDO install -m 755 -o root -g wheel "$src/bin/spikehog-update" "$DIR/bin/spikehog-update"
-    $SUDO mkdir -p "$DIR/update"
-    $SUDO chown root:wheel "$DIR/update"
-    $SUDO chmod 755 "$DIR/update"
-    $SUDO install -m 644 -o root -g wheel "$src/launchd/$UPDATE_LABEL.plist" "$DAEMONS/$UPDATE_LABEL.plist"
-  fi
 
   # never overwrite the user's own config on a reinstall
   for f in config.yml allowlist.txt denylist.txt; do
@@ -349,7 +370,8 @@ install_files() {
       fi
       continue
     fi
-    $SUDO install -m 644 -o root -g wheel "$src/config/$f" "$DIR/config/$f"
+    place "config/$f" 644 "$DIR/config/$f"
+    commit_files
     # Ask the router for device names (reverse DNS), so the log shows names, not just IPs.
     if [ "$f" = config.yml ] && [ -n "$GATEWAY" ]; then
       printf '\n# device names: asked from the router by reverse DNS\nclientLookup:\n  upstream: %s\n' "$GATEWAY" \
@@ -364,14 +386,57 @@ install_files() {
   $SUDO chown -R "$SERVICE_USER:$SERVICE_USER" "$DIR/data" "$LOGS"
   $SUDO chmod 750 "$DIR/data"
   $SUDO chmod 755 "$LOGS"
+  if [ -f "$WORK/spikehog/bin/spikehog-update" ]; then
+    $SUDO mkdir -p "$DIR/update"
+    $SUDO chown root:wheel "$DIR/update"
+    $SUDO chmod 755 "$DIR/update"
+  fi
+  place install.sh 644 "$DIR/install.sh"
+  commit_files
+  panel_job "$DAEMONS/$PANEL_LABEL.plist" "$WORK/spikehog/launchd/$PANEL_LABEL.plist" "$SPIKEHOG_PANEL_PORT" \
+    || die "could not set the panel's port in its launchd job"
+}
 
-  $SUDO install -m 644 -o root -g wheel "$src/install.sh" "$DIR/install.sh"
-  printf '%s\n' "$version" | $SUDO tee "$DIR/VERSION" > /dev/null
+# can_roll_back: a whole release is installed here, and the new one's updater can put it back.
+can_roll_back() {
+  [ -x "$DIR/bin/spikehog-dns" ] && [ -f "$DIR/VERSION" ] && [ -f "$DAEMONS/$DNS_LABEL.plist" ] &&
+    grep -q '^# Interface: spikehog-update apply ' "$WORK/spikehog/bin/spikehog-update" 2> /dev/null
+}
 
-  for label in $DNS_LABEL $PANEL_LABEL; do
-    $SUDO install -m 644 -o root -g wheel "$src/launchd/$label.plist" "$DAEMONS/$label.plist"
+# replace_release: a reinstall, by the new release's own updater: it swaps the files while the services run,
+# restarts them once, and puts the old release back when the new one does not come up.
+replace_release() {
+  from=$(cat "$DIR/VERSION")
+  info "replacing spikehog $from; if $version does not come up, $from is put back"
+  rc=0
+  $SUDO env SPIKEHOG_UPDATE_DIR="$DIR" SPIKEHOG_UPDATE_JOBS="$DAEMONS" SPIKEHOG_UPDATE_FIREWALL="$FIREWALL" \
+    SPIKEHOG_UPDATE_INSTALLER=1 \
+    sh "$WORK/spikehog/bin/spikehog-update" apply "$WORK/spikehog" "$version" "$from" || rc=$?
+  [ "$rc" = 0 ] || start_updater
+  case $rc in
+    0) ok "spikehog $version is up" ;;
+    10) die "spikehog $version did not come up; $from is back and running" ;;
+    12) die "nothing was changed; spikehog $from still runs" ;;
+    *) die "neither $version nor $from came up; see $LOGS (the old programs are in $DIR/update/previous)" ;;
+  esac
+}
+
+# install_files: a first install, or a release from before 0.5.0, whose updater cannot do it.
+install_files() {
+  for f in spikehog spikehog-dns spikehog-panel; do
+    place "bin/$f" 755 "$DIR/bin/$f"
   done
-  set_panel_env "$DAEMONS/$PANEL_LABEL.plist" "$SPIKEHOG_PANEL_PORT" "$hosts" || die "could not set the panel's port in $DAEMONS/$PANEL_LABEL.plist"
+  # an archive without the updater (an older release) leaves the panel showing the installer command
+  if [ -f "$WORK/spikehog/bin/spikehog-update" ] && [ -f "$WORK/spikehog/launchd/$UPDATE_LABEL.plist" ]; then
+    place bin/spikehog-update 755 "$DIR/bin/spikehog-update"
+    place "launchd/$UPDATE_LABEL.plist" 644 "$DAEMONS/$UPDATE_LABEL.plist"
+  fi
+  printf '%s\n' "$version" > "$WORK/spikehog/VERSION"
+  place VERSION 644 "$DIR/VERSION"
+  for label in $DNS_LABEL $PANEL_LABEL; do
+    place "launchd/$label.plist" 644 "$DAEMONS/$label.plist"
+  done
+  commit_files
 }
 
 start_services() {
@@ -380,11 +445,13 @@ start_services() {
     $SUDO launchctl enable "system/$label"
     $SUDO launchctl bootstrap system "$DAEMONS/$label.plist" || die "launchd did not start $label; see $LOGS"
   done
-  if [ -f "$DAEMONS/$UPDATE_LABEL.plist" ]; then
-    $SUDO launchctl enable "system/$UPDATE_LABEL"
-    $SUDO launchctl bootstrap system "$DAEMONS/$UPDATE_LABEL.plist" \
-      || warn "updates from the panel are off: launchd did not load $UPDATE_LABEL"
-  fi
+}
+
+start_updater() {
+  [ -f "$DAEMONS/$UPDATE_LABEL.plist" ] || return 0
+  $SUDO launchctl enable "system/$UPDATE_LABEL"
+  $SUDO launchctl bootstrap system "$DAEMONS/$UPDATE_LABEL.plist" \
+    || warn "updates from the panel are off: launchd did not load $UPDATE_LABEL"
 }
 
 # The application firewall asks about, or blocks, unsigned programs that accept connections.
@@ -527,9 +594,9 @@ uninstall() {
     $SUDO rm -f "$DIR/.pmset-backup"
     ok "restored the Mac's sleep settings"
   fi
-  $SUDO rm -rf "$DIR/bin" "$DIR/update"
+  $SUDO rm -rf "${DIR:?}/bin" "${DIR:?}/update"
   if [ "$purge" = --purge ]; then
-    $SUDO rm -rf "$DIR" "$LOGS"
+    $SUDO rm -rf "${DIR:?}" "${LOGS:?}"
     dscl . -read "/Users/$SERVICE_USER" > /dev/null 2>&1 && $SUDO dscl . -delete "/Users/$SERVICE_USER"
     dscl . -read "/Groups/$SERVICE_USER" > /dev/null 2>&1 && $SUDO dscl . -delete "/Groups/$SERVICE_USER"
     ok "removed $DIR, $LOGS and the $SERVICE_USER account"
@@ -553,12 +620,21 @@ if [ "${SPIKEHOG_INSTALL_SOURCED:-0}" != 1 ]; then
       check_ports
       get_archive
       ensure_user
-      stop_services
-      install_files
-      start_services
-      open_firewall
-      keep_awake
-      wait_healthy
+      prepare_files
+      stop_updater
+      if can_roll_back; then
+        replace_release
+        open_firewall
+        keep_awake
+      else
+        install_files
+        stop_services
+        start_services
+        open_firewall
+        keep_awake
+        wait_healthy
+      fi
+      start_updater
       read_setup_code
       read_ca_fingerprint
       next_steps

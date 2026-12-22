@@ -64,7 +64,7 @@ The installer:
 1. checks the CPU architecture, Docker and Docker Compose (the v2 plugin, or `docker-compose` 1.27 or
    newer), and that the machine's address is a private one: spikehog is for a home network, and on a public
    address it would be an open resolver (`SPIKEHOG_ALLOW_PUBLIC=1` overrides this);
-2. checks that ports 53 and 8080 are free. On Ubuntu and Debian, `systemd-resolved` holds port 53: the
+2. checks that port 53 and the panel's port, 8080, are free. On Ubuntu and Debian, `systemd-resolved` holds port 53: the
    installer asks, and turns its stub listener off only after the image is downloaded (uninstalling
    turns it back on);
 3. puts `docker-compose.yml`, `config/` and a copy of `install.sh` into `/opt/spikehog`, keeping your
@@ -76,7 +76,10 @@ It installs one release: the files and the image come from the same version (`SP
 default the one the installer was released with).
 
 Its only question is the one about `systemd-resolved` (and, on a public address, whether to go on);
-`SPIKEHOG_YES=1` answers the first yes, and `SPIKEHOG_DIR` installs somewhere other than `/opt/spikehog`.
+`SPIKEHOG_YES=1` answers the first yes, and `SPIKEHOG_DIR` installs somewhere other than `/opt/spikehog`
+(Docker only). To update such an install, name the directory again, or a second spikehog would go into
+`/opt/spikehog`: `curl -fsSL … | SPIKEHOG_DIR=/srv/spikehog sh`. Its own copy, `/srv/spikehog/install.sh`,
+knows where it lies: `sh /srv/spikehog/install.sh uninstall` needs no variable.
 
 With [Claude Code](https://claude.com/claude-code): copy
 [`spikehog/integrations/claude-code/skills/spikehog-install/`](spikehog/integrations/claude-code/skills/spikehog-install)
@@ -102,8 +105,10 @@ Raspberry Pi Zero. `SPIKEHOG_NATIVE=1` chooses it where Docker is installed too.
    stop. They run as `spikehog`, not root: the DNS server gets only the right to use port 53, and both
    may write only to `/opt/spikehog/data`.
 
-A machine has one or the other: to switch, uninstall first (your config is kept). OpenRC systems such as
-Alpine use Docker.
+A machine has one or the other. To switch, uninstall first, then install with `SPIKEHOG_NATIVE=1` (or `0` for
+Docker). Your config is kept and its paths are changed for the new layout; the data is not moved, because
+Docker keeps it in a volume, so download a backup first (*Settings → System*) and restore it afterwards. The
+journal starts again. OpenRC systems such as Alpine use Docker.
 
 ### On a Mac
 
@@ -284,7 +289,9 @@ certificate would be locked out.
 
 Locked out anyway? On the machine run `docker exec spikehog-panel /app/spikehog-panel allow-http`
 (native: `sudo -u spikehog /opt/spikehog/bin/spikehog-panel allow-http`, on a Mac with `_spikehog`): it turns
-both off. `SPIKEHOG_PANEL_TLS_LISTEN` moves HTTPS to another address (`:9443`) or turns it off (`off`). A
+both off. `SPIKEHOG_PANEL_TLS_LISTEN` moves HTTPS to another address (`:9443`) or turns it off (`off`): a line
+in `/opt/spikehog/.env` under Docker, then `docker compose up -d`; for a native install see
+[Files and commands](#files-and-commands). Updates keep it. A
 backup does not carry these two switches or the CA: each machine keeps its own.
 
 ## Passkeys
@@ -356,7 +363,7 @@ site; outside it the kids profile applies as usual. The journal shows these answ
   a scheduled device live at most a minute, so a window starts on it within a minute.
 - Schedules run on the clock and time zone of the spikehog machine: the editor shows its time. The
   installer gives the container the machine's time zone (`TZ` in `.env`); if the time is off, fix the
-  zone there, or the machine's own zone for a native install.
+  zone there (updates keep it), or the machine's own zone for a native install.
 
 A device that finds another way out (mobile data, a VPN, a DNS server typed in by hand) is not stopped
 by a schedule: see [Bypass protection](#bypass-protection).
@@ -534,8 +541,9 @@ On a Mac the files are the same, in `/opt/spikehog/config` (edit them with `sudo
 | `sudo -u _spikehog /opt/spikehog/bin/spikehog-panel setup-code` | show the first-run setup code again |
 | `sudo -u _spikehog /opt/spikehog/bin/spikehog-panel reset-password` | forgot the panel password |
 
-The data lives in `/opt/spikehog/data`. Extra host names for the panel (`SPIKEHOG_PANEL_HOSTS`, see below)
-go into `/Library/LaunchDaemons/io.github.appstead.spikehog.panel.plist`; a reinstall keeps them.
+The data lives in `/opt/spikehog/data`. Settings of the panel's own (`SPIKEHOG_PANEL_HOSTS`, see below, or
+`SPIKEHOG_PANEL_TLS_LISTEN`) go into the `EnvironmentVariables` of
+`/Library/LaunchDaemons/io.github.appstead.spikehog.panel.plist`; a reinstall keeps them.
 
 Installed [without Docker](#without-docker) on Linux, the files are in `/opt/spikehog/config` too (edit them
 as root), and the commands are:
@@ -585,7 +593,10 @@ other websites from reaching it through DNS rebinding. To open it by another nam
 ## Update and uninstall
 
 Update: run the installer again. It installs the release it comes with (files and image, or the native
-programs), and keeps your config, your own lines in `.env` (such as `SPIKEHOG_PANEL_HOSTS`) and the data:
+programs), and keeps your config, your own lines in `.env` (such as `TZ` and `SPIKEHOG_PANEL_HOSTS`) and the
+data. When a release needs a change in `config.yml`, the file before it stays as `config.yml.bak`. A native
+install keeps answering DNS while the files are replaced, restarts once, and gets the previous release back if
+the new one does not come up:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/appstead/spikehog/main/spikehog/install.sh | sh
@@ -602,7 +613,8 @@ release's `SHA256SUMS` and, once the project signs its releases, the signature o
 programs and restarts the services. If the new release does not pass its health checks, or a power cut stops
 the update halfway, the previous one is put back. The panel itself never runs as root; under Docker it shows
 the installer command instead, since it has no access to Docker. The last outcome is in
-`/opt/spikehog/update/status.json` (and `update.log` there on macOS; `journalctl -u spikehog-update` on Linux).
+`/opt/spikehog/update/status.json` (and `update.log` there on macOS; `journalctl -u spikehog-update` on
+Linux).
 
 Uninstall (keeps `/opt/spikehog/config`; add `--purge` to delete it and the query log too; a native install
 loses its launchd or systemd services, and with `--purge` its `_spikehog` or `spikehog` account), then set

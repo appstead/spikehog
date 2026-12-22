@@ -8,7 +8,7 @@
 #
 # Environment overrides:
 #   SPIKEHOG_VERSION  release to install: its files and its image  (default 0.4.0)
-#   SPIKEHOG_DIR    install directory              (default /opt/spikehog)
+#   SPIKEHOG_DIR    install directory              (default /opt/spikehog; for the copy an install keeps, its own)
 #   SPIKEHOG_IMAGE  container image                (default ghcr.io/appstead/spikehog:$SPIKEHOG_VERSION)
 #   SPIKEHOG_NATIVE=1  install natively (systemd services, no Docker); 0: Docker. Default: the way spikehog
 #                      is installed here already, else Docker when it is installed, else native (it asks)
@@ -22,6 +22,15 @@
 set -eu
 
 SPIKEHOG_VERSION=${SPIKEHOG_VERSION:-0.4.0}
+
+# own_dir <script>: the directory of the copy save_installer left in a Docker install, so it acts on that install
+# and not on /opt/spikehog. The .env line tells it from a source checkout.
+own_dir() {
+  [ -f "$1" ] || return 0
+  own=$(cd "$(dirname "$1")" 2> /dev/null && pwd) || return 0
+  if [ -f "$own/install.sh" ] && grep -q '^SPIKEHOG_IMAGE=' "$own/.env" 2> /dev/null; then echo "$own"; fi
+}
+[ -n "${SPIKEHOG_DIR:-}" ] || SPIKEHOG_DIR=$(own_dir "$0")
 SPIKEHOG_DIR=${SPIKEHOG_DIR:-/opt/spikehog}
 SPIKEHOG_IMAGE=${SPIKEHOG_IMAGE:-ghcr.io/appstead/spikehog:$SPIKEHOG_VERSION}
 SPIKEHOG_REF=${SPIKEHOG_REF:-spikehog-v$SPIKEHOG_VERSION}
@@ -33,6 +42,8 @@ SPIKEHOG_NATIVE=${SPIKEHOG_NATIVE:-}
 SPIKEHOG_ARCHIVE=${SPIKEHOG_ARCHIVE:-}
 RAW_BASE="https://raw.githubusercontent.com/appstead/spikehog/${SPIKEHOG_REF}/spikehog"
 RELEASES=https://github.com/appstead/spikehog/releases/download
+# what uninstall renames docker-compose.yml to: the install is gone, and --purge can still find the data volume
+REMOVED_COMPOSE=docker-compose.yml.removed
 RESOLVED_DROPIN=/etc/systemd/resolved.conf.d/spikehog.conf
 # The native install: the binaries' and the units' paths (spikehog/layout, spikehog/linux) are fixed.
 NATIVE_DIR=/opt/spikehog
@@ -228,7 +239,12 @@ EOF
 
 check_ports() {
   check_port 53 spikehog "DNS server"
-  check_port 8080 spikehog-panel "web panel"
+  # a native panel can be moved (systemctl edit spikehog-panel); under Docker it listens on 8080
+  if [ "$MODE" = native ]; then
+    check_port "$(panel_port)" spikehog-panel "web panel"
+  else
+    check_port 8080 spikehog-panel "web panel"
+  fi
   [ "$NEED_RESOLVED" = 1 ] || return 0
   info "systemd-resolved holds port 53 with its local stub (127.0.0.53)."
   echo "   spikehog needs that port. The fix: turn the stub off and point this machine's"
@@ -351,6 +367,7 @@ install_files() {
   info "installing spikehog $SPIKEHOG_VERSION into $SPIKEHOG_DIR"
   $SUDO mkdir -p "$SPIKEHOG_DIR/config"
   fetch docker-compose.yml "$SPIKEHOG_DIR/docker-compose.yml"
+  $SUDO rm -f "${SPIKEHOG_DIR:?}/$REMOVED_COMPOSE"
   install_config
   save_installer
 
@@ -404,12 +421,24 @@ upgrade_doh() {
   ok "config/config.yml: kids devices are now blocked from encrypted DNS servers (doh list)"
 }
 
+# switch_layout <config.yml>: a config kept from the other kind of install (Docker or native) names its paths:
+# /app/... in the image, /opt/spikehog/... natively. Only a path is changed, never the end of a URL.
+switch_layout() {
+  if [ "$MODE" = native ]; then theirs=/app ours=$NATIVE_DIR; else theirs=$NATIVE_DIR ours=/app; fi
+  path="(^|[[:space:]\"'=[,])$theirs/(config|data)(/|[[:space:]\"',]|\$|])"
+  grep -Eq "$path" "$1" || return 0
+  new=$(sed -E "s#$path#\1$ours/\2\3#g" "$1") || return 1
+  save_config "$1" "$new" || return 1
+  ok "config/config.yml: paths changed from $theirs to $ours"
+}
+
 # install_config: config.yml and the lists, never over the user's own on a reinstall.
 install_config() {
   for f in config.yml allowlist.txt denylist.txt; do
     if [ -e "$SPIKEHOG_DIR/config/$f" ]; then
       ok "kept existing config/$f"
       if [ "$f" = config.yml ]; then
+        switch_layout "$SPIKEHOG_DIR/config/$f" || die "could not update the paths in config/$f"
         upgrade_lists "$SPIKEHOG_DIR/config/$f" || die "could not update the lists in config/$f"
         upgrade_doh "$SPIKEHOG_DIR/config/$f" || die "could not add the doh list to config/$f"
       fi
@@ -430,12 +459,15 @@ install_config() {
   $SUDO chmod 644 "$SPIKEHOG_DIR"/config/*
 }
 
-# write_env <tz>: SPIKEHOG_IMAGE and TZ come from this install; every other line of an existing .env (such
-# as SPIKEHOG_PANEL_HOSTS) is the user's and is kept, so a reinstall or an update does not undo it.
+# write_env <tz>: SPIKEHOG_IMAGE comes from this install; every other line of an existing .env (TZ,
+# SPIKEHOG_PANEL_HOSTS) is the user's and is kept, so a reinstall or an update does not undo it. <tz>, the
+# detected time zone, is only for an .env without one.
 write_env() {
   env_file="$SPIKEHOG_DIR/.env"
   kept=$($SUDO cat "$env_file" 2> /dev/null | grep -v -e '^SPIKEHOG_IMAGE=' -e '^TZ=' || true)
-  { printf 'SPIKEHOG_IMAGE=%s\nTZ=%s\n' "$SPIKEHOG_IMAGE" "$1"; [ -z "$kept" ] || printf '%s\n' "$kept"; } \
+  tz=$($SUDO cat "$env_file" 2> /dev/null | sed -n 's/^TZ=//p' | tail -1)
+  if [ -n "$tz" ] && [ "$tz" != "$1" ]; then ok "kept the time zone $tz from .env (this machine's: $1)"; fi
+  { printf 'SPIKEHOG_IMAGE=%s\nTZ=%s\n' "$SPIKEHOG_IMAGE" "${tz:-$1}"; [ -z "$kept" ] || printf '%s\n' "$kept"; } \
     | $SUDO tee "$env_file" > /dev/null
 }
 
@@ -576,6 +608,11 @@ ${B}Manage${N} (in ${SPIKEHOG_DIR}):
     docker compose exec panel /app/spikehog-panel reset-password    forgot the panel password
     sh ${SPIKEHOG_DIR}/install.sh uninstall    remove (keeps config; --purge removes it too)
 EOF
+  [ "$SPIKEHOG_DIR" != /opt/spikehog ] || return 0
+  cat <<EOF
+    curl -fsSL https://raw.githubusercontent.com/appstead/spikehog/main/spikehog/install.sh | SPIKEHOG_DIR='${SPIKEHOG_DIR}' sh
+                                  update: without SPIKEHOG_DIR it would go to /opt/spikehog
+EOF
 }
 
 # ---------- choosing Docker or native
@@ -660,7 +697,8 @@ sum_line() { awk -v n="$1" '$2 == n || $2 == "*" n'; }
 WORK=''
 cleanup_work() { [ -z "$WORK" ] || rm -rf "${WORK:?}"; }
 
-# get_archive: unpacks the release into $WORK/spikehog, checked against the release's SHA256SUMS.
+# get_archive: unpacks the release into $WORK/spikehog, checked against the release's SHA256SUMS. The signature
+# is not checked here: this script comes over the same HTTPS, so it could not vouch for the key either.
 get_archive() {
   WORK=$(mktemp -d) || die "could not create a temporary directory"
   trap cleanup_work EXIT
@@ -714,56 +752,104 @@ as_service() {
   fi
 }
 
-install_native() {
+# place <file in the archive> <mode> <destination>: copies next to the destination; commit_files renames everything
+# placed at once, so a running program keeps its file and a full disk leaves the old release whole.
+PLACED=''
+place() {
+  PLACED="$PLACED $3"
+  $ROOT cp "$WORK/spikehog/$1" "$3.new" && $ROOT chmod "$2" "$3.new" && return 0
+  # PLACED is split on purpose: the destinations have no spaces
+  for d in $PLACED; do $ROOT rm -f "${d:?}.new"; done
+  die "could not install $3 (is the disk full?); spikehog's services were not touched"
+}
+
+commit_files() {
+  for d in $PLACED; do $ROOT mv -f "$d.new" "$d" || die "could not replace $d"; done
+  PLACED=''
+}
+
+# prepare_native: directories, config and the saved installer; the running services are not touched.
+prepare_native() {
   info "installing spikehog $SPIKEHOG_VERSION into $NATIVE_DIR"
-  # UNIT_NAMES is split on purpose: two unit names
-  # shellcheck disable=SC2086
-  $ROOT systemctl stop $UNIT_NAMES 2> /dev/null || true
   $ROOT mkdir -p "$NATIVE_DIR/bin" "$NATIVE_DIR/config" "$NATIVE_DIR/data"
-  for b in spikehog spikehog-dns spikehog-panel; do
-    $ROOT install -m 755 "$WORK/spikehog/bin/$b" "$NATIVE_DIR/bin/$b" || die "could not install $NATIVE_DIR/bin/$b"
-  done
-  # releases before 0.5.0 have no DHCP server
-  if [ -f "$WORK/spikehog/bin/spikehog-dhcp" ]; then
-    $ROOT install -m 755 "$WORK/spikehog/bin/spikehog-dhcp" "$NATIVE_DIR/bin/spikehog-dhcp" \
-      || die "could not install $NATIVE_DIR/bin/spikehog-dhcp"
-  fi
-  install_updater
   install_config
   save_installer
-  $ROOT cp "$WORK/spikehog/VERSION" "$NATIVE_DIR/VERSION"
   $ROOT chmod 755 "$NATIVE_DIR" "$NATIVE_DIR/bin" "$NATIVE_DIR/config"
-  $ROOT chmod 644 "$NATIVE_DIR/VERSION"
   $ROOT chown -R "$SERVICE_USER:$SERVICE_USER" "$NATIVE_DIR/data"
   $ROOT chmod 750 "$NATIVE_DIR/data"
-  for u in $UNIT_NAMES; do
-    $ROOT install -m 644 "$WORK/spikehog/systemd/$u" "$UNITS/$u" || die "could not install $UNITS/$u"
+  if [ -f "$WORK/spikehog/bin/spikehog-update" ]; then
+    $ROOT mkdir -p "$NATIVE_DIR/update"
+    $ROOT chmod 755 "$NATIVE_DIR/update"
+  fi
+}
+
+# can_roll_back: a whole release is installed here, and the new one's updater can put it back.
+can_roll_back() {
+  [ -x "$NATIVE_DIR/bin/spikehog-dns" ] && [ -f "$NATIVE_DIR/VERSION" ] && [ -f "$UNITS/spikehog-dns.service" ] &&
+    grep -q '^# Interface: spikehog-update apply ' "$WORK/spikehog/bin/spikehog-update" 2> /dev/null
+}
+
+# stop_updater: the panel's updater must not start while this script replaces the same files.
+stop_updater() {
+  [ "$(systemctl show --property=ActiveState --value spikehog-update.service 2> /dev/null)" != activating ] \
+    || die "an update from the panel is running; wait until it has finished (Settings → Updates) and rerun"
+  $ROOT systemctl stop spikehog-update.path 2> /dev/null || true
+}
+
+# replace_native: a reinstall, by the new release's own updater: it swaps the files while the services run,
+# restarts them once, and puts the old release back when the new one does not come up.
+replace_native() {
+  from=$(cat "$NATIVE_DIR/VERSION")
+  info "replacing spikehog $from; if $SPIKEHOG_VERSION does not come up, $from is put back"
+  rc=0
+  $ROOT env SPIKEHOG_UPDATE_DIR="$NATIVE_DIR" SPIKEHOG_UPDATE_JOBS="$UNITS" SPIKEHOG_UPDATE_INSTALLER=1 \
+    sh "$WORK/spikehog/bin/spikehog-update" apply "$WORK/spikehog" "$SPIKEHOG_VERSION" "$from" || rc=$?
+  [ "$rc" = 0 ] || start_updater
+  case $rc in
+    0) ok "spikehog $SPIKEHOG_VERSION is up" ;;
+    10) die "spikehog $SPIKEHOG_VERSION did not come up; $from is back and running" ;;
+    12) die "nothing was changed; spikehog $from still runs" ;;
+    *) die "neither $SPIKEHOG_VERSION nor $from came up; see: journalctl -u spikehog-dns -u spikehog-panel (the old programs are in $NATIVE_DIR/update/previous)" ;;
+  esac
+}
+
+# install_native: a first install, or a release from before 0.5.0, whose updater cannot do it.
+install_native() {
+  for b in spikehog spikehog-dns spikehog-panel; do
+    place "bin/$b" 755 "$NATIVE_DIR/bin/$b"
   done
+  # releases before 0.5.0 have no DHCP server
+  [ ! -f "$WORK/spikehog/bin/spikehog-dhcp" ] || place bin/spikehog-dhcp 755 "$NATIVE_DIR/bin/spikehog-dhcp"
+  install_updater
+  place VERSION 644 "$NATIVE_DIR/VERSION"
+  for u in $UNIT_NAMES; do place "systemd/$u" 644 "$UNITS/$u"; done
+  commit_files
   $ROOT systemctl daemon-reload
+}
+
+enable_native() {
+  # UNIT_NAMES is split on purpose: two unit names
+  # shellcheck disable=SC2086
+  $ROOT systemctl enable --quiet $UNIT_NAMES || die "could not enable the spikehog services"
 }
 
 start_native() {
   info "starting spikehog"
   # shellcheck disable=SC2086
-  $ROOT systemctl enable --quiet $UNIT_NAMES || die "could not enable the spikehog services"
-  # shellcheck disable=SC2086
   $ROOT systemctl restart $UNIT_NAMES || die "could not start spikehog; see: journalctl -u spikehog-dns -u spikehog-panel"
-  if [ -f "$UNITS/spikehog-update.path" ]; then
-    $ROOT systemctl enable --quiet --now spikehog-update.path || warn "updates from the panel are off: spikehog-update.path did not start"
-  fi
+}
+
+start_updater() {
+  [ -f "$UNITS/spikehog-update.path" ] || return 0
+  $ROOT systemctl enable --quiet --now spikehog-update.path || warn "updates from the panel are off: spikehog-update.path did not start"
 }
 
 # install_updater: spikehog-update and its units, so the panel can update spikehog without root of its own.
 # An archive without them (an older release) leaves the panel showing the installer command instead.
 install_updater() {
   [ -f "$WORK/spikehog/bin/spikehog-update" ] && [ -f "$WORK/spikehog/systemd/spikehog-update.path" ] || return 0
-  $ROOT install -m 755 "$WORK/spikehog/bin/spikehog-update" "$NATIVE_DIR/bin/spikehog-update" \
-    || die "could not install $NATIVE_DIR/bin/spikehog-update"
-  $ROOT mkdir -p "$NATIVE_DIR/update"
-  $ROOT chmod 755 "$NATIVE_DIR/update"
-  for u in $UPDATE_UNITS; do
-    $ROOT install -m 644 "$WORK/spikehog/systemd/$u" "$UNITS/$u" || die "could not install $UNITS/$u"
-  done
+  place bin/spikehog-update 755 "$NATIVE_DIR/bin/spikehog-update"
+  for u in $UPDATE_UNITS; do place "systemd/$u" 644 "$UNITS/$u"; done
 }
 
 # panel_port: the panel's port: 8080, or SPIKEHOG_PANEL_LISTEN's from `systemctl edit spikehog-panel`.
@@ -794,7 +880,7 @@ wait_native() {
 }
 
 # uninstall_native <--purge or nothing>: the services and binaries; --purge also the account and
-# `systemctl edit` overrides (the install directory goes in uninstall). Literal paths: nothing else is removed.
+# `systemctl edit` overrides (the install directory goes in uninstall).
 uninstall_native() {
   need_root "removing spikehog"
   SUDO=$ROOT
@@ -802,13 +888,11 @@ uninstall_native() {
   info "stopping spikehog"
   # shellcheck disable=SC2086
   $ROOT systemctl disable --now spikehog-update.path $UNIT_NAMES 2> /dev/null || true
-  $ROOT rm -f /etc/systemd/system/spikehog-dns.service /etc/systemd/system/spikehog-panel.service \
-    /etc/systemd/system/spikehog-update.path /etc/systemd/system/spikehog-update.service
+  for u in $UNIT_NAMES $UPDATE_UNITS; do $ROOT rm -f "${UNITS:?}/${u:?}"; done
   $ROOT systemctl daemon-reload
-  $ROOT rm -rf /opt/spikehog/bin /opt/spikehog/update
+  $ROOT rm -rf "${NATIVE_DIR:?}/bin" "${NATIVE_DIR:?}/update"
   [ "$1" = --purge ] || return 0
-  $ROOT rm -rf /etc/systemd/system/spikehog-dns.service.d /etc/systemd/system/spikehog-panel.service.d \
-    /etc/systemd/system/spikehog-update.service.d
+  for u in $UNIT_NAMES $UPDATE_UNITS; do $ROOT rm -rf "${UNITS:?}/${u:?}.d"; done
   if id "$SERVICE_USER" > /dev/null 2>&1; then
     $ROOT userdel "$SERVICE_USER" || warn "could not remove the service account $SERVICE_USER"
   fi
@@ -838,6 +922,24 @@ macos_installer() {
 
 # ---------- uninstall
 
+# uninstall_docker <compose file> <--purge or nothing>: the containers, with --purge the data volume too. The
+# compose file is renamed: installed_mode takes it for an install, and would refuse a native one.
+uninstall_docker() {
+  if docker_usable && find_compose; then
+    info "stopping spikehog"
+    # without -f, Compose reads the user's docker-compose.override.yml too
+    [ "$1" = docker-compose.yml ] || COMPOSE="$COMPOSE -f $1"
+    if [ "$2" = --purge ]; then down='down --volumes'; else down=down; fi
+    # down is split on purpose
+    # shellcheck disable=SC2086
+    (cd "$SPIKEHOG_DIR" && $COMPOSE $down) \
+      || die "could not remove the containers (check: docker ps); nothing else was changed"
+  else
+    warn "Docker or Docker Compose is not available: skipping the containers (and the data volume)"
+  fi
+  [ "$1" = "$REMOVED_COMPOSE" ] || $SUDO mv -f "$SPIKEHOG_DIR/$1" "$SPIKEHOG_DIR/$REMOVED_COMPOSE"
+}
+
 uninstall() {
   purge=${1:-}
   native=0
@@ -845,16 +947,11 @@ uninstall() {
     native=1
     uninstall_native "$purge"
   elif [ -f "$SPIKEHOG_DIR/docker-compose.yml" ]; then
-    if docker_usable && find_compose; then
-      info "stopping spikehog"
-      if [ "$purge" = --purge ]; then
-        (cd "$SPIKEHOG_DIR" && $COMPOSE down --volumes) || warn "could not remove the containers; check: docker ps"
-      else
-        (cd "$SPIKEHOG_DIR" && $COMPOSE down) || warn "could not stop the containers; check: docker ps"
-      fi
-    else
-      warn "Docker or Docker Compose is not available: skipping the containers (and the data volume)"
-    fi
+    uninstall_docker docker-compose.yml "$purge"
+  elif [ "$purge" = --purge ] && [ -f "$SPIKEHOG_DIR/$REMOVED_COMPOSE" ]; then
+    uninstall_docker "$REMOVED_COMPOSE" "$purge"
+  elif [ "$purge" != --purge ] || [ ! -f "$SPIKEHOG_DIR/config/config.yml" ]; then
+    die "spikehog is not installed in $SPIKEHOG_DIR; nothing was changed. For an install elsewhere: SPIKEHOG_DIR=<its directory> sh install.sh uninstall"
   fi
   if [ -f "$RESOLVED_DROPIN" ]; then
     info "turning the systemd-resolved stub listener back on"
@@ -866,7 +963,7 @@ uninstall() {
     $ROOT systemctl restart systemd-resolved
   fi
   if [ "$purge" = --purge ]; then
-    $SUDO rm -rf "$SPIKEHOG_DIR"
+    $SUDO rm -rf "${SPIKEHOG_DIR:?}"
     ok "removed $SPIKEHOG_DIR"
   elif [ "$native" = 1 ]; then
     ok "spikehog removed; config and data kept in $NATIVE_DIR (--purge removes them)"
@@ -893,10 +990,19 @@ if [ "${SPIKEHOG_INSTALL_SOURCED:-0}" != 1 ]; then
         check_ports
         get_archive
         ensure_user
-        install_native
+        prepare_native
         if [ "$NEED_RESOLVED" = 1 ]; then free_port53_from_resolved; fi
-        start_native
-        wait_native
+        stop_updater
+        if can_roll_back; then
+          replace_native
+          enable_native
+        else
+          install_native
+          enable_native
+          start_native
+          wait_native
+        fi
+        start_updater
       else
         check_docker
         detect_network
