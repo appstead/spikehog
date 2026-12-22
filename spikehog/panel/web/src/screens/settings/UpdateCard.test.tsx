@@ -113,4 +113,13 @@ describe('UpdateCard', () => {
 
     expect(await screen.findByText('Встановлено 0.4.0 — це остання версія.')).toBeTruthy();
   });
+
+  it('gives the installer command when nothing picked the update up', async () => {
+    fakeApi({ 'GET /api/update': ok(updateBody({ last: { state: 'failed', version: '0.4.0', reason: 'no_answer', at: '' } })) });
+    card();
+
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toContain('Служба оновлення на сервері не відповіла');
+    expect(alert.textContent).toContain(installer);
+  });
 });

@@ -30,6 +30,9 @@ const (
 	// updateStale: an update that says it is still running after this has died with its machine.
 	updateStale = 30 * time.Minute
 
+	// updateAnswerWithin: spikehog-update takes a request within seconds; one older than this was missed.
+	updateAnswerWithin = 3 * time.Minute
+
 	// updateRequestName is the file spikehog-update (update.sh) waits for in PanelDir: one version, X.Y.Z.
 	updateRequestName = "update-request"
 	updaterName       = "spikehog-update"
@@ -81,6 +84,22 @@ type updateChecker struct {
 	latest    string
 	checkedAt time.Time
 	failedAt  time.Time
+	// missed is the last request, once spikehog-update did not take it in time.
+	missed *UpdateResult
+}
+
+func (c *updateChecker) setMissed(r *UpdateResult) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	c.missed = r
+}
+
+func (c *updateChecker) missedRequest() *UpdateResult {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	return c.missed
 }
 
 func newUpdateChecker(url string) *updateChecker {
@@ -268,9 +287,53 @@ func (o *Ops) lastUpdate() *UpdateResult {
 }
 
 func (o *Ops) updateRequested() bool {
-	_, err := os.Lstat(filepath.Join(o.cfg.PanelDir(), updateRequestName))
+	_, err := os.Lstat(o.updateRequestPath())
 
 	return err == nil
+}
+
+func (o *Ops) updateRequestPath() string { return filepath.Join(o.cfg.PanelDir(), updateRequestName) }
+
+// withdrawUpdate takes back a request spikehog-update did not take in time, so it neither blocks the next one
+// nor installs something long after the user asked; it stays as a failed outcome until the next request.
+func (o *Ops) withdrawUpdate(now time.Time) {
+	fi, err := os.Lstat(o.updateRequestPath())
+	if err != nil || now.Sub(fi.ModTime()) < updateAnswerWithin {
+		return
+	}
+
+	// an updater at work on an earlier request comes to this one afterwards
+	if last := o.lastUpdate(); last != nil && last.running(now) {
+		return
+	}
+
+	version := ""
+	if raw, err := os.ReadFile(o.updateRequestPath()); err == nil {
+		if v := strings.TrimSpace(string(raw)); releaseVersion.MatchString(v) {
+			version = v
+		}
+	}
+
+	if err := os.Remove(o.updateRequestPath()); err != nil {
+		o.log.Error("Ops.withdrawUpdate: the unanswered request cannot be removed", "error", err)
+
+		return
+	}
+
+	o.log.Warn("Ops.withdrawUpdate: spikehog-update did not take the request; run the installer again")
+	o.updates.setMissed(&UpdateResult{
+		State: "failed", Version: version, From: o.release, Reason: "no_answer",
+		At: fi.ModTime().UTC().Format(time.RFC3339),
+	})
+}
+
+// updateOutcome is how the last update went: what spikehog-update wrote, unless it missed a later request.
+func (o *Ops) updateOutcome() *UpdateResult {
+	if missed := o.updates.missedRequest(); missed != nil {
+		return missed
+	}
+
+	return o.lastUpdate()
 }
 
 // UpdateInfo says which release runs, which is out, and how the last update went.
@@ -280,7 +343,11 @@ func (o *Ops) UpdateInfo(now time.Time) (UpdateInfo, error) {
 		return UpdateInfo{}, err
 	}
 
-	info := UpdateInfo{Current: o.release, CheckOff: prefs.UpdateCheckOff, Updater: o.hasUpdater(), Last: o.lastUpdate()}
+	o.withdrawUpdate(now)
+
+	info := UpdateInfo{
+		Current: o.release, CheckOff: prefs.UpdateCheckOff, Updater: o.hasUpdater(), Last: o.updateOutcome(),
+	}
 
 	latest, at := o.updates.snapshot()
 	if !at.IsZero() {
@@ -311,6 +378,8 @@ func (o *Ops) StartUpdate(v string, now time.Time) error {
 		return ErrBadUpdateVersion
 	}
 
+	o.withdrawUpdate(now)
+
 	if o.updateRequested() {
 		return ErrUpdatePending
 	}
@@ -319,10 +388,11 @@ func (o *Ops) StartUpdate(v string, now time.Time) error {
 		return ErrUpdatePending
 	}
 
-	request := filepath.Join(o.cfg.PanelDir(), updateRequestName)
-	if err := writeFileAtomic(request, []byte(v+"\n"), secretFileMode); err != nil {
+	if err := writeFileAtomic(o.updateRequestPath(), []byte(v+"\n"), secretFileMode); err != nil {
 		return err
 	}
+
+	o.updates.setMissed(nil)
 
 	o.log.Info("Ops.StartUpdate: update asked for", "from", o.release, "to", v)
 

@@ -21,22 +21,23 @@ import { showToast } from '../../ui/toast';
 // while an update runs the panel restarts with it, so the card asks again until it answers with the outcome
 const pendingPollMs = 3000;
 
-// update.sh's reasons for a failed update
+// update.sh's reasons for a failed update; no_answer is the panel's own: nothing picked the request up
 const failures: Readonly<Record<string, Key>> = {
   download: 'update.download',
   bad_archive: 'update.badArchive',
   rollback_failed: 'update.rollbackFailed',
+  no_answer: 'update.noAnswer',
 };
 
 /** What went wrong with the last update, in words; null when there is nothing to say. */
-function outcomeText(last: UpdateResult): string | null {
+function outcomeText(last: UpdateResult, command: string): string | null {
   switch (last.state) {
     case 'rolled_back':
       return t('update.rolledBack', { version: last.version, from: last.from === null ? '' : ` (${last.from})` });
     case 'failed': {
       const key = failures[last.reason ?? ''];
 
-      return t(key ?? 'update.failed', { version: last.version });
+      return t(key ?? 'update.failed', { version: last.version, command });
     }
     case 'downloading':
     case 'installing':
@@ -141,7 +142,7 @@ type UpdateBodyProps = {
 
 function UpdateBody({ info, busy, command, onUpdate, onCheck }: UpdateBodyProps) {
   const { latest, last } = info;
-  const outcome = last !== null && last.version === latest && !info.pending ? outcomeText(last) : null;
+  const outcome = last !== null && last.version === latest && !info.pending ? outcomeText(last, command) : null;
 
   let state: string;
   if (info.pending) {
