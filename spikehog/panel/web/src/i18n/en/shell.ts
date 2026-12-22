@@ -20,8 +20,8 @@ export const shell: Readonly<Record<keyof typeof uk, Message>> = {
   'shell.standbyBanner':
     'This spikehog is managed from the primary ({address}): change rules, devices and DNS settings there. Here you can only pause protection and set up notifications, DHCP and access to the panel.',
 
-  'pause.minutes': { one: '{count} minute', other: '{count} minutes' },
-  'pause.hours': { one: '{count} hour', other: '{count} hours' },
+  'duration.minutes': { one: '{count} minute', other: '{count} minutes' },
+  'duration.hours': { one: '{count} hour', other: '{count} hours' },
   'pause.item': 'For {span}',
   'pause.done': 'Protection is paused for {span}. It comes back on by itself.',
   'pause.checking': 'Checking protection…',
@@ -122,6 +122,18 @@ export const shell: Readonly<Record<keyof typeof uk, Message>> = {
   'address.copied': 'Address copied',
   'address.selected': 'The address is selected: copy it with Ctrl+C or ⌘C.',
   'standby.nodeSuffix': ' · this server only, {node}',
+
+  'format.thousands': '{n}k',
+  'format.millions': '{n}M',
+  'format.yesterdayAt': 'yesterday {time}',
+  'format.justNow': 'just now',
+  'format.minutesAgo': '{n} min ago',
+  'format.hoursAgo': '{n} h ago',
+  'format.yesterday': 'yesterday',
+  'format.bytes': 'B',
+  'format.kilobytes': 'KB',
+  'format.megabytes': 'MB',
+  'format.gigabytes': 'GB',
 
   'language.title': 'Language',
   'language.choose': 'Interface language',

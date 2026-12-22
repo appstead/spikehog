@@ -20,8 +20,8 @@ export const shell = {
   'shell.standbyBanner':
     'Налаштування керуються з основного spikehog ({address}): правила, пристрої й налаштування DNS змінюйте там. Тут — лише пауза, сповіщення, DHCP і доступ до панелі.',
 
-  'pause.minutes': { one: '{count} хвилину', few: '{count} хвилини', many: '{count} хвилин', other: '{count} хвилини' },
-  'pause.hours': { one: '{count} годину', few: '{count} години', many: '{count} годин', other: '{count} години' },
+  'duration.minutes': { one: '{count} хвилину', few: '{count} хвилини', many: '{count} хвилин', other: '{count} хвилини' },
+  'duration.hours': { one: '{count} годину', few: '{count} години', many: '{count} годин', other: '{count} години' },
   'pause.item': 'На {span}',
   'pause.done': 'Захист на паузі на {span}. Він увімкнеться сам.',
   'pause.checking': 'Перевіряємо захист…',
@@ -135,6 +135,18 @@ export const shell = {
   'address.copied': 'Адресу скопійовано',
   'address.selected': 'Адресу виділено — скопіюйте її: Ctrl+C або ⌘C.',
   'standby.nodeSuffix': ' · лише цей сервер, {node}',
+
+  'format.thousands': '{n} тис.',
+  'format.millions': '{n} млн',
+  'format.yesterdayAt': 'вчора {time}',
+  'format.justNow': 'щойно',
+  'format.minutesAgo': '{n} хв тому',
+  'format.hoursAgo': '{n} год тому',
+  'format.yesterday': 'вчора',
+  'format.bytes': 'Б',
+  'format.kilobytes': 'КБ',
+  'format.megabytes': 'МБ',
+  'format.gigabytes': 'ГБ',
 
   'language.title': 'Мова',
   'language.choose': 'Мова інтерфейсу',

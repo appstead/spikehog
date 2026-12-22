@@ -1,4 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
+
+import { setLang } from '../i18n';
 
 import { ago, clockTime, compact, durationWords, eventTime, fileSize, percent } from './format';
 
@@ -74,5 +76,26 @@ describe('format', () => {
     it('gives the whole local date and time', () => {
       expect(space(eventTime(new Date(2026, 11, 17, 23, 50, 12).getTime(), now).full)).toBe('17 груд. 2026 р., 23:50:12');
     });
+  });
+});
+
+describe('format in English', () => {
+  afterEach(() => {
+    setLang('uk');
+  });
+
+  it('writes numbers, sizes, days and times the English way', () => {
+    setLang('en');
+    const now = new Date(2026, 11, 21, 21, 40).getTime();
+
+    expect(compact(1300)).toBe('1.3k');
+    expect(compact(2_400_000)).toBe('2.4M');
+    expect(percent(137, 1000)).toBe('14%');
+    expect(fileSize(1.25 * 1024 ** 3)).toBe('1.3 GB');
+    expect(clockTime(new Date(2026, 11, 22, 7, 0).getTime(), now)).toBe('Tue 07:00');
+    expect(ago(now - 5 * 60_000, now)).toBe('5 min ago');
+    expect(eventTime(new Date(2026, 11, 20, 23, 50).getTime(), now).short).toBe('yesterday 23:50');
+    expect(durationWords(60)).toBe('1 minute');
+    expect(durationWords(6 * 3600)).toBe('6 hours');
   });
 });

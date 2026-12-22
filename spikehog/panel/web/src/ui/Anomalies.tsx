@@ -4,7 +4,7 @@ import { useState } from 'preact/hooks';
 import { dismissAnomaly, unmuteAnomalies } from '../api/anomalies';
 import type { Anomaly, Anomalies } from '../api/anomalies';
 import { ago, num } from '../lib/format';
-import { plural } from '../lib/plural';
+import { t } from '../i18n';
 import { navigate } from '../lib/router';
 import { errorText } from './errors';
 import { showToast } from './toast';
@@ -12,11 +12,11 @@ import { showToast } from './toast';
 export function anomalyTitle(a: Anomaly): string {
   switch (a.kind) {
     case 'dga':
-      return 'Шукає сайти, яких не існує';
+      return t('anomaly.dga');
     case 'tunnel':
-      return 'Схоже на передавання даних через DNS';
+      return t('anomaly.tunnel');
     case 'flood':
-      return 'Незвично багато запитів';
+      return t('anomaly.flood');
   }
 }
 
@@ -24,11 +24,11 @@ export function anomalyTitle(a: Anomaly): string {
 export function anomalyText(a: Anomaly): string {
   switch (a.kind) {
     case 'dga':
-      return `${num(a.count)} ${plural(a.count, 'неіснуючий сайт', 'неіснуючі сайти', 'неіснуючих сайтів')} за 10 хвилин. Так поводиться шкідлива програма, що шукає свій сервер. Буває й після збою мережі чи в зламаного застосунку.`;
+      return t('anomaly.dgaText', { count: a.count, n: num(a.count) });
     case 'tunnel':
-      return `${num(a.count)} довгих випадкових імен до ${a.domain ?? 'одного сайту'} за 10 хвилин. Так через DNS можуть виносити дані; так само працюють деякі антивіруси й VPN.`;
+      return t('anomaly.tunnelText', { n: num(a.count), domain: a.domain ?? t('anomaly.oneSite') });
     case 'flood':
-      return `${num(a.count)} запитів за 10 хвилин, а зазвичай близько ${num(a.baseline ?? 0)}. Буває під час великого оновлення, але й при зараженні.`;
+      return t('anomaly.floodText', { n: num(a.count), usual: num(a.baseline ?? 0) });
   }
 }
 
@@ -80,24 +80,24 @@ export function AnomalyList({ data, onChanged, showDevice }: ListProps) {
                     navigate('journal', { client: a.ip });
                   }}
                 >
-                  Журнал пристрою
+                  {t('anomaly.journal')}
                   <ChevronRight size={16} aria-hidden="true" />
                 </button>
                 <button
                   type="button"
                   class="button button-secondary button-small"
                   disabled={busy}
-                  onClick={() => void run(() => dismissAnomaly(a.id, false), 'Приховано.')}
+                  onClick={() => void run(() => dismissAnomaly(a.id, false), t('anomaly.hidden'))}
                 >
-                  Приховати
+                  {t('anomaly.hide')}
                 </button>
                 <button
                   type="button"
                   class="button button-secondary button-small"
                   disabled={busy}
-                  onClick={() => void run(() => dismissAnomaly(a.id, true), 'Більше не показуватимемо таке для цього пристрою.')}
+                  onClick={() => void run(() => dismissAnomaly(a.id, true), t('anomaly.muted'))}
                 >
-                  Це нормально
+                  {t('anomaly.normal')}
                 </button>
               </div>
             </div>
@@ -106,9 +106,9 @@ export function AnomalyList({ data, onChanged, showDevice }: ListProps) {
       </ul>
       {showDevice && data.muted > 0 && (
         <p class="muted">
-          {`Приглушено: ${num(data.muted)}. `}
-          <button type="button" class="link-button" disabled={busy} onClick={() => void run(unmuteAnomalies, 'Знову показуватимемо все.')}>
-            Показувати знову
+          {t('anomaly.mutedCount', { n: num(data.muted) })}
+          <button type="button" class="link-button" disabled={busy} onClick={() => void run(unmuteAnomalies, t('anomaly.unmuted'))}>
+            {t('anomaly.unmute')}
           </button>
         </p>
       )}

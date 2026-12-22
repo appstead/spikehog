@@ -1,6 +1,7 @@
 import { Server } from 'lucide-preact';
 
 import type { StandbyInfo } from '../../api/standby';
+import { t } from '../../i18n';
 import { ago } from '../../lib/format';
 import { Badge } from '../../ui/Badge';
 
@@ -15,8 +16,8 @@ export function StandbysCard({ standbys }: { readonly standbys: readonly Standby
     <section class="card panel-card" aria-labelledby="standbys-title">
       <div class="card-head">
         <div>
-          <h2 id="standbys-title">{standbys.length === 1 ? 'Резервний сервер' : 'Резервні сервери'}</h2>
-          <p>Відповідають на DNS, коли цей spikehog вимкнено, і копіюють його правила кожні 5 хвилин.</p>
+          <h2 id="standbys-title">{standbys.length === 1 ? t('standbys.one') : t('standbys.many')}</h2>
+          <p>{t('standbys.text')}</p>
         </div>
       </div>
       <ul class="mini-list">
@@ -29,7 +30,7 @@ export function StandbysCard({ standbys }: { readonly standbys: readonly Standby
               <strong>{s.name === '' ? s.address : `${s.name} · ${s.address}`}</strong>
               <span class="muted">{standbyText(s, now)}</span>
             </span>
-            <Badge tone={s.dns ? 'allowed' : 'blocked'}>{s.dns ? 'DNS відповідає' : 'DNS не відповідає'}</Badge>
+            <Badge tone={s.dns ? 'allowed' : 'blocked'}>{s.dns ? t('standbys.dnsOk') : t('standbys.dnsDown')}</Badge>
           </li>
         ))}
       </ul>
@@ -39,11 +40,11 @@ export function StandbysCard({ standbys }: { readonly standbys: readonly Standby
 
 function standbyText(s: StandbyInfo, now: number): string {
   if (s.versionMismatch) {
-    return 'Різні версії spikehog — оновіть обидва, інакше він не копіює зміни.';
+    return t('standbys.mismatch');
   }
 
-  const synced = `Синхронізовано ${ago(s.lastSync, now)}`;
-  const release = s.release === '' ? '' : ` · версія ${s.release}`;
+  const when = { ago: ago(s.lastSync, now) };
+  const release = s.release === '' ? '' : t('standbys.release', { release: s.release });
 
-  return now - s.lastSync > staleMs ? `${synced} — давно не звертався, перевірте його${release}` : `${synced}${release}`;
+  return (now - s.lastSync > staleMs ? t('standbys.stale', when) : t('standbys.synced', when)) + release;
 }

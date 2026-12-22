@@ -13,7 +13,7 @@ const choices: readonly number[] = [5, 30, 60, 8 * 60];
 
 /** A pause's length as the menu says it: "5 minutes", "1 hour". */
 const span = (minutes: number): string =>
-  minutes % 60 === 0 ? t('pause.hours', { count: minutes / 60 }) : t('pause.minutes', { count: minutes });
+  minutes % 60 === 0 ? t('duration.hours', { count: minutes / 60 }) : t('duration.minutes', { count: minutes });
 
 /** The page header's status pill and pause menu; the sidebar card shows the same status. */
 export function PauseMenu() {
