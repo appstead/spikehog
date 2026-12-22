@@ -8,7 +8,7 @@ import { rememberLang } from '../lib/language';
 import { passwordProblem, passwordStrength, strengthLabel } from '../lib/password';
 import { t, tRich } from '../i18n';
 import { useCommands } from '../lib/platform';
-import { clock } from '../lib/plural';
+import { clock } from '../lib/clock';
 import type { PasswordProblem } from '../lib/password';
 import { Alert } from '../ui/Alert';
 import { errorText } from '../ui/errors';

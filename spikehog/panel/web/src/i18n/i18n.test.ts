@@ -49,6 +49,20 @@ describe('t', () => {
     expect(document.documentElement.lang).toBe('en');
   });
 
+  it.each([
+    [1, 'спроба'],
+    [2, 'спроби'],
+    [4, 'спроби'],
+    [5, 'спроб'],
+    [11, 'спроб'],
+    [12, 'спроб'],
+    [21, 'спроба'],
+    [22, 'спроби'],
+    [0, 'спроб'],
+  ])('picks the Ukrainian form for %i: %s', (n, want) => {
+    expect(t('login.attemptsLeft', { count: n })).toBe(`Ще ${String(n)} ${want} — потім вхід заблокується на 1 хвилину.`);
+  });
+
   it('puts elements where the text says', () => {
     expect(tRich('setup.codeHint', { command: 'CMD' })).toEqual(['Його показав інсталятор. Загубили — виконайте на сервері: ', 'CMD', '']);
   });

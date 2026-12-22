@@ -6,7 +6,7 @@ import { loginWithPasskey } from '../api/passkeys';
 import { login } from '../api/session';
 import { useCommands } from '../lib/platform';
 import { isCancelled, passkeyBlock } from '../lib/webauthn';
-import { clock } from '../lib/plural';
+import { clock } from '../lib/clock';
 import { t, tRich } from '../i18n';
 import { Alert } from '../ui/Alert';
 import { errorText } from '../ui/errors';

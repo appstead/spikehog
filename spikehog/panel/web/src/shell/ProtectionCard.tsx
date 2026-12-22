@@ -3,7 +3,7 @@ import { useEffect, useState } from 'preact/hooks';
 
 import { ApiError } from '../api/client';
 import { pause, resume } from '../api/status';
-import { clock } from '../lib/plural';
+import { clock } from '../lib/clock';
 import { t } from '../i18n';
 import { errorText } from '../ui/errors';
 import { showToast } from '../ui/toast';

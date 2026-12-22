@@ -5,8 +5,8 @@ import { useEffect, useState } from 'preact/hooks';
 import { getDevices } from '../../api/devices';
 import { checkBrowser, getCheck, getSystem } from '../../api/system';
 import { newProbeToken, sendProbe } from '../../lib/browserProbe';
+import { t } from '../../i18n';
 import { num } from '../../lib/format';
-import { plural } from '../../lib/plural';
 import { useLoad } from '../../lib/useLoad';
 import { AddressBox } from '../../ui/AddressBox';
 import { Alert } from '../../ui/Alert';
@@ -15,7 +15,7 @@ import { errorText } from '../../ui/errors';
 import { LoadError, Skeleton } from '../../ui/Page';
 import { Segmented } from '../../ui/Segmented';
 import { Wizard } from '../../ui/Wizard';
-import { deviceSteps, routerNames, routers, routerSteps, systemNames, systems } from './guides';
+import { deviceSteps, routerName, routers, routerSteps, systemNames, systems } from './guides';
 import type { DeviceSystem, Router } from './guides';
 
 /** The check step asks this often while the user reconfigures the router. */
@@ -54,16 +54,15 @@ export function Welcome({ onDone }: WelcomeProps) {
       address =
         system.data.dnsAddress === null ? (
           <Alert tone="info">
-            Не вдалося визначити адресу spikehog. Це IP-адреса пристрою, на якому він працює, — та сама, що в адресному
-            рядку перед «:8080».
+            {t('welcome.noAddress')}
           </Alert>
         ) : (
-          <AddressBox label="Основний DNS-сервер" address={system.data.dnsAddress} />
+          <AddressBox label={t('welcome.primaryDns')} address={system.data.dnsAddress} />
         );
       break;
   }
 
-  const ip = system.kind === 'ok' && system.data.dnsAddress !== null ? system.data.dnsAddress : 'адресу spikehog';
+  const ip = system.kind === 'ok' && system.data.dnsAddress !== null ? system.data.dnsAddress : t('welcome.ipFallback');
 
   return (
     <Wizard step={1}>
@@ -78,11 +77,11 @@ export function Welcome({ onDone }: WelcomeProps) {
           {step === 'router' ? (
             <>
               <button type="button" class="button button-ghost" onClick={onDone}>
-                Пропустити
+                {t('welcome.skip')}
               </button>
               <span class="wizard-actions-end">
                 <button type="button" class="button button-secondary" onClick={() => { setStep('device'); }}>
-                  Налаштую лише цей пристрій
+                  {t('welcome.thisDevice')}
                 </button>
                 <NextButton onClick={() => { setStep('check'); }} />
               </span>
@@ -91,7 +90,7 @@ export function Welcome({ onDone }: WelcomeProps) {
             <>
               <button type="button" class="button button-ghost" onClick={() => { setStep('router'); }}>
                 <Undo2 size={16} aria-hidden="true" />
-                До роутера
+                {t('welcome.toRouter')}
               </button>
               <NextButton onClick={() => { setStep('check'); }} />
             </>
@@ -112,7 +111,7 @@ export function Welcome({ onDone }: WelcomeProps) {
 function NextButton({ onClick }: { readonly onClick: () => void }) {
   return (
     <button type="button" class="button button-primary" onClick={onClick}>
-      Готово, перевірити
+      {t('welcome.done')}
       <ChevronRight size={16} aria-hidden="true" />
     </button>
   );
@@ -139,19 +138,18 @@ function RouterStep({ address, ip }: { readonly address: ComponentChildren; read
   return (
     <>
       <div class="wizard-heading">
-        <h1>Вкажіть spikehog як DNS у роутері</h1>
+        <h1>{t('welcome.routerTitle')}</h1>
         <p>
-          Так захист увімкнеться для всіх пристроїв у мережі одразу — телефонів, телевізорів, приставок. Нічого не треба
-          встановлювати на них окремо.
+          {t('welcome.routerText')}
         </p>
       </div>
       {address}
       <div class="guide-picker">
-        <span class="guide-picker-label">Ваш роутер:</span>
+        <span class="guide-picker-label">{t('welcome.yourRouter')}:</span>
         <Segmented
-          label="Ваш роутер"
+          label={t('welcome.yourRouter')}
           value={router}
-          options={routers.map((r) => ({ value: r, label: routerNames[r] }))}
+          options={routers.map((r) => ({ value: r, label: routerName(r) }))}
           onChange={setRouter}
         />
       </div>
@@ -159,8 +157,7 @@ function RouterStep({ address, ip }: { readonly address: ComponentChildren; read
       <div class="warning-note">
         <ShieldAlert size={16} aria-hidden="true" />
         <p>
-          Не вказуйте як додатковий DNS інший сервер (наприклад 8.8.8.8) — частина запитів піде повз spikehog, і реклама
-          повернеться.
+          {t('welcome.noSecondary')}
         </p>
       </div>
     </>
@@ -173,17 +170,16 @@ function DeviceStep({ address, ip }: { readonly address: ComponentChildren; read
   return (
     <>
       <div class="wizard-heading">
-        <h1>Вкажіть spikehog як DNS на цьому пристрої</h1>
+        <h1>{t('welcome.deviceTitle')}</h1>
         <p>
-          Підійде, якщо налаштування роутера недоступні. Захищено буде лише цей пристрій — інші налаштуйте так само або
-          пізніше через роутер.
+          {t('welcome.deviceText')}
         </p>
       </div>
       {address}
       <div class="guide-picker">
-        <span class="guide-picker-label">Ваш пристрій:</span>
+        <span class="guide-picker-label">{t('welcome.yourDevice')}:</span>
         <Segmented
-          label="Ваш пристрій"
+          label={t('welcome.yourDevice')}
           value={system}
           options={systems.map((s) => ({ value: s, label: systemNames[s] }))}
           onChange={setSystem}
@@ -209,7 +205,7 @@ function CheckRow({ state, title, detail }: CheckRowProps) {
         <Icon
           size={16}
           class={state === 'wait' ? 'spin' : undefined}
-          aria-label={state === 'ok' ? 'готово' : state === 'fail' ? 'проблема' : 'чекаємо'}
+          aria-label={state === 'ok' ? t('welcome.ok') : state === 'fail' ? t('welcome.fail') : t('welcome.wait')}
         />
       </span>
       <div>
@@ -268,19 +264,19 @@ function BrowserRow() {
   const state = useBrowserProbe();
   switch (state) {
     case 'wait':
-      return <CheckRow state="wait" title="Перевіряємо цей браузер…" detail="чи не має він власного DNS" />;
+      return <CheckRow state="wait" title={t('welcome.browserChecking')} detail={t('welcome.browserCheckingText')} />;
     case 'ok':
-      return <CheckRow state="ok" title="Браузер користується spikehog" detail="власного DNS у нього немає" />;
+      return <CheckRow state="ok" title={t('welcome.browserOk')} detail={t('welcome.browserOkText')} />;
     case 'bypass':
       return (
         <CheckRow
           state="fail"
-          title="Цей браузер обходить spikehog"
-          detail="У нього ввімкнено власний DNS: «DNS через HTTPS» у налаштуваннях браузера або приватний ретранслятор iCloud. Вимкніть його, щоб реклама й загрози блокувались і тут."
+          title={t('welcome.browserBypass')}
+          detail={t('welcome.browserBypassText')}
         />
       );
     case 'unknown':
-      return <CheckRow state="fail" title="Не вдалося перевірити браузер" detail="Журнал запитів зараз недоступний." />;
+      return <CheckRow state="fail" title={t('welcome.browserUnknown')} detail={t('welcome.browserUnknownText')} />;
   }
 }
 
@@ -302,21 +298,21 @@ function CheckStep({ onBack, onDone }: { readonly onBack: () => void; readonly o
         <ul class="check-list">
           <CheckRow
             state={dns.ok ? 'ok' : 'fail'}
-            title={dns.ok ? 'spikehog відповідає на DNS-запити' : 'spikehog не відповідає на DNS-запити'}
-            detail={dns.ok ? `за ${String(dns.ms)} мс` : 'Перевірте, що контейнер spikehog запущено.'}
+            title={dns.ok ? t('welcome.dnsOk') : t('welcome.dnsDown')}
+            detail={dns.ok ? t('welcome.dnsMs', { ms: dns.ms }) : t('welcome.dnsDownText')}
           />
           <CheckRow
             state={lists.ok ? 'ok' : 'wait'}
-            title={lists.ok ? 'Списки блокування завантажено' : 'Завантажуємо списки блокування…'}
-            detail={lists.ok ? `${num(lists.entries)} ${plural(lists.entries, 'домен', 'домени', 'доменів')}` : 'Перший раз це до кількох хвилин.'}
+            title={lists.ok ? t('welcome.listsOk') : t('welcome.listsWait')}
+            detail={lists.ok ? t('welcome.domains', { count: lists.entries, n: num(lists.entries) }) : t('welcome.listsWaitText')}
           />
           <CheckRow
             state={thisDevice.seen ? 'ok' : 'wait'}
-            title={thisDevice.seen ? 'Цей пристрій захищено' : 'Чекаємо на цей пристрій…'}
+            title={thisDevice.seen ? t('welcome.deviceOk') : t('welcome.deviceWait')}
             detail={
               thisDevice.seen
-                ? `його запити (${thisDevice.ip}) ідуть через spikehog`
-                : `від ${thisDevice.ip} ще не було запитів — перепідключіться до Wi-Fi`
+                ? t('welcome.deviceOkText', { ip: thisDevice.ip })
+                : t('welcome.deviceWaitText', { ip: thisDevice.ip })
             }
           />
           {/* before the device uses spikehog at all, its browser cannot either */}
@@ -324,8 +320,8 @@ function CheckStep({ onBack, onDone }: { readonly onBack: () => void; readonly o
           {devices.kind === 'ok' && (
             <CheckRow
               state="wait"
-              title="Чекаємо на інші пристрої…"
-              detail={`${String(devices.data.counts.online)} з ${String(devices.data.counts.all)} уже підключились`}
+              title={t('welcome.othersWait')}
+              detail={t('welcome.othersText', { online: devices.data.counts.online, all: devices.data.counts.all })}
             />
           )}
         </ul>
@@ -339,12 +335,12 @@ function CheckStep({ onBack, onDone }: { readonly onBack: () => void; readonly o
   return (
     <div class="card wizard-card">
       <div class="wizard-heading">
-        <h1>Перевіряємо захист</h1>
-        <p>Зазвичай це займає до хвилини. Можна не чекати — пристрої з’являтимуться в панелі самі.</p>
+        <h1>{t('welcome.checkTitle')}</h1>
+        <p>{t('welcome.checkText')}</p>
       </div>
       {rows}
       {online.length > 0 && (
-        <ul class="device-chips" aria-label="Підключені пристрої">
+        <ul class="device-chips" aria-label={t('welcome.connected')}>
           {online.map((d) => (
             <li key={d.id} class="device-chip">
               <DeviceIcon kind={d.kind} size={14} />
@@ -354,15 +350,15 @@ function CheckStep({ onBack, onDone }: { readonly onBack: () => void; readonly o
         </ul>
       )}
       <Alert tone="info">
-        Пристрій не з’являється? Перепідключіть його до Wi-Fi або перезавантажте — він міг запам’ятати старий DNS.
+        {t('welcome.missing')}
       </Alert>
       <div class="wizard-actions">
         <button type="button" class="button button-ghost" onClick={onBack}>
           <Undo2 size={16} aria-hidden="true" />
-          Назад
+          {t('welcome.back')}
         </button>
         <button type="button" class="button button-primary" onClick={onDone}>
-          Перейти до огляду
+          {t('welcome.toOverview')}
           <ChevronRight size={16} aria-hidden="true" />
         </button>
       </div>
