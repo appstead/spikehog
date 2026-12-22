@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"fmt"
 	"net/http"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -291,5 +292,34 @@ func BenchmarkWeeklyReport(b *testing.B) {
 		if err != nil || r.Queries < rows {
 			b.Fatalf("%+v %v", r, err)
 		}
+	}
+}
+
+func TestAReportThatCannotBeBuiltIsTriedAgain(t *testing.T) {
+	h := loggedIn(t)
+	res, _ := h.do(http.MethodPut, "/api/notifications", `{"ntfy":{"url":"`+testNtfyURL+`"},"report":{"weekday":1,"hour":9}}`)
+	expectStatus(t, res, http.StatusOK)
+	c := newChannelServer(t)
+	h.ops.notify.sender.client = c.client()
+
+	at := time.Date(2026, 12, 21, 9, 0, 0, 0, time.Local)
+
+	// the log is there and is no database: reading it fails
+	if err := os.WriteFile(h.cfg.QueryLogPath(), []byte(strings.Repeat("not a database ", 100)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h.ops.reportRound(t.Context(), at)
+	if n := len(c.messages()); n != 0 {
+		t.Fatalf("%d messages without a report", n)
+	}
+
+	if err := os.Remove(h.cfg.QueryLogPath()); err != nil {
+		t.Fatal(err)
+	}
+	h.ops.reportRound(t.Context(), at.Add(time.Minute))
+	h.ops.reportRound(t.Context(), at.Add(2*time.Minute))
+
+	if n := len(c.messages()); n != 1 {
+		t.Fatalf("%d messages, want the report once it could be built", n)
 	}
 }

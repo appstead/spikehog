@@ -292,14 +292,7 @@ func (o *Ops) reportRound(ctx context.Context, now time.Time) {
 		return
 	}
 
-	// claimed before it is sent: a channel that fails is not tried again every minute of the hour
-	claimed, err := o.reportState.claim(slot, now)
-	if err != nil {
-		o.log.Error("Ops.reportRound: cannot record the report", "error", err)
-
-		return
-	}
-	if !claimed {
+	if last, err := o.reportState.lastSent(); err == nil && !last.Before(slot) {
 		return
 	}
 
@@ -312,8 +305,19 @@ func (o *Ops) reportRound(ctx context.Context, now time.Time) {
 		return
 	}
 
+	// claimed before it is sent: a channel that fails is not tried again every minute of the hour
+	claimed, err := o.reportState.claim(slot, now)
+	if err != nil {
+		o.log.Error("Ops.reportRound: cannot record the report", "error", err)
+
+		return
+	}
+	if !claimed {
+		return
+	}
+
 	sent := o.notify.notify(ctx, eventReport, reportText(r, now.Location(), o.lang()))
-	o.log.Info("Ops.reportRound: weekly report", "sent", sent, "queries", r.Queries, "partial", r.Partial,
+	o.log.Info("Ops.reportRound: weekly report", "sent", sent == deliverySent, "queries", r.Queries, "partial", r.Partial,
 		"took", time.Since(began).Round(time.Millisecond))
 }
 
