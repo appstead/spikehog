@@ -6,7 +6,8 @@ import { loginWithPasskey } from '../api/passkeys';
 import { login } from '../api/session';
 import { useCommands } from '../lib/platform';
 import { isCancelled, passkeyBlock } from '../lib/webauthn';
-import { clock, plural } from '../lib/plural';
+import { clock } from '../lib/plural';
+import { t, tRich } from '../i18n';
 import { Alert } from '../ui/Alert';
 import { errorText } from '../ui/errors';
 import { LogoMark } from '../ui/Logo';
@@ -98,15 +99,15 @@ export function Login({ onLoggedIn, notice }: LoginProps) {
       <form class="card auth-card" onSubmit={(e) => void submit(e)} noValidate>
         <LogoMark size={56} />
         <div class="auth-heading">
-          <h1>Вхід до spikehog</h1>
-          <p>Захист домашньої мережі від реклами, трекерів і фішингу</p>
+          <h1>{t('login.title')}</h1>
+          <p>{t('login.tagline')}</p>
         </div>
 
         {notice !== undefined && <Alert tone="info">{notice}</Alert>}
 
         <PasswordField
           id="password"
-          label="Пароль"
+          label={t('auth.password')}
           value={password}
           onInput={setPassword}
           autoComplete="current-password"
@@ -118,15 +119,13 @@ export function Login({ onLoggedIn, notice }: LoginProps) {
 
         {problem.kind === 'wrong' && (
           <Alert tone="error" id="login-problem">
-            Неправильний пароль.{' '}
-            {problem.attemptsLeft > 0
-              ? `Ще ${String(problem.attemptsLeft)} ${plural(problem.attemptsLeft, 'спроба', 'спроби', 'спроб')} — потім вхід заблокується на 1 хвилину.`
-              : 'Вхід заблоковано на 1 хвилину.'}
+            {t('login.wrong')}{' '}
+            {problem.attemptsLeft > 0 ? t('login.attemptsLeft', { count: problem.attemptsLeft }) : t('login.lockedMinute')}
           </Alert>
         )}
         {problem.kind === 'locked' && lockedFor > 0 && (
           <Alert tone="error" id="login-problem">
-            Забагато неправильних спроб. Спробуйте через {clock(lockedFor)}.
+            {t('auth.tooMany', { time: clock(lockedFor) })}
           </Alert>
         )}
         {problem.kind === 'failed' && (
@@ -136,7 +135,7 @@ export function Login({ onLoggedIn, notice }: LoginProps) {
         )}
 
         <button class="button button-primary button-block" type="submit" disabled={busy || lockedFor > 0}>
-          {busy ? 'Входимо…' : 'Увійти'}
+          {busy ? t('login.busy') : t('login.submit')}
           <ChevronRight size={16} aria-hidden="true" />
         </button>
 
@@ -148,13 +147,12 @@ export function Login({ onLoggedIn, notice }: LoginProps) {
             onClick={() => void withPasskey()}
           >
             <Fingerprint size={16} aria-hidden="true" />
-            Увійти з passkey
+            {t('login.passkey')}
           </button>
         )}
 
         <Alert tone="info">
-          Пароль задається під час першого входу. Забули — виконайте на сервері в теці spikehog:{' '}
-          <code>{commands.resetPassword}</code>
+          {tRich('login.forgot', { command: <code>{commands.resetPassword}</code> })}
         </Alert>
       </form>
       <p class="page-footnote">spikehog</p>

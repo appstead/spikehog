@@ -131,7 +131,7 @@ spikehog/
 | Coverage checker | none |
 | Versioning | SemVer git tags `spikehog-vX.Y.Z` (the image workflow publishes `X.Y.Z`, `X.Y`, `latest`) |
 | Reports and plans | `spikehog/docs/audits/` · `spikehog/docs/plans/` |
-| Human language | English for code, comments, logs, commits and PRs; UI text in Ukrainian (no i18n yet) |
+| Human language | English for code, comments, logs, commits and PRs; UI text in Ukrainian and English, through `spikehog/panel/web/src/i18n` (`uk` holds the keys) |
 
 ## Rules
 

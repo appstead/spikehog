@@ -270,3 +270,20 @@ func TestDevicesImport(t *testing.T) {
 		t.Fatalf("a refused import changes nothing: %+v", got)
 	}
 }
+
+func TestARestoredLanguageMustBeOneThePanelSpeaks(t *testing.T) {
+	h := loggedIn(t)
+	if err := h.ops.prefs.Set(Preferences{Language: LangEN}); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, c := range []struct{ restored, want string }{{"xx", LangEN}, {LangUK, LangUK}} {
+		if err := h.ops.restorePreferences(&Preferences{Language: c.restored}); err != nil {
+			t.Fatal(err)
+		}
+
+		if prefs, _ := h.ops.prefs.Get(); prefs.Language != c.want {
+			t.Fatalf("restored %q: language %q, want %q", c.restored, prefs.Language, c.want)
+		}
+	}
+}

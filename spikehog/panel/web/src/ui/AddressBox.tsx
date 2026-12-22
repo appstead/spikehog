@@ -1,5 +1,7 @@
 import { useRef } from 'preact/hooks';
 
+import { t } from '../i18n';
+
 import { copyText, selectText } from '../lib/clipboard';
 import { showToast } from './toast';
 
@@ -15,14 +17,14 @@ export function AddressBox({ label, address, size = 'large' }: AddressBoxProps) 
 
   const copy = async () => {
     if (await copyText(address)) {
-      showToast({ tone: 'success', text: 'Адресу скопійовано' });
+      showToast({ tone: 'success', text: t('address.copied') });
 
       return;
     }
     if (value.current !== null) {
       selectText(value.current);
     }
-    showToast({ tone: 'info', text: 'Адресу виділено — скопіюйте її: Ctrl+C або ⌘C.' });
+    showToast({ tone: 'info', text: t('address.selected') });
   };
 
   return (
@@ -34,7 +36,7 @@ export function AddressBox({ label, address, size = 'large' }: AddressBoxProps) 
         </code>
       </div>
       <button type="button" class="button button-secondary button-small" onClick={() => void copy()}>
-        Копіювати
+        {t('common.copy')}
       </button>
     </div>
   );

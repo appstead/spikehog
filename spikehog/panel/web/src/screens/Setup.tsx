@@ -4,7 +4,9 @@ import { useState } from 'preact/hooks';
 import { ApiError, optionalNumber } from '../api/client';
 import { setup } from '../api/session';
 import type { Session } from '../api/session';
+import { rememberLang } from '../lib/language';
 import { passwordProblem, passwordStrength, strengthLabel } from '../lib/password';
+import { t, tRich } from '../i18n';
 import { useCommands } from '../lib/platform';
 import { clock } from '../lib/plural';
 import type { PasswordProblem } from '../lib/password';
@@ -26,15 +28,13 @@ export type SetupProps = {
 function problemText(p: PasswordProblem, min: number): string {
   switch (p) {
     case 'too_short':
-      return `Щонайменше ${String(min)} символів.`;
+      return `${t('setup.minLength', { count: min })}.`;
     case 'too_long':
-      return 'Задовгий пароль: до 72 байтів (близько 36 літер кирилицею).';
+      return t('setup.tooLong');
     case 'mismatch':
-      return 'Паролі не збігаються.';
+      return t('setup.mismatch');
   }
 }
-
-const badCodeText = 'Неправильний код налаштування. Перевірте його у виводі інсталятора або отримайте ще раз командою нижче.';
 
 /** What went wrong, and which field it belongs to, so that field is marked invalid. */
 type Problem = { readonly text: string; readonly field: 'code' | 'password' };
@@ -42,12 +42,12 @@ type Problem = { readonly text: string; readonly field: 'code' | 'password' };
 /** The failure of a sent setup, as the text the form shows. */
 function failureProblem(err: unknown, minPasswordLength: number): Problem {
   if (err instanceof ApiError && err.code === 'bad_setup_code') {
-    return { text: badCodeText, field: 'code' };
+    return { text: t('setup.badCode'), field: 'code' };
   }
   if (err instanceof ApiError && err.code === 'locked') {
     const sec = optionalNumber(err.body, 'retryAfterSec') ?? 60;
 
-    return { text: `Забагато неправильних спроб. Спробуйте через ${clock(sec)}.`, field: 'code' };
+    return { text: t('auth.tooMany', { time: clock(sec) }), field: 'code' };
   }
   if (err instanceof ApiError && err.code === 'weak_password') {
     return { text: problemText('too_short', minPasswordLength), field: 'password' };
@@ -71,7 +71,7 @@ export function Setup({ minPasswordLength, https, onDone, onAlreadySetUp }: Setu
     // the code is printed in capitals; people retype it in any case and with stray spaces
     const typedCode = code.trim().toUpperCase();
     if (typedCode === '') {
-      setShownProblem({ text: 'Введіть код налаштування.', field: 'code' });
+      setShownProblem({ text: t('setup.needCode'), field: 'code' });
 
       return;
     }
@@ -85,6 +85,7 @@ export function Setup({ minPasswordLength, https, onDone, onAlreadySetUp }: Setu
     setBusy(true);
     try {
       await setup(password, typedCode);
+      rememberLang();
       onDone();
     } catch (err) {
       if (err instanceof ApiError && err.code === 'already_set_up') {
@@ -104,18 +105,15 @@ export function Setup({ minPasswordLength, https, onDone, onAlreadySetUp }: Setu
     <Wizard step={0}>
       <form class="card wizard-card" onSubmit={(e) => void submit(e)} noValidate>
         <div class="wizard-heading">
-          <h1>Вітаємо! Захистимо вашу мережу за 3 кроки</h1>
-          <p>
-            Спершу введіть код налаштування й придумайте пароль до панелі. Блокування працює і без входу — пароль потрібен, щоб ніхто інший не
-            змінив налаштування.
-          </p>
+          <h1>{t('setup.title')}</h1>
+          <p>{t('setup.intro')}</p>
         </div>
 
         {https !== null && <SetupHttpsNote https={https} />}
 
         <div class="field">
           <label class="field-label" for="setup-code">
-            Код налаштування
+            {t('setup.code')}
           </label>
           <div class={codeInvalid ? 'input input-invalid' : 'input'}>
             <KeyRound size={16} aria-hidden="true" />
@@ -137,15 +135,14 @@ export function Setup({ minPasswordLength, https, onDone, onAlreadySetUp }: Setu
             />
           </div>
           <p class="field-hint" id="setup-code-hint">
-            Його показав інсталятор. Загубили — виконайте на сервері:{' '}
-            <code>{commands.setupCode}</code>
+            {tRich('setup.codeHint', { command: <code>{commands.setupCode}</code> })}
           </p>
         </div>
 
         <div>
           <PasswordField
             id="new-password"
-            label="Пароль"
+            label={t('auth.password')}
             value={password}
             onInput={(v) => {
               setPassword(v);
@@ -161,13 +158,13 @@ export function Setup({ minPasswordLength, https, onDone, onAlreadySetUp }: Setu
                 <span key={n} class={n <= strength ? 'strength-bar strength-bar-on' : 'strength-bar'} />
               ))}
             </span>
-            <span class="strength-label">{password === '' ? `Щонайменше ${String(minPasswordLength)} символів` : strengthLabel[strength]}</span>
+            <span class="strength-label">{password === '' ? t('setup.minLength', { count: minPasswordLength }) : strengthLabel(strength)}</span>
           </div>
         </div>
 
         <PasswordField
           id="repeat-password"
-          label="Повторіть пароль"
+          label={t('setup.repeat')}
           value={repeat}
           onInput={(v) => {
             setRepeat(v);
@@ -185,7 +182,7 @@ export function Setup({ minPasswordLength, https, onDone, onAlreadySetUp }: Setu
         )}
 
         <button class="button button-primary button-block" type="submit" disabled={busy}>
-          {busy ? 'Зберігаємо…' : 'Далі'}
+          {busy ? t('setup.busy') : t('setup.next')}
           <ChevronRight size={16} aria-hidden="true" />
         </button>
       </form>

@@ -300,6 +300,9 @@ func (o *Ops) restorePreferences(p *Preferences) error {
 	}
 
 	restored.HTTPSOnly, restored.HSTS = cur.HTTPSOnly, cur.HSTS
+	if !validLanguage(restored.Language) {
+		restored.Language = cur.Language
+	}
 
 	if err := o.prefs.Set(restored); err != nil {
 		return fmt.Errorf("restore preferences: %w", err)

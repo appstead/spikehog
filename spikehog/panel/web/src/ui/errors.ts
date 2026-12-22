@@ -1,66 +1,72 @@
 import { ApiError } from '../api/client';
 import type { ErrorCode } from '../api/client';
+import { t } from '../i18n';
+import type { Key } from '../i18n';
 
-/** The Ukrainian text for a failure the screen has no special handling for. */
+/** The text for a failure the screen has no special handling for. */
 export function errorText(err: unknown): string {
   if (!(err instanceof ApiError)) {
-    return 'Щось пішло не так. Оновіть сторінку.';
+    return t('error.generic');
   }
 
   return codeText(err.code);
 }
 
-/** The Ukrainian text for an error code, also one the panel reports without failing a request. */
+/** The text for an error code, also one the panel reports without failing a request. */
 export function codeText(code: ErrorCode): string {
+  return t(codeKey(code));
+}
+
+function codeKey(code: ErrorCode): Key {
   switch (code) {
     case 'network':
-      return 'Немає зв’язку з spikehog. Перевірте, що пристрій увімкнений і в тій самій мережі.';
+      return 'error.network';
     case 'blocky_unavailable':
-      return 'DNS-сервер spikehog не відповідає. Панель працює, але змінити захист зараз не вийде.';
+      return 'error.blockyUnavailable';
     case 'unauthorized':
-      return 'Сесія завершилась. Увійдіть знову.';
+      return 'error.unauthorized';
     case 'bad_fixed_ip':
-      return 'Ця адреса не з мережі DHCP-сервера, або це адреса роутера чи spikehog.';
+      return 'error.badFixedIp';
     case 'fixed_ip_taken':
-      return 'Цю адресу вже закріплено за іншим пристроєм.';
+      return 'error.fixedIpTaken';
     case 'no_mac':
-      return 'spikehog не знає MAC-адреси цього пристрою, тому не може закріпити за ним адресу.';
+      return 'error.noMac';
     case 'dhcp_not_set_up':
-      return 'Спершу налаштуйте DHCP-сервер у Налаштуваннях.';
+      return 'error.dhcpNotSetUp';
     case 'standby_managed':
-      return 'Цей spikehog — резервний: правила, пристрої й налаштування DNS змінюйте на основному.';
+      return 'error.standbyManaged';
     case 'not_standby':
-      return 'Цей spikehog уже не резервний.';
+      return 'error.notStandby';
     case 'bad_address':
-      return 'Вкажіть IP-адресу основного spikehog у вашій мережі або його локальне ім’я, наприклад 192.168.0.42.';
+      return 'error.badAddress';
     case 'bad_token':
-      return 'Це не токен доступу. Скопіюйте його повністю — він починається з spikehog_.';
+      return 'error.badToken';
     case 'standby_self':
-      return 'Це адреса цього ж spikehog. Вкажіть адресу основного.';
+      return 'error.standbySelf';
     case 'primary_unreachable':
-      return 'Основний spikehog не відповідає за цією адресою. Перевірте адресу й порт HTTPS (типово 8443).';
+      return 'error.primaryUnreachable';
     case 'primary_not_spikehog':
-      return 'За цією адресою не spikehog, або на ньому вимкнено HTTPS.';
+      return 'error.primaryNotSpikehog';
     case 'primary_changed':
-      return 'Сертифікат основного spikehog змінився. Якщо його перевстановили — від’єднайте цей сервер і підключіть знову.';
+      return 'error.primaryChanged';
     case 'primary_bad_token':
-      return 'Основний spikehog не знає цього токена. Можливо, його відкликали — створіть новий.';
+      return 'error.primaryBadToken';
     case 'primary_wrong_scope':
-      return 'Токен має інший доступ. Створіть на основному токен з доступом «Резервний сервер».';
+      return 'error.primaryWrongScope';
     case 'primary_failed':
-      return 'Основний spikehog не зміг віддати налаштування. Спробуйте пізніше.';
+      return 'error.primaryFailed';
     case 'sync_refused':
-      return 'Налаштування основного не підходять цьому серверу. Оновіть обидва до однієї версії.';
+      return 'error.syncRefused';
     case 'sync_version':
-      return 'На основному й резервному різні версії spikehog — оновіть обидва.';
+      return 'error.syncVersion';
     case 'bad_host':
-      return 'Панель не відкривається за цією адресою. Відкрийте її за IP-адресою сервера, наприклад http://192.168.0.42:8080.';
+      return 'error.badHost';
     case 'cross_origin':
     case 'json_required':
     case 'bad_request':
     case 'not_found':
     case 'unexpected':
-      return 'Панель відповіла неочікувано. Оновіть сторінку — можливо, spikehog щойно оновився.';
+      return 'error.unexpected';
     case 'setup_required':
     case 'already_set_up':
     case 'bad_setup_code':
@@ -87,6 +93,7 @@ export function codeText(code: ErrorCode): string {
     case 'bad_iot_allow':
     case 'bad_telegram':
     case 'bad_telegram_users':
+    case 'bad_language':
     case 'bad_ntfy':
     case 'bad_report_time':
     case 'bad_version':
@@ -125,6 +132,6 @@ export function codeText(code: ErrorCode): string {
     case 'bad_dhcp':
     case 'bad_interface':
     case 'internal':
-      return 'Не вдалося виконати дію. Спробуйте ще раз.';
+      return 'error.failed';
   }
 }

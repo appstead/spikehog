@@ -2,6 +2,7 @@ import { useEffect, useState } from 'preact/hooks';
 
 import { getStandby } from '../api/standby';
 import type { StandbyView } from '../api/standby';
+import { t } from '../i18n';
 
 const standbyChanged = 'spikehog:standby';
 
@@ -44,11 +45,11 @@ export function announceStandbyChange(): void {
   window.dispatchEvent(new Event(standbyChanged));
 }
 
-/** " · цей сервер, <name>" when there are two spikehogs, each with its own journal; empty otherwise. */
+/** " · this server only, <name>" when there are two spikehogs, each with its own journal; empty otherwise. */
 export function nodeSuffix(view: StandbyView | null): string {
   if (view === null || (view.primary === null && view.standbys.length === 0)) {
     return '';
   }
 
-  return ` · лише цей сервер, ${view.node}`;
+  return t('standby.nodeSuffix', { node: view.node });
 }

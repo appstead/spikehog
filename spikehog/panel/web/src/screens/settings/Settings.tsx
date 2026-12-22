@@ -32,6 +32,7 @@ import { AssistantsCard } from './AssistantsCard';
 import { DhcpCard } from './DhcpCard';
 import { HttpsCard } from './HttpsCard';
 import { LocalNamesCard } from './LocalNamesCard';
+import { LanguageCard } from './LanguageCard';
 import { NotificationsCard } from './NotificationsCard';
 import { PasskeysCard } from './PasskeysCard';
 import { StandbyCard } from './StandbyCard';
@@ -134,6 +135,7 @@ export function Settings() {
         </div>
         <div class="settings-column">
           {state.kind === 'ok' && <JournalCard settings={state.data} busy={busy} save={save} onCleared={reload} />}
+          <LanguageCard />
           <NotificationsCard />
           <PasswordCard />
           <PasskeysCard />

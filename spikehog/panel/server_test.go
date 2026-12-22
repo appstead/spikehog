@@ -653,6 +653,18 @@ func TestPreferences(t *testing.T) {
 	resp, _ = h.do(http.MethodPut, "/api/preferences", `{"hideAddresses":true,"other":1}`)
 	expectStatus(t, resp, http.StatusBadRequest)
 
+	resp, body = h.do(http.MethodPut, "/api/preferences", `{"language":"de"}`)
+	expectStatus(t, resp, http.StatusUnprocessableEntity)
+	if body["error"] != "bad_language" {
+		t.Fatalf("an unknown language: %v", body)
+	}
+
+	resp, body = h.do(http.MethodPut, "/api/preferences", `{"language":"en"}`)
+	expectStatus(t, resp, http.StatusOK)
+	if body["language"] != "en" {
+		t.Fatalf("the language is kept: %v", body)
+	}
+
 	resp, body = h.do(http.MethodPut, "/api/preferences", `{"hideAddresses":true}`)
 	expectStatus(t, resp, http.StatusOK)
 	if body["hideAddresses"] != true {

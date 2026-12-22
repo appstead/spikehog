@@ -4,6 +4,7 @@ import { useEffect, useState } from 'preact/hooks';
 import { ApiError } from '../api/client';
 import { pause, resume } from '../api/status';
 import { clock } from '../lib/plural';
+import { t } from '../i18n';
 import { errorText } from '../ui/errors';
 import { showToast } from '../ui/toast';
 import { showStatus, useProtectionStatus } from './protectionStatus';
@@ -52,15 +53,15 @@ export function ProtectionCard() {
       <div class="protection protection-down" role="status">
         <div class="protection-row">
           <ShieldAlert size={18} aria-hidden="true" />
-          <strong>Немає зв’язку з DNS</strong>
+          <strong>{t('protection.noDns')}</strong>
         </div>
-        <p>DNS-сервер spikehog не відповідає. Якщо він вимкнений, сайти в мережі не відкриватимуться.</p>
+        <p>{t('protection.noDnsText')}</p>
       </div>
     ) : (
       <div class="protection protection-unknown" role="status">
         <div class="protection-row">
           <ShieldQuestionMark size={18} aria-hidden="true" />
-          <strong>Стан захисту невідомий</strong>
+          <strong>{t('protection.unknown')}</strong>
         </div>
         <p>{errorText(state.error)}</p>
       </div>
@@ -74,13 +75,13 @@ export function ProtectionCard() {
     <div class={status.enabled ? 'protection protection-on' : 'protection protection-paused'} role="status">
       <div class="protection-row">
         {status.enabled ? <ShieldCheck size={18} aria-hidden="true" /> : <ShieldOff size={18} aria-hidden="true" />}
-        <strong>{status.enabled ? 'Захист активний' : 'Захист на паузі'}</strong>
+        <strong>{status.enabled ? t('protection.on') : t('protection.paused')}</strong>
         <button
           type="button"
           role="switch"
           class="switch"
           aria-checked={status.enabled}
-          aria-label={status.enabled ? `Поставити захист на паузу на ${String(switchPauseMinutes)} хвилин` : 'Відновити захист'}
+          aria-label={status.enabled ? t('protection.pauseFor', { count: switchPauseMinutes }) : t('protection.resume')}
           disabled={busy}
           onClick={() => void toggle()}
         >
@@ -89,10 +90,10 @@ export function ProtectionCard() {
       </div>
       <p>
         {status.enabled
-          ? 'Реклама, трекери й загрози блокуються на всіх пристроях.'
+          ? t('protection.onText')
           : left !== null && left > 0
-            ? `Увімкнеться сам через ${clock(left)}.`
-            : 'Реклама й загрози зараз не блокуються.'}
+            ? t('protection.resumesIn', { time: clock(left) })
+            : t('protection.pausedText')}
       </p>
     </div>
   );

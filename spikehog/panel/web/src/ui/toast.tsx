@@ -1,6 +1,8 @@
 import { CircleCheck, Info, ShieldAlert, X } from 'lucide-preact';
 import { useEffect, useState } from 'preact/hooks';
 
+import { t } from '../i18n';
+
 export interface ToastAction {
   readonly label: string;
   readonly run: () => void;
@@ -57,31 +59,31 @@ export function Toasts() {
 
   return (
     <div class="toasts" role="status" aria-live="polite">
-      {list.map((t) => {
-        const Icon = icons[t.tone];
+      {list.map((toast) => {
+        const Icon = icons[toast.tone];
 
         return (
-          <div key={t.id} class={`toast toast-${t.tone}`}>
+          <div key={toast.id} class={`toast toast-${toast.tone}`}>
             <Icon size={18} aria-hidden="true" />
-            <p>{t.text}</p>
-            {t.action !== undefined && (
+            <p>{toast.text}</p>
+            {toast.action !== undefined && (
               <button
                 type="button"
                 class="toast-action"
                 onClick={() => {
-                  dismissToast(t.id);
-                  t.action?.run();
+                  dismissToast(toast.id);
+                  toast.action?.run();
                 }}
               >
-                {t.action.label}
+                {toast.action.label}
               </button>
             )}
             <button
               type="button"
               class="icon-button toast-close"
-              aria-label="Закрити"
+              aria-label={t('common.close')}
               onClick={() => {
-                dismissToast(t.id);
+                dismissToast(toast.id);
               }}
             >
               <X size={16} />

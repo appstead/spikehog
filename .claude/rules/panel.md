@@ -14,7 +14,7 @@ password, sessions, and the endpoints the web UI needs. It runs as its own proce
 - `/api/session` names the platform (`layout.Platform`: `docker`, `macos` or `linux`); the UI shows that
   platform's maintenance commands (`web/src/lib/platform.ts`), never hard-coded docker ones.
 - JSON only, under `/api/`. Errors are `{"error": "<stable_code>", "message": "<English text>"}`; the UI
-  branches on `error`, never on `message`, and shows its own Ukrainian text.
+  branches on `error`, never on `message`, and shows its own text.
 - Every new endpoint goes inside the `requireSession` group unless it is part of logging in (`/api/login`,
   `/api/login/passkey/begin`, `/api/login/passkey`) or a standby's sync (`/api/sync`, below).
 - `checkHost` (`hosts.go`) wraps every route but `/healthz`: keep new routes behind it.
@@ -97,7 +97,11 @@ password, sessions, and the endpoints the web UI needs. It runs as its own proce
   `ui/fallback/`. Design: the Penpot file "spikehog"; colours, spacing and radii only from
   `src/styles/tokens.css`, which mirrors its tokens (light/dark).
 - One parse function per endpoint in `src/api/` turns `unknown` into typed data; screens never read raw
-  JSON. User-facing text is Ukrainian and lives in the components.
+  JSON. User-facing text lives in `src/i18n`: `uk/` holds the keys, `en/` is typed from it (a missing key is a
+  compile error). Components call `t(key, params)` or `tRich` at render time, never at module level (the
+  language is set before the first render, and a change reloads the page). Plurals are catalog objects that
+  `Intl.PluralRules` picks from (`{count}`). The language is `preferences.json`'s `language`, else the
+  browser's (Ukrainian when it lists `uk`, else English); the first setup saves the browser's.
 - No external CDNs, fonts or analytics: the CSP is `default-src 'self'`, and the panel must work offline
   in the LAN.
 

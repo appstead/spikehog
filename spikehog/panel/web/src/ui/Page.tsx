@@ -1,6 +1,8 @@
 import type { ComponentChildren } from 'preact';
 import { RotateCw } from 'lucide-preact';
 
+import { t } from '../i18n';
+
 import { Alert } from './Alert';
 
 export type PageHeaderProps = {
@@ -30,7 +32,7 @@ export function LoadError({ text, onRetry }: LoadErrorProps) {
       <Alert tone="error">{text}</Alert>
       <button type="button" class="button button-secondary" onClick={onRetry}>
         <RotateCw size={16} aria-hidden="true" />
-        Спробувати ще раз
+        {t('app.retry')}
       </button>
     </div>
   );
