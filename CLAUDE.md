@@ -86,7 +86,8 @@ spikehog/
   dhcpd/               DHCP server: pool, handler, socket (IP_PKTINFO, no raw sockets), probe for other servers
   dhcpconf/            files in data/dhcp shared by the panel (config, probe requests) and spikehog-dhcp (leases, status)
   atomicfile/          durable file write (temp file, fsync, rename) shared by the panel and dhcpconf
-  blockyconf/          the panel's settings.yml on top of config.yml: format, paths, marker, supervisor
+  blockyconf/          the panel's settings.yml on top of config.yml: format, paths, marker, crash record,
+                       supervisor
   rulefile/            rule files shared by the panel (writes) and rulesresolver (reads)
   rulesresolver/       Blocky resolver for the panel's rules and device profiles, above blocking (server/server.go)
   neigh/               the host's neighbour table (IP → MAC: netlink, or the routing table on macOS)

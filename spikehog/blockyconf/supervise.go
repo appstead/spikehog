@@ -112,24 +112,48 @@ func (s *Supervisor) runOnce(ctx context.Context, a attempt) (*restart, error) {
 		return &restart{}, nil
 
 	case err := <-exited:
-		if path != s.Paths.UserConfig() && s.Now().Sub(started) < s.QuickExit {
-			if s.Validate != nil && !a.retried {
-				return s.retryLater(ctx, hash, err), nil
+		if ctx.Err() != nil {
+			return nil, err // systemd stops Blocky together with spikehog-dns
+		}
+
+		if path != s.Paths.UserConfig() {
+			if next := s.afterCrash(ctx, a, s.Now().Sub(started), err); next != nil {
+				return next, nil
 			}
-
-			s.Log.Error("blockyconf.Supervisor: the DNS server stopped right after starting with the panel's "+
-				"settings; starting it with config.yml alone", "error", err)
-
-			reason := fmt.Sprintf("the DNS server stopped right after starting with these settings: %v", err)
-			if err := Reject(s.Paths, hash, reason); err != nil {
-				s.Log.Error("blockyconf.Supervisor: cannot record the rejected settings", "error", err)
-			}
-
-			return &restart{userOnly: hash}, nil
 		}
 
 		return nil, fmt.Errorf("%w: %w", ErrExited, err)
 	}
+}
+
+// afterCrash decides what follows when Blocky, running with the panel's settings, ended by itself after
+// ran: the settings again, config.yml alone, or nil to end Run and leave the restart to the system.
+func (s *Supervisor) afterCrash(ctx context.Context, a attempt, ran time.Duration, exitErr error) *restart {
+	quick := ran < s.QuickExit
+	if quick && s.Validate != nil && !a.retried {
+		return s.retryLater(ctx, a.hash, exitErr)
+	}
+
+	when := "right after starting"
+
+	if !quick {
+		// an exit with 0 is a stop from outside, not a crash
+		if exitErr == nil || s.countCrash(a.hash) < maxCrashes {
+			return nil
+		}
+
+		when = fmt.Sprintf("%d times within %v of running", maxCrashes, crashWindow)
+	}
+
+	s.Log.Error("blockyconf.Supervisor: the DNS server stopped "+when+" with the panel's settings; starting it "+
+		"with config.yml alone", "error", exitErr)
+
+	reason := fmt.Sprintf("the DNS server stopped %s with these settings: %v", when, exitErr)
+	if err := Reject(s.Paths, a.hash, reason); err != nil {
+		s.Log.Error("blockyconf.Supervisor: cannot record the rejected settings", "error", err)
+	}
+
+	return &restart{userOnly: a.hash}
 }
 
 // retryLater waits RetryAfter, or until ctx ends, then has Run start Blocky with the same settings once more.

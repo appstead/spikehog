@@ -45,8 +45,14 @@ func fakeBlocky(mode string) int {
 	switch mode {
 	case "graceful", "failing-stop":
 		signal.Notify(sigs, syscall.SIGTERM, syscall.SIGUSR1, syscall.SIGHUP)
+	case "hangs": // on its way down for ever
+		signal.Ignore(syscall.SIGTERM)
 	case "fail":
 		return 3
+	case "validate-hangs":
+		time.Sleep(time.Minute)
+
+		return 0
 	case "dhcp-graceful": // spikehog-dhcp: saves its state on SIGTERM, then ends cleanly
 		signal.Notify(sigs, syscall.SIGTERM)
 	case "validate-ok":
@@ -93,7 +99,14 @@ func startFake(ctx context.Context, t *testing.T, mode string) (*blockyRunner, b
 	t.Setenv(fakeModeEnv, mode)
 	t.Setenv(fakeReadyEnv, ready)
 
-	b := &blockyRunner{command: func(ctx context.Context) *exec.Cmd { return exec.CommandContext(ctx, os.Args[0]) }}
+	b := &blockyRunner{
+		command:   func(ctx context.Context) *exec.Cmd { return exec.CommandContext(ctx, os.Args[0]) },
+		killAfter: stopTimeout,
+		log:       slog.New(slog.DiscardHandler),
+	}
+	if mode == "hangs" {
+		b.killAfter = 50 * time.Millisecond
+	}
 
 	p, err := b.start(ctx, "config.yml")
 	if err != nil {
@@ -160,6 +173,26 @@ func TestBlockyFailingWhileStoppingIsAnError(t *testing.T) {
 	}
 }
 
+func TestABlockyThatDoesNotStopIsKilled(t *testing.T) {
+	_, p := startFake(t.Context(), t, "hangs") // the context stays, as on a settings change
+
+	if err := p.Stop(); err != nil {
+		t.Fatal(err)
+	}
+
+	waited := make(chan error, 1)
+	go func() { waited <- p.Wait() }()
+
+	select {
+	case err := <-waited:
+		if err == nil {
+			t.Error("a killed Blocky did not stop cleanly")
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("DNS waits for ever for a Blocky that ignores SIGTERM")
+	}
+}
+
 func TestBlockyExitingByItselfIsAnError(t *testing.T) {
 	_, p := startFake(t.Context(), t, "fail")
 
@@ -193,19 +226,36 @@ func fakeValidate(mode string) func(context.Context, string) *exec.Cmd {
 }
 
 func TestValidationPassesWhenBlockyAcceptsTheConfig(t *testing.T) {
-	if err := validateWith(fakeValidate("validate-ok"))("/app/data/blocky"); err != nil {
+	if err := validateWith(fakeValidate("validate-ok"), time.Minute)("/app/data/blocky"); err != nil {
 		t.Errorf("validate = %v, want nil", err)
 	}
 }
 
 func TestValidationFailureCarriesBlockysReason(t *testing.T) {
-	err := validateWith(fakeValidate("validate-fail"))("/app/data/blocky")
+	err := validateWith(fakeValidate("validate-fail"), time.Minute)("/app/data/blocky")
 
 	if exitCode(err) != 1 {
 		t.Fatalf("validate = %v, want Blocky's exit status 1", err)
 	}
 	if !strings.Contains(err.Error(), fakeValidateReason) {
 		t.Errorf("validate = %v, want the end of Blocky's output in it", err)
+	}
+	if errors.Is(err, blockyconf.ErrNotChecked) {
+		t.Error("Blocky said no; that is a verdict")
+	}
+}
+
+func TestACheckThatWasCutOffIsNoVerdict(t *testing.T) {
+	check := validateWith(fakeValidate("validate-hangs"), 50*time.Millisecond)
+	if err := check("/app/data/blocky"); !errors.Is(err, blockyconf.ErrNotChecked) {
+		t.Errorf("validate past its timeout = %v, want ErrNotChecked", err)
+	}
+
+	missing := func(ctx context.Context, _ string) *exec.Cmd {
+		return exec.CommandContext(ctx, filepath.Join(t.TempDir(), "spikehog"))
+	}
+	if err := validateWith(missing, time.Minute)("/app/data/blocky"); !errors.Is(err, blockyconf.ErrNotChecked) {
+		t.Errorf("validate that cannot start = %v, want ErrNotChecked", err)
 	}
 }
 

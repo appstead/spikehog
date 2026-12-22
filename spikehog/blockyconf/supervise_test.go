@@ -3,6 +3,7 @@ package blockyconf
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"sync"
@@ -344,4 +345,144 @@ func TestSupervisorStoppedDuringTheRetryWaitDoesNotStartBlockyAgain(t *testing.T
 		t.Errorf("Run = %v, want nil for a stop during the wait", err)
 	}
 	s.noMoreStarts(t)
+}
+
+func TestSupervisorStartsWithSettingsItCouldNotCheck(t *testing.T) {
+	s := supervise(t, validating(func(string) error { return fmt.Errorf("%w: signal: killed", ErrNotChecked) }))
+	s.next(t)
+	writeSettings(t, s.paths, Settings{BlockType: "nxDomain"})
+
+	if p := s.next(t); p.path != s.paths.Merged() {
+		t.Fatalf("Blocky started with %s, want the user's settings: nothing said they are bad", p.path)
+	}
+	if m, _, err := ReadMarker(s.paths); err != nil || m.Rejected {
+		t.Errorf("marker = %+v (%v), want the settings in use", m, err)
+	}
+}
+
+// crashLate starts a supervisor on paths, whose settings are in place, and crashes Blocky after a minute;
+// it returns what Run did next: the next start, or nil when Run ended for the system to restart it.
+func crashLate(t *testing.T, paths Paths, c *clock) *fakeProcess {
+	t.Helper()
+
+	blocky := &fakeBlocky{started: make(chan *fakeProcess, 4)}
+	sup := &Supervisor{
+		Paths: paths, Start: blocky.start, Poll: 5 * time.Millisecond, QuickExit: 30 * time.Second,
+		Log: quietLog(), Now: c.Now,
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	result := make(chan error, 1)
+	go func() { result <- sup.Run(ctx) }()
+
+	p := <-blocky.started
+	if p.path != paths.Merged() {
+		t.Fatalf("started with %s, want the merged directory", p.path)
+	}
+
+	c.add(time.Minute)
+	p.exit(errors.New("signal: killed"))
+
+	select {
+	case err := <-result:
+		if !errors.Is(err, ErrExited) {
+			t.Fatalf("Run = %v, want ErrExited", err)
+		}
+
+		return nil
+	case next := <-blocky.started:
+		cancel()
+		<-result
+
+		return next
+	case <-time.After(5 * time.Second):
+		t.Fatal("neither ended nor started again")
+
+		return nil
+	}
+}
+
+func TestSettingsThatCrashBlockyAgainAndAgainAreGivenUp(t *testing.T) {
+	paths := testPaths(t)
+	settings := writeSettings(t, paths, Settings{BlockType: "nxDomain"})
+	c := &clock{now: time.Date(2026, 12, 17, 10, 0, 0, 0, time.UTC)}
+
+	for range maxCrashes - 1 {
+		if crashLate(t, paths, c) != nil {
+			t.Fatal("gave the settings up too early")
+		}
+	}
+
+	alone := crashLate(t, paths, c)
+	if alone == nil || alone.path != paths.UserConfig() {
+		t.Fatalf("after %d crashes: %+v, want config.yml alone", maxCrashes, alone)
+	}
+
+	m, _, err := ReadMarker(paths)
+	if err != nil || !m.Rejected || m.Hash != Hash(settings) || m.Error == "" {
+		t.Errorf("marker = %+v (%v), want these settings rejected with a reason", m, err)
+	}
+}
+
+func TestCrashesFarApartOrOnOtherSettingsDoNotAddUp(t *testing.T) {
+	paths := testPaths(t)
+	writeSettings(t, paths, Settings{BlockType: "nxDomain"})
+	c := &clock{now: time.Date(2026, 12, 17, 10, 0, 0, 0, time.UTC)}
+
+	for range 2 * maxCrashes {
+		if crashLate(t, paths, c) != nil {
+			t.Fatal("a crash now and then is not the settings' fault")
+		}
+
+		c.add(crashWindow)
+	}
+
+	crashLate(t, paths, c)
+	crashLate(t, paths, c)
+	writeSettings(t, paths, Settings{BlockType: "zeroIp"})
+
+	if crashLate(t, paths, c) != nil {
+		t.Fatal("new settings were given up for the old ones' crashes")
+	}
+}
+
+func TestAnUnreadableCrashRecordStartsOver(t *testing.T) {
+	paths := testPaths(t)
+	writeSettings(t, paths, Settings{BlockType: "nxDomain"})
+	c := &clock{now: time.Date(2026, 12, 17, 10, 0, 0, 0, time.UTC)}
+	crashLate(t, paths, c)
+
+	if err := os.WriteFile(paths.crashes(), []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	for range maxCrashes - 1 {
+		if crashLate(t, paths, c) != nil {
+			t.Fatal("gave the settings up too early")
+		}
+	}
+	if crashLate(t, paths, c) == nil {
+		t.Fatal("the count never recovered")
+	}
+}
+
+func TestSettingsAlreadyMergedApplyOnADiskThatIsFull(t *testing.T) {
+	paths := testPaths(t)
+	writeSettings(t, paths, Settings{BlockType: "nxDomain"})
+	Prepare(paths, quietLog())
+
+	if err := os.Chmod(paths.Merged(), 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.Chmod(paths.Merged(), 0o700); err != nil {
+			t.Error(err)
+		}
+	})
+
+	if path, _ := Prepare(paths, quietLog()); path != paths.Merged() {
+		t.Fatalf("Prepare = %s, want the merged directory: nothing in it has to change", path)
+	}
 }

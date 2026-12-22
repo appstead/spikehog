@@ -3,6 +3,7 @@ package blockyconf
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -16,6 +17,9 @@ import (
 func Prepare(p Paths, log *slog.Logger) (path, hash string) {
 	return prepare(p, log, nil)
 }
+
+// ErrNotChecked is what Validate returns when the check gave no verdict: it was cut off, or never ran.
+var ErrNotChecked = errors.New("the settings were not checked")
 
 // prepare is Prepare that also rejects a merged config validate fails; a nil validate skips the check.
 func prepare(p Paths, log *slog.Logger, validate func(configPath string) error) (path, hash string) {
@@ -31,7 +35,13 @@ func prepare(p Paths, log *slog.Logger, validate func(configPath string) error) 
 	marker := Marker{Hash: hash}
 
 	path, err = merge(p, settings, validate)
-	if err != nil {
+
+	switch {
+	case errors.Is(err, ErrNotChecked):
+		// slow storage at boot is no reason to drop the user's settings; a Blocky that cannot run with them
+		// still ends quickly, and the Supervisor falls back
+		log.Warn("blockyconf.Prepare: the panel's settings could not be checked; starting with them", "error", err)
+	case err != nil:
 		log.Error("blockyconf.Prepare: the panel's settings are not applied; starting with config.yml alone",
 			"error", err)
 
@@ -83,6 +93,10 @@ func merge(p Paths, settings []byte, validate func(configPath string) error) (st
 
 	if validate != nil {
 		if err := validate(p.Merged()); err != nil {
+			if errors.Is(err, ErrNotChecked) {
+				return p.Merged(), err
+			}
+
 			return p.UserConfig(), fmt.Errorf("blocky cannot load config.yml with these settings: %w", err)
 		}
 	}
