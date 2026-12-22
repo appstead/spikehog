@@ -17,7 +17,7 @@ import (
 // defaultClient is the clientGroupsBlock entry for every device without a group of its own.
 const defaultClient = "default"
 
-// ListGroup is one denylist group of config.yml as the panel shows it.
+// ListGroup is one denylist group Blocky runs with, as the panel shows it.
 type ListGroup struct {
 	Name    string   `json:"name"`
 	Sources []string `json:"sources"`
@@ -85,7 +85,7 @@ func (l *listRefresher) start(
 	return l.state
 }
 
-// handleLists serves GET /api/lists: config.yml's denylist groups, their sizes and the refresh state.
+// handleLists serves GET /api/lists: the denylist groups Blocky runs with, their sizes and the refresh state.
 func (s *Server) handleLists(w http.ResponseWriter, r *http.Request) {
 	view, err := s.Lists(r.Context())
 	if err != nil {
@@ -103,16 +103,12 @@ func (s *Server) handleRefreshLists(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusAccepted, s.RefreshLists(r.Context(), clientAddr(r)))
 }
 
-// Lists is config.yml's denylist groups, their sizes and the last refresh. The only error is an unreadable
-// config.yml; sizes are left out while Blocky cannot tell them.
+// Lists is the denylist groups of config.yml and the panel's settings, their sizes and the last refresh. The
+// only error is an unreadable config.yml; sizes are left out while Blocky cannot tell them.
 func (o *Ops) Lists(ctx context.Context) (listsView, error) {
-	lc, err := ReadListConfig(o.rules.paths.BlockyConfig)
+	lc, err := ReadListConfig(o.rules.paths.BlockyConfig, o.runningSettings())
 	if err != nil {
 		return listsView{}, err
-	}
-
-	if p := o.panelRefreshPeriod(); p != nil {
-		lc.RefreshPeriod = *p
 	}
 
 	counts, err := o.blocky.ListCounts(ctx)
@@ -180,12 +176,17 @@ func listGroups(lc ListConfig, counts ListCounts) []ListGroup {
 	return groups
 }
 
-// panelRefreshPeriod is the refresh period set in the panel's settings, which wins over config.yml's.
-func (o *Ops) panelRefreshPeriod() *time.Duration {
+// runningSettings are the panel's settings Blocky runs with, as YAML; nil when it runs on config.yml alone.
+func (o *Ops) runningSettings() []byte {
 	raw, err := blockyconf.ReadSettings(o.settings.paths)
 	if err != nil {
-		o.log.Warn("Ops.panelRefreshPeriod: settings unreadable", "error", err)
+		o.log.Warn("Ops.runningSettings: settings unreadable", "error", err)
 
+		return nil
+	}
+
+	m, ok, err := blockyconf.ReadMarker(o.settings.paths)
+	if err == nil && ok && m.Rejected && m.Hash == blockyconf.Hash(raw) {
 		return nil
 	}
 
@@ -194,5 +195,12 @@ func (o *Ops) panelRefreshPeriod() *time.Duration {
 		return nil
 	}
 
-	return st.RefreshPeriod
+	managed, err := st.Marshal()
+	if err != nil {
+		o.log.Warn("Ops.runningSettings: settings cannot be encoded", "error", err)
+
+		return nil
+	}
+
+	return managed
 }

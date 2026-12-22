@@ -7,6 +7,8 @@ import (
 	"reflect"
 	"testing"
 	"time"
+
+	"github.com/0xERR0R/blocky/spikehog/blockyconf"
 )
 
 const listsConfig = `
@@ -28,7 +30,7 @@ func TestReadListConfig(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "config.yml")
 
-	lc, err := ReadListConfig(path)
+	lc, err := ReadListConfig(path, nil)
 	if err != nil || lc.Denylists != nil || lc.RefreshPeriod != defaultRefreshPeriod {
 		t.Fatalf("missing file: got %+v, %v", lc, err)
 	}
@@ -36,7 +38,7 @@ func TestReadListConfig(t *testing.T) {
 	if err := os.WriteFile(path, []byte("blocking:\n  loading:\n    refreshPeriod: 90\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if lc, err = ReadListConfig(path); err != nil || lc.RefreshPeriod != 90*time.Minute {
+	if lc, err = ReadListConfig(path, nil); err != nil || lc.RefreshPeriod != 90*time.Minute {
 		t.Fatalf("a bare number is minutes: got %+v, %v", lc, err)
 	}
 }
@@ -200,5 +202,44 @@ func TestListsRefreshRunsOneAtATime(t *testing.T) {
 
 	if h.blocky.refreshes != 1 {
 		t.Fatalf("Blocky got %d refreshes, want 1", h.blocky.refreshes)
+	}
+}
+
+func TestTheListsScreenShowsWhatThePanelsSettingsAdd(t *testing.T) {
+	h := loggedIn(t)
+	h.withShippedConfig()
+
+	res, _ := h.do(http.MethodPut, "/api/settings", `{"blockBypass":true,"nrd":"generated","refreshPeriodSec":43200}`)
+	expectStatus(t, res, http.StatusOK)
+
+	group := func(name string) *ListGroup {
+		t.Helper()
+
+		view, err := h.ops.Lists(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if view.RefreshPeriodSec != 43200 {
+			t.Errorf("refresh period %d", view.RefreshPeriodSec)
+		}
+
+		for i, g := range view.Groups {
+			if g.Name == name {
+				return &view.Groups[i]
+			}
+		}
+
+		return nil
+	}
+
+	if g := group("doh"); g == nil || !g.Everyone {
+		t.Errorf("doh: %+v, want it for everyone", g)
+	}
+	if g := group(blockyconf.NRDGroup); g == nil || !g.Everyone || len(g.Sources) != 1 {
+		t.Errorf("newly registered domains: %+v", g)
+	}
+	if g := group("ads"); g == nil || !g.Everyone || !g.Kids {
+		t.Errorf("ads: %+v", g)
 	}
 }

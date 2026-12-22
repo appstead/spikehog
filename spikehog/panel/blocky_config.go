@@ -123,8 +123,9 @@ type blockyLists struct {
 	} `yaml:"blocking"`
 }
 
-// ReadListConfig reads the denylists from Blocky's config.yml. A missing file gives no lists.
-func ReadListConfig(path string) (ListConfig, error) {
+// ReadListConfig reads the denylists from Blocky's config.yml with settings, the panel's YAML, on top, the
+// way Blocky merges the two. A missing file gives no lists.
+func ReadListConfig(path string, settings []byte) (ListConfig, error) {
 	lc := ListConfig{RefreshPeriod: defaultRefreshPeriod}
 
 	raw, err := os.ReadFile(path)
@@ -138,6 +139,9 @@ func ReadListConfig(path string) (ListConfig, error) {
 	var cfg blockyLists
 	if err := yaml.Unmarshal(raw, &cfg); err != nil {
 		return lc, fmt.Errorf("parse %s: %w", path, err)
+	}
+	if err := yaml.Unmarshal(settings, &cfg); err != nil {
+		return lc, fmt.Errorf("parse the panel's settings: %w", err)
 	}
 
 	lc.Denylists = cfg.Blocking.Denylists
