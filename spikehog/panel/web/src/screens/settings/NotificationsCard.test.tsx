@@ -71,7 +71,7 @@ describe('NotificationsCard', () => {
   it('switches an event off, and needs a channel for it', async () => {
     const calls = fakeApi({
       'GET /api/notifications': ok(notificationsBody({ telegram: telegramBody({ chatId: '42' }) })),
-      'PUT /api/notifications': ok(notificationsBody({ telegram: telegramBody({ chatId: '42' }), events: { newDevice: false, threat: true, dnsDown: true, anomaly: true, report: true, kidsTime: true } })),
+      'PUT /api/notifications': ok(notificationsBody({ telegram: telegramBody({ chatId: '42' }), events: { newDevice: false, threat: true, dnsDown: true, anomaly: true, report: true, kidsTime: true, slowDns: true } })),
       'DELETE /api/notifications': ok(notificationsBody()),
     });
     card();
@@ -79,7 +79,7 @@ describe('NotificationsCard', () => {
     fireEvent.click(await screen.findByRole('switch', { name: 'Новий пристрій у мережі' }));
     expect(await screen.findByText('Збережено.')).toBeTruthy();
     expect(calls.find((c) => c.key === 'PUT /api/notifications')?.body).toEqual({
-      events: { newDevice: false, threat: true, dnsDown: true, anomaly: true, report: true, kidsTime: true },
+      events: { newDevice: false, threat: true, dnsDown: true, anomaly: true, report: true, kidsTime: true, slowDns: true },
     });
 
     fireEvent.click(screen.getByRole('button', { name: 'Вимкнути Telegram' }));
@@ -106,7 +106,7 @@ describe('NotificationsCard', () => {
   it('hides the report time while the report is off', async () => {
     fakeApi({
       'GET /api/notifications': ok(
-        notificationsBody({ ntfy: { server: 'ntfy.sh' }, events: { newDevice: true, threat: true, dnsDown: true, anomaly: true, report: false, kidsTime: true } }),
+        notificationsBody({ ntfy: { server: 'ntfy.sh' }, events: { newDevice: true, threat: true, dnsDown: true, anomaly: true, report: false, kidsTime: true, slowDns: true } }),
       ),
     });
     card();
@@ -154,7 +154,7 @@ describe('NotificationsCard', () => {
     fireEvent.click(await screen.findByRole('switch', { name: 'Час без інтернету на дитячому пристрої' }));
     await waitFor(() => {
       expect(calls.find((c) => c.key === 'PUT /api/notifications')?.body).toEqual({
-        events: { newDevice: true, threat: true, dnsDown: true, anomaly: true, report: true, kidsTime: false },
+        events: { newDevice: true, threat: true, dnsDown: true, anomaly: true, report: true, kidsTime: false, slowDns: true },
       });
     });
   });

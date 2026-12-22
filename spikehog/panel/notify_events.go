@@ -22,6 +22,8 @@ const (
 	eventDHCP
 	// eventKidsTime: a kids device's schedule starts a time without internet (kids_time.go).
 	eventKidsTime
+	// eventSlowDNS: an upstream answers slowly (slow_dns.go).
+	eventSlowDNS
 )
 
 const (

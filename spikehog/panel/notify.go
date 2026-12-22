@@ -85,6 +85,8 @@ type NotifyEvents struct {
 	Report bool `json:"report"`
 	// KidsTime: a kids device's schedule starts a time without internet.
 	KidsTime bool `json:"kidsTime"`
+	// SlowDNS: an upstream DNS server answered slowly for two rounds in a row (slow_dns.go).
+	SlowDNS bool `json:"slowDns"`
 }
 
 // NotifyConfig is panel/notify.json.
@@ -111,6 +113,8 @@ func (c NotifyConfig) wants(e notifyEvent) bool {
 		return c.Events.Report
 	case eventKidsTime:
 		return c.Events.KidsTime
+	case eventSlowDNS:
+		return c.Events.SlowDNS
 	case eventTest, eventDHCP:
 		return true
 	}
@@ -317,7 +321,9 @@ func (s *notifyStore) Get() (NotifyConfig, error) {
 func (s *notifyStore) read() (NotifyConfig, error) {
 	// a file from before an event existed keeps its default: json leaves fields it does not name alone
 	cfg := NotifyConfig{
-		Events: NotifyEvents{NewDevice: true, Threat: true, DNSDown: true, Anomaly: true, Report: true, KidsTime: true},
+		Events: NotifyEvents{
+			NewDevice: true, Threat: true, DNSDown: true, Anomaly: true, Report: true, KidsTime: true, SlowDNS: true,
+		},
 		Report: ReportSchedule{Weekday: int(time.Monday), Hour: defaultReportHour},
 	}
 

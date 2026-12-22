@@ -60,6 +60,8 @@ export const cards: Readonly<Record<keyof typeof uk, Message>> = {
   'notify.dnsDownText': 'And when it works again. Without it the whole network has no internet.',
   'notify.newDevice': 'A new device in the network',
   'notify.newDeviceText': 'Its name or address. If it is in quarantine, Telegram shows the buttons “Allow” and “Keep in quarantine”.',
+  'notify.slowDns': 'The DNS server answers slowly',
+  'notify.slowDnsText': 'When the DNS server spikehog passes queries to takes over 300 ms for 10 minutes in a row.',
   'notify.kidsTime': 'Time without internet on a kids device',
   'notify.kidsTimeText': 'When the schedule starts a time without internet. Telegram shows a “+30 min” button.',
   'notify.threat': 'A threat was blocked',

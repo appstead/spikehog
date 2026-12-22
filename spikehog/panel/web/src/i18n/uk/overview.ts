@@ -4,6 +4,8 @@ import type { Catalog } from '../types';
 export const overview = {
   'overview.title': 'Огляд',
   'overview.subtitle': 'Домашня мережа · останні 24 години',
+  'overview.slowDns': 'DNS-сервер {upstream} відповідає повільно: {ms} мс на 5% найдовших запитів за 15 хвилин. Через це сайти відкриваються із затримкою.',
+  'overview.slowDnsAction': 'Вибрати інший DNS-сервер',
   'overview.anomalies': 'Підозріла активність',
   'overview.anomaliesText': 'Пристрої, що поводилися незвично за останній тиждень. Це підказка, а не вирок.',
   'overview.queriesDay': 'Запити за добу',

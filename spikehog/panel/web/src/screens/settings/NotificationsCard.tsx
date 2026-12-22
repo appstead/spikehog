@@ -30,6 +30,7 @@ function notifyErrorText(err: unknown, channel: Channel): string {
 
 const eventRows: readonly { readonly key: keyof NotifyEvents; readonly title: Key; readonly text: Key }[] = [
   { key: 'dnsDown', title: 'notify.dnsDown', text: 'notify.dnsDownText' },
+  { key: 'slowDns', title: 'notify.slowDns', text: 'notify.slowDnsText' },
   {
     key: 'newDevice',
     title: 'notify.newDevice',

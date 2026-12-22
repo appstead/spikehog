@@ -459,6 +459,10 @@ site), and *Show again* on the overview undoes those. The panel keeps findings f
 
 - **The DNS server stopped answering**: the panel asks it every 20 seconds, and two missed answers in a
   row send one message (so a restart for new settings stays quiet); one more when it answers again.
+- **The DNS server answers slowly**: every 5 minutes the panel takes, for each server spikehog passes
+  queries to, the slowest 5% of its answers in the last 15 minutes (cached and blocked ones aside); above
+  300 ms two rounds in a row, with at least 30 answers, sends one message naming the server. The overview
+  names it too, with a link to pick another, until a round finds it fast again.
 - **A new device joined the network**, by its name or the host name the router gave it, and its address.
 - **A threat was blocked**: a device asked for a phishing or malware domain. Once per device and domain
   a day.

@@ -107,6 +107,7 @@ export function overviewRoutes(): Record<string, FakeReply> {
     'GET /api/lists': ok(listsBody),
     'GET /api/anomalies': ok(anomaliesBody()),
     'GET /api/report': ok(reportBody()),
+    'GET /api/dns/speed': ok({ slow: [] }),
   };
 }
 
@@ -171,7 +172,7 @@ export const telegramBody = (over: Record<string, unknown> = {}) => ({ chatId: '
 export const notificationsBody = (over: Record<string, unknown> = {}) => ({
   telegram: null,
   ntfy: null,
-  events: { newDevice: true, threat: true, dnsDown: true, anomaly: true, report: true, kidsTime: true },
+  events: { newDevice: true, threat: true, dnsDown: true, anomaly: true, report: true, kidsTime: true, slowDns: true },
   report: { weekday: 1, hour: 9 },
   ...over,
 });

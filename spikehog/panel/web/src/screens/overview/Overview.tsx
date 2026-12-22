@@ -9,7 +9,7 @@ import { getDevices } from '../../api/devices';
 import type { Device } from '../../api/devices';
 import { getLists } from '../../api/lists';
 import { getQueryCounts } from '../../api/queries';
-import { getStats } from '../../api/stats';
+import { getSlowUpstreams, getStats } from '../../api/stats';
 import { t, tRich } from '../../i18n';
 import { compact, num, percent } from '../../lib/format';
 import { groupTitle } from '../../lib/groups';
@@ -41,6 +41,7 @@ export function Overview() {
   const [devices] = useLoad(getDevices, pollMs);
   const [lists] = useLoad(getLists);
   const [anomalies, reloadAnomalies] = useLoad(getAnomalies, pollMs);
+  const [slow] = useLoad(getSlowUpstreams, pollMs);
   const standby = useStandby();
 
   return (
@@ -48,6 +49,24 @@ export function Overview() {
       <PageHeader title={t('overview.title')} subtitle={t('overview.subtitle')}>
         <PauseMenu />
       </PageHeader>
+
+      {slow.kind === 'ok' && slow.data[0] !== undefined && (
+        <div class="slow-dns">
+          <Alert tone="info">
+            {tRich('overview.slowDns', { upstream: <span class="mono">{slow.data[0].upstream}</span>, ms: num(slow.data[0].p95Ms) })}
+          </Alert>
+          <button
+            type="button"
+            class="link-button"
+            onClick={() => {
+              navigate('settings');
+            }}
+          >
+            {t('overview.slowDnsAction')}
+            <ChevronRight size={16} aria-hidden="true" />
+          </button>
+        </div>
+      )}
 
       {anomalies.kind === 'ok' && anomalies.data.items.length > 0 && (
         <section class="card panel-card" aria-labelledby="anomalies-title">

@@ -13,6 +13,8 @@ export interface NotifyEvents {
   readonly report: boolean;
   /** A kids device's schedule starts a time without internet; Telegram adds a "+30 хв" button. */
   readonly kidsTime: boolean;
+  /** An upstream DNS server answered slowly for two 5-minute rounds in a row. */
+  readonly slowDns: boolean;
 }
 
 /** Why Telegram does not hand the panel the presses of its buttons. */
@@ -78,6 +80,7 @@ function parseNotifications(v: unknown): Notifications {
       anomaly: field(e, 'anomaly', isBool),
       report: field(e, 'report', isBool),
       kidsTime: field(e, 'kidsTime', isBool),
+      slowDns: field(e, 'slowDns', isBool),
     },
     report: { weekday: field(r, 'weekday', isNumber), hour: field(r, 'hour', isNumber) },
   };

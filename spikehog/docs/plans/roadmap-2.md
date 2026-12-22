@@ -284,6 +284,12 @@ unaffected.
 
 ## 9. Slow DNS alert
 
+**Done.** `slow_dns.go`: every 5 minutes `QueryLog.UpstreamSpeeds` reads each upstream's 95th percentile (nearest
+rank, in SQL) over the last 15 minutes of `RESOLVED` answers, by the upstream the reason names; above 300 ms
+in two rounds in a row with at least 30 answers it is slow. One `slowDns` notification per slow spell, under the
+hourly cap; `GET /api/dns/speed` gives the overview its hint, with a link to the settings. A fast round ends
+the spell. Not verified against a delayed upstream end to end: the unit tests feed the query log instead.
+
 **Why.** DNS that answers in 800 ms feels like "the internet is slow", and nothing tells the user it is the
 upstream.
 

@@ -25,6 +25,27 @@ describe('Overview', () => {
     expect(await screen.findByText('1 новий за добу')).toBeTruthy();
   });
 
+  it('names a slow DNS server and leads to the choice of another, and says nothing while none is slow', async () => {
+    fakeApi({
+      ...overviewRoutes(),
+      'GET /api/dns/speed': ok({ slow: [{ upstream: 'tcp+udp:9.9.9.9', p95Ms: 1240, queries: 310 }], checked: '2026-12-22T10:00:00Z' }),
+    });
+    render(<Overview />);
+
+    expect(await screen.findByText(/відповідає повільно: 1 240 мс на 5% найдовших запитів/)).toBeTruthy();
+    expect(screen.getByText('tcp+udp:9.9.9.9')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Вибрати інший DNS-сервер' }));
+    expect(location.pathname).toBe('/settings');
+    history.replaceState(null, '', '/');
+
+    cleanup();
+    fakeApi(overviewRoutes());
+    render(<Overview />);
+
+    expect(await screen.findByText('31 905')).toBeTruthy();
+    expect(screen.queryByText(/відповідає повільно/)).toBeNull();
+  });
+
   it('shows a device that behaved unusually, and nothing when none did', async () => {
     fakeApi({ ...overviewRoutes(), 'GET /api/anomalies': ok(anomaliesBody([dgaFinding])) });
     render(<Overview />);

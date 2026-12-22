@@ -4,6 +4,8 @@ import type { overview as uk } from '../uk/overview';
 export const overview: Readonly<Record<keyof typeof uk, Message>> = {
   'overview.title': 'Overview',
   'overview.subtitle': 'Home network · the last 24 hours',
+  'overview.slowDns': 'The DNS server {upstream} answers slowly: {ms} ms for the slowest 5% of queries in 15 minutes. Sites open late because of it.',
+  'overview.slowDnsAction': 'Pick another DNS server',
   'overview.anomalies': 'Unusual activity',
   'overview.anomaliesText': 'Devices that behaved unusually in the last week. A hint, not a verdict.',
   'overview.queriesDay': 'Queries today',

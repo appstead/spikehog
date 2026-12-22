@@ -51,3 +51,23 @@ export function parseStats(v: unknown): Stats {
 export async function getStats(): Promise<Stats> {
   return parseStats(await request('GET', '/api/stats'));
 }
+
+/** An upstream DNS server, as Blocky names it, and the 95th percentile of its answers in the last 15 minutes. */
+export interface SlowUpstream {
+  readonly upstream: string;
+  readonly p95Ms: number;
+  readonly queries: number;
+}
+
+/** The upstreams slow for the last two 5-minute rounds, slowest first. */
+export async function getSlowUpstreams(): Promise<readonly SlowUpstream[]> {
+  return listField(asRecord(await request('GET', '/api/dns/speed')), 'slow', (v) => {
+    const o = asRecord(v);
+
+    return {
+      upstream: field(o, 'upstream', isString),
+      p95Ms: field(o, 'p95Ms', isNumber),
+      queries: field(o, 'queries', isNumber),
+    };
+  });
+}

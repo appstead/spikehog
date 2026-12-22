@@ -954,6 +954,18 @@
   font: var(--text-caption);
 }
 
+.slow-dns {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-sm) var(--space-lg);
+  align-items: center;
+  margin-bottom: var(--space-lg);
+}
+
+.slow-dns .alert {
+  flex: 1 1 320px;
+}
+
 /* ---- lists */
 
 .site-check {

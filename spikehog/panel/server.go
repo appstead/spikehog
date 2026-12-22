@@ -98,6 +98,7 @@ func NewServer(cfg Config, deps Deps) *Server {
 			updates:     newUpdateChecker(releasesURL),
 			dhcp:        newDHCPService(cfg.DataDir),
 			hostAddrs:   systemHostAddrs,
+			slowDNS:     newSlowDNSWatch(),
 			standby:     loadStandbyLogged(cfg.PanelDir(), deps.Log),
 			standbys:    &standbyRegistry{dnsPort: "53"},
 			release:     version,
@@ -172,6 +173,7 @@ func (s *Server) sessionRoutes(r chi.Router) {
 	r.Post("/pause", s.handlePause)
 	r.Post("/resume", s.handleResume)
 	r.Get("/stats", s.handleStats)
+	r.Get("/dns/speed", s.handleDNSSpeed)
 	r.Post("/password", s.handlePassword)
 	r.Get("/queries", s.handleQueries)
 	r.Get("/queries/counts", s.handleQueryCounts)
