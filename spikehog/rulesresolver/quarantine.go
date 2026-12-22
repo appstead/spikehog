@@ -9,38 +9,20 @@ import (
 )
 
 // QuarantineGroup is the list name the journal shows for a query a quarantined device made without internet.
-const QuarantineGroup = "quarantine"
+const QuarantineGroup = rulefile.BlockQuarantine
 
-// quarantineBlock answers NXDOMAIN to a quarantined device without internet.
-func quarantineBlock(request *model.Request) *model.Response {
-	resp := model.NewResponseWithReason(request, model.ResponseTypeBLOCKED,
-		"BLOCKED ("+QuarantineGroup+": "+rulefile.ModeBlocked+")")
-	resp.ReasonLabel = "BLOCKED (" + QuarantineGroup + ")"
-	resp.Res.Rcode = dns.RcodeNameError
-
-	if len(request.Req.Question) > 0 {
-		resp.Res.Ns = []dns.RR{util.CreateSOAForNegativeResponse(request.Req.Question[0], scheduledTTL)}
+// deviceBlock answers NXDOMAIN to a query the client's own settings block (rulefile.Verdict.Block), for q.
+// The reason names the name for an iot device, whose list the user grows from the journal.
+func deviceBlock(request *model.Request, q dns.Question, kind string) *model.Response {
+	detail := rulefile.ModeBlocked
+	if kind == IoTGroup {
+		detail = util.ExtractDomain(q)
 	}
+
+	resp := model.NewResponseWithReason(request, model.ResponseTypeBLOCKED, "BLOCKED ("+kind+": "+detail+")")
+	resp.ReasonLabel = "BLOCKED (" + kind + ")"
+	resp.Res.Rcode = dns.RcodeNameError
+	resp.Res.Ns = []dns.RR{util.CreateSOAForNegativeResponse(q, scheduledTTL)}
 
 	return resp
-}
-
-// clientNames are the client names that give a client its list groups: a kids device's and its
-// categories', or the kids ones for a quarantined device.
-func clientNames(client rulefile.Client) []string {
-	switch client.Profile {
-	case rulefile.ProfileKids:
-		names := make([]string, 0, 1+len(client.Categories))
-		names = append(names, rulefile.KidsClient)
-
-		for _, c := range client.Categories {
-			names = append(names, rulefile.CategoryClient(c))
-		}
-
-		return names
-	case rulefile.ProfileQuarantine:
-		return []string{rulefile.KidsClient}
-	default:
-		return nil
-	}
 }

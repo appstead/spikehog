@@ -147,46 +147,40 @@ func (r *Resolver) Resolve(ctx context.Context, request *model.Request) (*model.
 		client = rules.profiles.Client(r.mac(request.ClientIP), neigh.Key(request.ClientIP))
 	}
 
-	if client.Profile == rulefile.ProfileIoT {
-		if resp := iotBlock(request, client); resp != nil {
-			return resp, nil
-		}
+	verdict, blocked := decide(request, client, r.now())
+	if blocked != nil {
+		return deviceBlock(request, *blocked, verdict.Block), nil
 	}
 
-	// a quarantined device's answers expire soon, so approving it takes effect within a minute
-	if client.Profile == rulefile.ProfileQuarantine {
-		if client.NoInternet {
-			return quarantineBlock(request), nil
-		}
-
-		resp, err := r.resolve(ctx, request, rules, client)
-
+	resp, err := r.resolve(ctx, request, rules, verdict)
+	if verdict.ShortTTL {
 		return withShortTTL(resp), err
 	}
 
-	if !client.Scheduled() {
-		return r.resolve(ctx, request, rules, client)
-	}
+	return resp, err
+}
 
-	if client.ModeAt(r.now()) == rulefile.ModeBlocked {
-		if resp := r.scheduleBlock(request, client); resp != nil {
-			return resp, nil
+// decide is the client's verdict on the request (rulefile.Client.Decide): on the first question its
+// settings block, else on the last one asked; blocked is that question, or nil.
+func decide(request *model.Request, client rulefile.Client, now time.Time) (rulefile.Verdict, *dns.Question) {
+	var v rulefile.Verdict
+
+	for i, q := range request.Req.Question {
+		v = client.Decide(util.ExtractDomain(q), now)
+		if v.Block != "" {
+			return v, &request.Req.Question[i]
 		}
 	}
 
-	resp, err := r.resolve(ctx, request, rules, client)
-
-	return withShortTTL(resp), err
+	return v, nil
 }
 
-// resolve applies the user's rules, the client names of its profile (clientNames), and for a kids device
-// safe search.
+// resolve applies the user's rules, the client names of the verdict, and safe search when it says so.
 func (r *Resolver) resolve(ctx context.Context, request *model.Request, rules *ruleSets,
-	client rulefile.Client,
+	verdict rulefile.Verdict,
 ) (*model.Response, error) {
-	kids := client.Profile == rulefile.ProfileKids
-	if names := clientNames(client); len(names) > 0 {
-		request = withClientNames(request, names...)
+	if len(verdict.ClientNames) > 0 {
+		request = withClientNames(request, verdict.ClientNames...)
 	}
 
 	allowed := false
@@ -206,7 +200,7 @@ func (r *Resolver) resolve(ctx context.Context, request *model.Request, rules *r
 	}
 
 	// safe search comes before the allow rules: allowing google.com must not switch it off for children
-	if kids && len(request.Req.Question) == 1 {
+	if verdict.SafeSearch && len(request.Req.Question) == 1 {
 		q := request.Req.Question[0]
 		if target, ok := safeSearchTarget(util.ExtractDomain(q)); ok {
 			return r.safeSearch(ctx, request, q, target)
