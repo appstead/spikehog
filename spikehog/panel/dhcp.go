@@ -407,8 +407,11 @@ func (o *Ops) dhcpRound(ctx context.Context) {
 	}
 
 	d.conflictSent = c.At
-	o.notify.notify(ctx, eventDHCP, "spikehog: у мережі відповідає ще один DHCP-сервер ("+c.Server.String()+
-		"). Два сервери роздають адреси, що конфліктують: вимкніть DHCP на роутері.")
+	o.notify.notify(ctx, eventDHCP, fmt.Sprintf(tr(o.lang(),
+		"spikehog: у мережі відповідає ще один DHCP-сервер (%s). Два сервери роздають адреси, що конфліктують: "+
+			"вимкніть DHCP на роутері.",
+		"spikehog: another DHCP server answers in the network (%s). Two servers hand out conflicting addresses: "+
+			"turn DHCP off on the router."), c.Server))
 }
 
 // hostDHCPNetwork reads the default route and this machine's address on its interface.

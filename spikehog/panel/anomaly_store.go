@@ -230,9 +230,10 @@ func (o *Ops) findAnomalies(ctx context.Context, now time.Time) error {
 	}
 
 	names := o.devices.NamesByIP()
+	lang := o.lang()
 	for _, a := range added {
 		o.log.Info("Ops.findAnomalies: a device behaves unusually", "kind", a.Kind, "ip", a.IP, "count", a.Count)
-		o.notify.notify(ctx, eventAnomaly, anomalyText(a, names[a.IP]))
+		o.notify.notify(ctx, eventAnomaly, anomalyText(a, names[a.IP], lang))
 	}
 
 	return nil
@@ -255,8 +256,8 @@ func (o *Ops) watchAnomalies(ctx context.Context) {
 	}
 }
 
-// anomalyText is the notification for a new finding.
-func anomalyText(a Anomaly, name string) string {
+// anomalyText is the notification for a new finding, in lang.
+func anomalyText(a Anomaly, name, lang string) string {
 	device := a.IP
 	if name != "" {
 		device = name + " (" + a.IP + ")"
@@ -264,14 +265,22 @@ func anomalyText(a Anomaly, name string) string {
 
 	switch a.Kind {
 	case AnomalyDGA:
-		return fmt.Sprintf("spikehog: %s за 10 хвилин звертався до %d сайтів, яких не існує. Так поводиться "+
-			"шкідлива програма, що шукає свій сервер. Перегляньте журнал пристрою в панелі.", device, a.Count)
+		return fmt.Sprintf(tr(lang,
+			"spikehog: %s за 10 хвилин звертався до %d сайтів, яких не існує. Так поводиться "+
+				"шкідлива програма, що шукає свій сервер. Перегляньте журнал пристрою в панелі.",
+			"spikehog: %s asked for %d sites that do not exist in 10 minutes. Malware looking for its server "+
+				"behaves like this. Look at the device's journal in the panel."), device, a.Count)
 	case AnomalyTunnel:
-		return fmt.Sprintf("spikehog: %s за 10 хвилин надіслав %d довгих випадкових імен до %s. Так через DNS "+
-			"можуть виносити дані; так само працюють деякі антивіруси й VPN. Перегляньте журнал пристрою в панелі.",
+		return fmt.Sprintf(tr(lang,
+			"spikehog: %s за 10 хвилин надіслав %d довгих випадкових імен до %s. Так через DNS "+
+				"можуть виносити дані; так само працюють деякі антивіруси й VPN. Перегляньте журнал пристрою в панелі.",
+			"spikehog: %s sent %d long random names under %s in 10 minutes. Data can be carried out through DNS "+
+				"like this; some antivirus programs and VPNs work the same way. Look at the device's journal in the panel."),
 			device, a.Count, a.Domain)
 	default:
-		return fmt.Sprintf("spikehog: %s за 10 хвилин зробив %d запитів, а зазвичай близько %d. "+
-			"Перегляньте журнал пристрою в панелі.", device, a.Count, a.Baseline)
+		return fmt.Sprintf(tr(lang,
+			"spikehog: %s за 10 хвилин зробив %d запитів, а зазвичай близько %d. Перегляньте журнал пристрою в панелі.",
+			"spikehog: %s made %d queries in 10 minutes, where about %d is usual. Look at the device's journal in the panel."),
+			device, a.Count, a.Baseline)
 	}
 }

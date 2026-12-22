@@ -36,7 +36,7 @@ const (
 	buttonLife = time.Hour
 	// maxButtonMessages bounds the messages whose buttons the panel remembers.
 	maxButtonMessages = 256
-	// moreTimeMinutes is what "+30 хв" gives a kids device.
+	// moreTimeMinutes is what "+30 min" gives a kids device.
 	moreTimeMinutes = 30
 	// telegramActor names a button press in the log, next to people's IP addresses and assistants' tokens.
 	telegramActor = "telegram"
@@ -464,9 +464,11 @@ func (o *Ops) telegramRound(ctx context.Context) time.Duration {
 // pressed answers one button press: from the channel's chat and a person it lets press, once, within
 // buttonLife. The action runs through Ops, as the HTTP API's and MCP's do.
 func (o *Ops) pressed(ctx context.Context, tg TelegramChannel, q botCallback) {
+	lang := o.lang()
+
 	if q.Message == nil || !tg.mayPress(q.Message.Chat, q.From.ID) {
 		o.log.Warn("Ops.pressed: a press from outside the channel's chat or people is ignored")
-		o.answerPress(ctx, tg, q.ID, "Ця кнопка тут не діє.")
+		o.answerPress(ctx, tg, q.ID, tr(lang, "Ця кнопка тут не діє.", "This button does nothing here."))
 
 		return
 	}
@@ -475,21 +477,22 @@ func (o *Ops) pressed(ctx context.Context, tg TelegramChannel, q botCallback) {
 
 	switch p.state {
 	case pressGone:
-		o.answerPress(ctx, tg, q.ID, "Кнопка вже не діє. Відкрийте панель spikehog.")
+		o.answerPress(ctx, tg, q.ID, tr(lang, "Кнопка вже не діє. Відкрийте панель spikehog.",
+			"The button no longer works. Open the spikehog panel."))
 
 		return
 	case pressDone:
-		o.answerPress(ctx, tg, q.ID, "Уже зроблено: "+p.done)
+		o.answerPress(ctx, tg, q.ID, tr(lang, "Уже зроблено: ", "Done already: ")+p.done)
 
 		return
 	case pressNew:
 	}
 
-	done, err := o.runButton(ctx, p.action, o.notify.now())
+	done, err := o.runButton(ctx, p.action, o.notify.now(), lang)
 	if err != nil {
 		o.log.Warn("Ops.pressed: the button's action failed", "action", p.action.kind.name(),
 			"device", p.action.device, "error", err)
-		o.answerPress(ctx, tg, q.ID, buttonFailure(err))
+		o.answerPress(ctx, tg, q.ID, buttonFailure(err, lang))
 
 		return
 	}
@@ -519,39 +522,39 @@ func (o *Ops) answerPress(ctx context.Context, tg TelegramChannel, id, text stri
 	}
 }
 
-// runButton does what a button says and returns the line the message gets.
-func (o *Ops) runButton(ctx context.Context, a buttonAction, now time.Time) (string, error) {
+// runButton does what a button says and returns the line the message gets, in lang.
+func (o *Ops) runButton(ctx context.Context, a buttonAction, now time.Time, lang string) (string, error) {
 	at := now.Format(clockFormat)
 
 	switch a.kind {
 	case buttonApprove:
 		_, err := o.UpdateDevice(ctx, a.device, DeviceChange{Approve: true}, telegramActor)
 
-		return "Дозволено о " + at + ".", err
+		return tr(lang, "Дозволено о ", "Allowed at ") + at + ".", err
 	case buttonKeep:
 		if _, ok := o.devices.Get(a.device); !ok {
 			return "", ErrDeviceNotFound
 		}
 
-		return "Лишено в карантині о " + at + ".", nil
+		return tr(lang, "Лишено в карантині о ", "Kept in quarantine at ") + at + ".", nil
 	case buttonMoreTime:
 		more := &OverrideChange{Mode: rulefile.ProfileKids, Minutes: moreTimeMinutes}
 		_, err := o.UpdateDevice(ctx, a.device, DeviceChange{Override: more}, telegramActor)
 		until := now.Add(moreTimeMinutes * time.Minute).Format(clockFormat)
 
-		return "Додано 30 хв о " + at + ", до " + until + ".", err
+		return fmt.Sprintf(tr(lang, "Додано 30 хв о %s, до %s.", "30 min added at %s, until %s."), at, until), err
 	}
 
 	return "", errUnknownButton
 }
 
-func buttonFailure(err error) string {
+func buttonFailure(err error, lang string) string {
 	switch {
 	case errors.Is(err, ErrDeviceNotFound):
-		return "Цього пристрою вже немає в панелі."
+		return tr(lang, "Цього пристрою вже немає в панелі.", "This device is no longer in the panel.")
 	case errors.Is(err, ErrBadOverride):
-		return "Пристрій уже не дитячий."
+		return tr(lang, "Пристрій уже не дитячий.", "The device is no longer a kids device.")
 	default:
-		return "Не вдалося. Відкрийте панель spikehog."
+		return tr(lang, "Не вдалося. Відкрийте панель spikehog.", "That failed. Open the spikehog panel.")
 	}
 }

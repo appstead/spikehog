@@ -28,13 +28,14 @@ func (o *Ops) watchKidsTime(ctx context.Context) {
 }
 
 // kidsTimeRound tells about the kids devices whose schedule started a time without internet since the last
-// round, with a "+30 хв" button.
+// round, with a "+30 min" button.
 func (o *Ops) kidsTimeRound(ctx context.Context, now time.Time) {
 	devs, _ := o.devices.Snapshot()
+	lang := o.lang()
 
 	for _, d := range o.notify.kidsStarted(devs, now) {
-		more := choice{label: "+30 хв", action: buttonAction{kind: buttonMoreTime, device: d.ID}}
-		o.notify.notifyButtons(ctx, eventKidsTime, kidsTimeText(&d, now), o.offer(more))
+		more := choice{label: tr(lang, "+30 хв", "+30 min"), action: buttonAction{kind: buttonMoreTime, device: d.ID}}
+		o.notify.notifyButtons(ctx, eventKidsTime, kidsTimeText(&d, now, lang), o.offer(more))
 	}
 }
 
@@ -68,22 +69,23 @@ func (n *notifier) kidsStarted(devs []storedDevice, now time.Time) []storedDevic
 	return started
 }
 
-func kidsTimeText(d *storedDevice, now time.Time) string {
+func kidsTimeText(d *storedDevice, now time.Time, lang string) string {
 	name := d.Name
 	if name == "" {
 		name = d.IP()
 	}
 
-	text := "spikehog: на пристрої «" + name + "» за розкладом почався час без інтернету"
+	text := tr(lang, "spikehog: на пристрої «"+name+"» за розкладом почався час без інтернету",
+		"spikehog: the schedule started a time without internet on “"+name+"”")
 
 	if s, ok := d.timetable(now); ok {
 		if end, ok := s.NextChange(now); ok {
 			layout := clockFormat
 			if end.Sub(now) >= 24*time.Hour {
-				layout = "02.01 " + clockFormat
+				layout = tr(lang, "02.01 ", "2 Jan ") + clockFormat
 			}
 
-			text += ", до " + end.Format(layout)
+			text += tr(lang, ", до ", ", until ") + end.Format(layout)
 		}
 	}
 
