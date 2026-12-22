@@ -9,8 +9,9 @@ const standbyChanged = 'spikehog:standby';
 /**
  * Whether this spikehog is a standby or has standbys, for the banner and the notes on the journal and the
  * report; null until known or when it cannot be read, since those are extras (the Settings card reports errors).
+ * With pollMs it reads again that often.
  */
-export function useStandby(): StandbyView | null {
+export function useStandby(pollMs?: number): StandbyView | null {
   const [view, setView] = useState<StandbyView | null>(null);
 
   useEffect(() => {
@@ -30,12 +31,14 @@ export function useStandby(): StandbyView | null {
 
     load();
     window.addEventListener(standbyChanged, load);
+    const timer = pollMs === undefined ? undefined : setInterval(load, pollMs);
 
     return () => {
       live = false;
       window.removeEventListener(standbyChanged, load);
+      clearInterval(timer);
     };
-  }, []);
+  }, [pollMs]);
 
   return view;
 }

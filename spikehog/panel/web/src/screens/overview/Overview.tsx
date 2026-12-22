@@ -42,7 +42,7 @@ export function Overview() {
   const [lists] = useLoad(getLists);
   const [anomalies, reloadAnomalies] = useLoad(getAnomalies, pollMs);
   const [slow] = useLoad(getSlowUpstreams, pollMs);
-  const standby = useStandby();
+  const standby = useStandby(pollMs);
 
   return (
     <>
@@ -68,7 +68,7 @@ export function Overview() {
         </div>
       )}
 
-      {anomalies.kind === 'ok' && anomalies.data.items.length > 0 && (
+      {anomalies.kind === 'ok' && (anomalies.data.items.length > 0 || anomalies.data.muted > 0) && (
         <section class="card panel-card" aria-labelledby="anomalies-title">
           <div class="card-head">
             <div>
@@ -169,7 +169,7 @@ export function Overview() {
                   </span>
                   <span class="mini-main">
                     <strong>{groupTitle(g.name)}</strong>
-                    <span class="muted">{g.everyone ? t('overview.everyDevice') : t('overview.kidsOnly')}</span>
+                    <span class="muted">{t(g.everyone ? 'overview.everyDevice' : g.kids ? 'overview.kidsOnly' : 'lists.unused')}</span>
                   </span>
                   <span class="mini-count">{g.entries === null ? '—' : compact(g.entries)}</span>
                 </li>

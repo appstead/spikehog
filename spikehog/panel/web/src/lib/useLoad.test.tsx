@@ -73,4 +73,20 @@ describe('useLoad', () => {
 
     expect(screen.getByText('error')).toBeTruthy();
   });
+
+  it('waits with a poll for the request before it, however slow the server is', async () => {
+    vi.useFakeTimers();
+    const { fetcher, pending } = answers();
+    render(<View fetcher={fetcher} pollMs={1000} />);
+
+    await vi.advanceTimersByTimeAsync(3500);
+    expect(pending).toHaveLength(1);
+
+    pending[0]?.resolve('slow');
+    await settle();
+    expect(screen.getByText('slow')).toBeTruthy();
+
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(pending).toHaveLength(2);
+  });
 });

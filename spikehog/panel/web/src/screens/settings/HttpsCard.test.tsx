@@ -1,9 +1,9 @@
-import { cleanup, render, screen } from '@testing-library/preact';
+import { cleanup, fireEvent, render, screen } from '@testing-library/preact';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { changePreferences } from '../../api/preferences';
 import { fakeApi, session } from '../../test/fakeApi';
-import { ok } from '../../test/fixtures';
+import { fail, ok } from '../../test/fixtures';
 import { HttpsCard } from './HttpsCard';
 
 afterEach(() => {
@@ -39,6 +39,21 @@ describe('HttpsCard on plain HTTP', () => {
     render(<HttpsCard />);
 
     expect(await screen.findByText(/HTTPS вимкнено на сервері/)).toBeTruthy();
+  });
+
+  it('says that it could not load, and loads again on request', async () => {
+    let broken = true;
+    fakeApi({
+      'GET /api/session': session({ authenticated: true, https: { port: 8443, fingerprint } }),
+      'GET /api/preferences': () => (broken ? fail(500, 'internal') : ok(prefs)),
+    });
+    render(<HttpsCard />);
+
+    expect(await screen.findByRole('alert')).toBeTruthy();
+    broken = false;
+    fireEvent.click(screen.getByRole('button', { name: /ще раз|Повторити/ }));
+
+    expect(await screen.findByText(fingerprint)).toBeTruthy();
   });
 });
 

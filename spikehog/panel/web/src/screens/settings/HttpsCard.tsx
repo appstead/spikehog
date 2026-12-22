@@ -9,14 +9,14 @@ import { useCommands } from '../../lib/platform';
 import { useLoad } from '../../lib/useLoad';
 import { errorText } from '../../ui/errors';
 import { Fingerprint, httpsURL, onHTTPS } from '../../ui/HttpsNote';
-import { Skeleton } from '../../ui/Page';
+import { LoadError, Skeleton } from '../../ui/Page';
 import { SettingRow, Toggle } from '../../ui/SettingRow';
 import { showToast } from '../../ui/toast';
 
 /** Settings → HTTPS: trust the panel's certificate on each device, then keep to HTTPS. */
 export function HttpsCard() {
-  const [session] = useLoad(getSession);
-  const [prefs, , replace] = useLoad(getPreferences);
+  const [session, reloadSession] = useLoad(getSession);
+  const [prefs, reloadPrefs, replace] = useLoad(getPreferences);
   const [busy, setBusy] = useState(false);
   const commands = useCommands();
 
@@ -40,6 +40,22 @@ export function HttpsCard() {
       </div>
     </div>
   );
+
+  const failed = session.kind === 'error' ? session : prefs.kind === 'error' ? prefs : null;
+  if (failed !== null) {
+    return (
+      <section class="card panel-card" aria-labelledby="https-title">
+        {head}
+        <LoadError
+          text={errorText(failed.error)}
+          onRetry={() => {
+            reloadSession();
+            reloadPrefs();
+          }}
+        />
+      </section>
+    );
+  }
 
   if (session.kind !== 'ok' || prefs.kind !== 'ok') {
     return (

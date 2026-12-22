@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/preact';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { fakeApi } from '../../test/fakeApi';
-import { anomaliesBody, dgaFinding, fail, ok, overviewRoutes } from '../../test/fixtures';
+import { anomaliesBody, dgaFinding, fail, listsBody, ok, overviewRoutes, standbyPrimary } from '../../test/fixtures';
 import { Toasts } from '../../ui/toast';
 import { Overview } from './Overview';
 
@@ -88,5 +88,46 @@ describe('Overview', () => {
     expect(await screen.findByText('Розблоковано на всіх пристроях.')).toBeTruthy();
     expect(calls.filter((c) => c.key === 'POST /api/rules')).toHaveLength(1);
     expect(screen.getAllByRole('button', { name: 'Скасувати' })).toHaveLength(1);
+  });
+
+  it('offers to show muted findings again when nothing else was found', async () => {
+    const calls = fakeApi({
+      ...overviewRoutes(),
+      'GET /api/anomalies': ok(anomaliesBody([], 1)),
+      'DELETE /api/anomalies/mutes': { status: 204 },
+    });
+    render(<Overview />);
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Показувати знову' }));
+
+    await vi.waitFor(() => {
+      expect(calls.some((c) => c.key === 'DELETE /api/anomalies/mutes')).toBe(true);
+    });
+  });
+
+  it('follows its standbys while it stays open', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    fakeApi({
+      ...overviewRoutes(),
+      'GET /api/standby': () => ok(standbyPrimary({ lastSync: new Date(Date.now()).toISOString() })),
+    });
+    render(<Overview />);
+    expect(await screen.findByText(/Синхронізовано/)).toBeTruthy();
+
+    await vi.advanceTimersByTimeAsync(20 * 60_000);
+
+    expect(screen.queryByText(/давно не звертався/)).toBeNull();
+    vi.useRealTimers();
+  });
+
+  it('says that a list no device uses is not in use', async () => {
+    fakeApi({
+      ...overviewRoutes(),
+      'GET /api/lists': ok({ ...listsBody, groups: [{ name: 'adult', sources: ['https://example.com/nsfw.txt'], everyone: false, kids: false }] }),
+    });
+    render(<Overview />);
+
+    expect(await screen.findByText('Не використовується')).toBeTruthy();
+    expect(screen.queryByText('Лише дитячі пристрої')).toBeNull();
   });
 });
