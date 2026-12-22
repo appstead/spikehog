@@ -115,4 +115,11 @@ export const settings = {
   'backup.import': 'Імпорт',
   'backup.confirm': 'Відновити з копії?',
   'backup.confirmLabel': 'Відновити',
+  'backup.gone': 'Цієї копії вже немає: spikehog тримає лише останні 7.',
+  'backup.nightly': 'Нічні копії',
+  'backup.nightlyText': 'Щоночі о 03:00 spikehog зберігає копію сам і тримає останні 7. Вони лежать на тому ж пристрої, тож час від часу робіть «Експорт» на інший.',
+  'backup.nightlyNone': 'Перша нічна копія з’явиться після 03:00.',
+  'backup.nightlyOf': 'Копія за {date}',
+  'backup.nightlyDownload': 'Завантажити копію за {date}',
+  'backup.nightlyRestore': 'Відновити копію за {date}',
 } satisfies Catalog;

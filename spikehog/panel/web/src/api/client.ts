@@ -56,6 +56,7 @@ export type ErrorCode =
   | 'bad_upstream'
   | 'bad_local_name'
   | 'bad_backup'
+  | 'no_backup'
   | 'bad_devices'
   | 'too_large'
   | 'bad_scope'
@@ -100,7 +101,7 @@ const knownCodes: ReadonlySet<string> = new Set<ErrorCode>([
   'too_broad', 'bad_action', 'too_many_rules', 'rule_not_found', 'read_only_rule', 'bad_name', 'bad_kind',
   'bad_profile', 'bad_schedule', 'bad_override', 'bad_categories', 'bad_quarantine', 'bad_iot_allow', 'bad_telegram', 'bad_telegram_users', 'bad_language', 'bad_ntfy', 'bad_report_time', 'bad_version', 'no_updater', 'update_pending', 'bad_channel',
   'not_configured', 'notify_failed', 'device_not_found', 'anomaly_not_found', 'https_required', 'https_off',
-  'passkey_unavailable', 'no_passkey', 'passkey_rejected', 'passkey_expired', 'bad_passkey', 'bad_passkey_name', 'too_many_passkeys', 'passkey_not_found', 'config_unreadable', 'bad_settings', 'bad_upstream', 'bad_local_name', 'bad_backup',
+  'passkey_unavailable', 'no_passkey', 'passkey_rejected', 'passkey_expired', 'bad_passkey', 'bad_passkey_name', 'too_many_passkeys', 'passkey_not_found', 'config_unreadable', 'bad_settings', 'bad_upstream', 'bad_local_name', 'bad_backup', 'no_backup',
   'bad_devices', 'too_large', 'bad_scope', 'too_many_tokens', 'token_not_found', 'dhcp_unsupported', 'dhcp_not_running', 'dhcp_probe_needed', 'dhcp_probe_failed', 'dhcp_other_server', 'bad_dhcp', 'bad_interface', 'dhcp_not_set_up', 'bad_fixed_ip', 'fixed_ip_taken', 'no_mac',
   'standby_managed', 'not_standby', 'bad_address', 'bad_token', 'standby_self', 'primary_unreachable', 'primary_not_spikehog', 'primary_changed', 'primary_bad_token', 'primary_wrong_scope', 'primary_failed', 'sync_refused', 'sync_version',
   'cross_origin', 'bad_host', 'json_required', 'bad_request', 'not_found', 'internal', 'network', 'unexpected',

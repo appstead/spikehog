@@ -93,6 +93,7 @@ func NewServer(cfg Config, deps Deps) *Server {
 			notify:      newNotifier(cfg.PanelDir(), deps.Log),
 			anomalies:   newAnomalyStore(cfg.PanelDir()),
 			reportState: newReportState(cfg.PanelDir()),
+			nightly:     newNightlyBackups(cfg.PanelDir()),
 			prefs:       prefs,
 			updates:     newUpdateChecker(releasesURL),
 			dhcp:        newDHCPService(cfg.DataDir),
@@ -190,6 +191,7 @@ func (s *Server) sessionRoutes(r chi.Router) {
 	r.Put("/preferences", s.handleSetPreferences)
 	r.Get("/backup", s.handleBackup)
 	r.Post("/backup", s.handleRestore)
+	r.Route("/backup/nightly", s.nightlyBackupRoutes)
 	r.Get("/system", s.handleSystem)
 	r.Get("/check", s.handleCheck)
 	r.Get("/check/browser", s.handleBrowserCheck)

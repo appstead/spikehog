@@ -2,8 +2,16 @@ import type { ComponentChildren } from 'preact';
 import { Download, Router as RouterIcon, Trash2, Upload } from 'lucide-preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
 
-import { maxBackupBytes, backupURL, restoreBackup, summarizeBackup } from '../../api/backup';
-import type { BackupSummary } from '../../api/backup';
+import {
+  backupURL,
+  getNightlyBackup,
+  getNightlyBackups,
+  maxBackupBytes,
+  nightlyBackupURL,
+  restoreBackup,
+  summarizeBackup,
+} from '../../api/backup';
+import type { BackupSummary, NightlyBackup } from '../../api/backup';
 import { ApiError, optionalNumber } from '../../api/client';
 import type { ErrorCode } from '../../api/client';
 import { changePreferences, getPreferences } from '../../api/preferences';
@@ -14,7 +22,7 @@ import type { ApplyState, Provider, Settings as SettingsData, SettingsChange } f
 import { getSystem } from '../../api/system';
 import { t, tRich } from '../../i18n';
 import type { Key } from '../../i18n';
-import { fileSize, num } from '../../lib/format';
+import { fileSize, num, shortDate } from '../../lib/format';
 import { lengthProblem } from '../../lib/password';
 import { useCommands } from '../../lib/platform';
 import { navigate } from '../../lib/router';
@@ -640,6 +648,7 @@ const restoreProblems: Partial<Record<ErrorCode, Key>> = {
   bad_settings: 'backup.badSettings',
   bad_upstream: 'backup.badSettings',
   too_large: 'backup.tooLarge',
+  no_backup: 'backup.gone',
 };
 
 function restoreErrorText(err: unknown): string {
@@ -702,38 +711,45 @@ function BackupRow({ onRestored }: { readonly onRestored: () => void }) {
   };
 
   return (
-    <SettingRow title={t('backup.title')} text={t('backup.text')}>
-      <div class="setting-buttons">
-        <a class="button button-secondary button-small" href={backupURL} download>
-          <Download size={14} aria-hidden="true" />
-          {t('backup.export')}
-        </a>
-        <button
-          type="button"
-          class="button button-ghost button-small"
-          onClick={() => {
-            input.current?.click();
-          }}
-        >
-          <Upload size={14} aria-hidden="true" />
-          {t('backup.import')}
-        </button>
-        <input
-          ref={input}
-          type="file"
-          accept="application/json,.json"
-          class="sr-only"
-          tabIndex={-1}
-          aria-hidden="true"
-          onChange={(e) => {
-            const file = e.currentTarget.files?.[0];
-            e.currentTarget.value = '';
-            if (file !== undefined) {
-              void pick(file);
-            }
-          }}
-        />
-      </div>
+    <>
+      <SettingRow title={t('backup.title')} text={t('backup.text')}>
+        <div class="setting-buttons">
+          <a class="button button-secondary button-small" href={backupURL} download>
+            <Download size={14} aria-hidden="true" />
+            {t('backup.export')}
+          </a>
+          <button
+            type="button"
+            class="button button-ghost button-small"
+            onClick={() => {
+              input.current?.click();
+            }}
+          >
+            <Upload size={14} aria-hidden="true" />
+            {t('backup.import')}
+          </button>
+          <input
+            ref={input}
+            type="file"
+            accept="application/json,.json"
+            class="sr-only"
+            tabIndex={-1}
+            aria-hidden="true"
+            onChange={(e) => {
+              const file = e.currentTarget.files?.[0];
+              e.currentTarget.value = '';
+              if (file !== undefined) {
+                void pick(file);
+              }
+            }}
+          />
+        </div>
+      </SettingRow>
+      <NightlyBackups
+        onPick={(backup, summary) => {
+          setPending({ backup, summary });
+        }}
+      />
       {pending !== null && (
         <ConfirmDialog
           icon={<Upload size={20} />}
@@ -748,6 +764,82 @@ function BackupRow({ onRestored }: { readonly onRestored: () => void }) {
           {restoreText(pending.summary)}
         </ConfirmDialog>
       )}
-    </SettingRow>
+    </>
+  );
+}
+
+/** The backups the panel wrote at night; one is restored like a chosen file, after the same question. */
+function NightlyBackups({ onPick }: { readonly onPick: (backup: unknown, summary: BackupSummary) => void }) {
+  const [list, reload] = useLoad(getNightlyBackups);
+  const [opening, setOpening] = useState<string | null>(null);
+
+  const open = async (b: NightlyBackup) => {
+    setOpening(b.name);
+    try {
+      const backup = await getNightlyBackup(b.name);
+      const summary = summarizeBackup(backup);
+      if (summary === null) {
+        showToast({ tone: 'error', text: t('backup.bad') });
+
+        return;
+      }
+      onPick(backup, summary);
+    } catch (err) {
+      showToast({ tone: 'error', text: restoreErrorText(err) });
+    } finally {
+      setOpening(null);
+    }
+  };
+
+  let body: ComponentChildren = null;
+  switch (list.kind) {
+    case 'loading':
+      break;
+    case 'error':
+      body = <LoadError text={errorText(list.error)} onRetry={reload} />;
+      break;
+    case 'ok':
+      body =
+        list.data.length === 0 ? (
+          <p class="setting-text">{t('backup.nightlyNone')}</p>
+        ) : (
+          <ul class="token-list" aria-label={t('backup.nightly')}>
+            {list.data.map((b) => (
+              <li key={b.name} class="token-row">
+                <div class="token-name">
+                  <p class="setting-title">{t('backup.nightlyOf', { date: shortDate(b.created) })}</p>
+                  <p class="setting-text">{fileSize(b.size)}</p>
+                </div>
+                <a
+                  class="button button-ghost button-small"
+                  href={nightlyBackupURL(b.name)}
+                  download
+                  aria-label={t('backup.nightlyDownload', { date: shortDate(b.created) })}
+                >
+                  <Download size={14} aria-hidden="true" />
+                </a>
+                <button
+                  type="button"
+                  class="button button-secondary button-small"
+                  disabled={opening !== null}
+                  aria-label={t('backup.nightlyRestore', { date: shortDate(b.created) })}
+                  onClick={() => void open(b)}
+                >
+                  {t('backup.confirmLabel')}
+                </button>
+              </li>
+            ))}
+          </ul>
+        );
+      break;
+  }
+
+  return (
+    <>
+      <SettingRow title={t('backup.nightly')} text={t('backup.nightlyText')}>
+        {null}
+      </SettingRow>
+      {body}
+    </>
   );
 }

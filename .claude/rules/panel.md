@@ -63,7 +63,8 @@ password, sessions, and the endpoints the web UI needs. It runs as its own proce
   bot it belongs to (`telegram_bot.go`: button presses come by `getUpdates`, outbound only); `notify.json` — the
   notification channels, whose secrets no answer, log or backup carries; `anomalies.json` — the findings
   of the anomaly passes and their mutes; `report.json` — when the weekly report last went out (`report.go`);
-  `update-request` — the release `spikehog-update` is asked to install (`update.go`, native installs only;
+  `backups/` — the nightly backups (`nightly_backup.go`: the `GET /api/backup` document, one a day from
+  03:00 local time, the last 7 kept; restored through `POST /api/backup`); `update-request` — the release `spikehog-update` is asked to install (`update.go`, native installs only;
   root reads it, so it holds one `X.Y.Z` and nothing else); `standby.json` — the primary a standby copies,
   its `sync` token and the pinned CA fingerprint; `setup-code` while no password is set), written with `writeFileAtomic` (fsynced) and mode `0600`.
 - `<DataDir>/dhcp/` is shared with `spikehog-dhcp` (format in `spikehog/dhcpconf`, mode `0700`/`0600`): the

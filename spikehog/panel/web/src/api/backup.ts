@@ -1,4 +1,4 @@
-import { asRecord, field, isBool, isNumber, isRecord, request } from './client';
+import { asRecord, field, isBool, isNumber, isRecord, isString, listField, request, timeField } from './client';
 
 /** GET downloads the backup as a file (the panel names it); the browser sends the session cookie. */
 export const backupURL = '/api/backup';
@@ -47,4 +47,33 @@ export async function restoreBackup(backup: unknown): Promise<RestoreResult> {
     devices: field(o, 'devices', isNumber),
     settings: field(o, 'settings', isBool),
   };
+}
+
+/** A backup the panel wrote by itself at night (nightly_backup.go); it keeps the last 7. */
+export interface NightlyBackup {
+  readonly name: string;
+  readonly created: number;
+  /** In bytes. */
+  readonly size: number;
+}
+
+function parseNightlyBackup(v: unknown): NightlyBackup {
+  const o = asRecord(v);
+
+  return { name: field(o, 'name', isString), created: timeField(o, 'created'), size: field(o, 'size', isNumber) };
+}
+
+/** The nightly backups, newest first. */
+export async function getNightlyBackups(): Promise<NightlyBackup[]> {
+  return listField(asRecord(await request('GET', '/api/backup/nightly')), 'backups', parseNightlyBackup);
+}
+
+/** GET downloads one nightly backup as a file. */
+export function nightlyBackupURL(name: string): string {
+  return `/api/backup/nightly/file?name=${encodeURIComponent(name)}`;
+}
+
+/** One nightly backup's document, to summarize and then restore like a chosen file. */
+export async function getNightlyBackup(name: string): Promise<unknown> {
+  return request('GET', nightlyBackupURL(name));
 }

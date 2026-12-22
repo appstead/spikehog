@@ -36,6 +36,8 @@ type Ops struct {
 	// reportCache and reportState: the weekly report (report.go).
 	reportCache reportCache
 	reportState *reportState
+	// nightly are the backups the panel writes by itself (nightly_backup.go).
+	nightly *nightlyBackups
 	// prefs are the panel's own choices, shared with Server; updates is the release check (update.go).
 	prefs   *preferencesStore
 	updates *updateChecker

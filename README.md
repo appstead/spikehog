@@ -232,6 +232,11 @@ light or a dark theme.
   how often lists refresh, DNS rebinding protection, cache prefetching, blocking DNS bypass for every
   device, how long the journal is kept (1, 7 or 30 days), and the panel password. Applying them restarts the DNS server, which
   takes a few seconds.
+- **Backups** — *Settings → System → Export* saves your rules, devices and settings in one file (not the
+  password), and *Import* restores one. Every night at 03:00 (the machine's local time; later that day if
+  it was off) spikehog also saves one by itself in `data/panel/backups/` and keeps the last 7: *Nightly
+  backups* lists them, to download or restore. They sit on the same disk, so keep an exported copy
+  elsewhere too.
 
 <p align="center"><img src="spikehog/docs/assets/screens/journal.jpg" alt="Journal: every query with its device and result" width="900"></p>
 

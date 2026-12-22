@@ -21,6 +21,7 @@ const routes = () => ({
   'GET /api/lists': ok(listsBody),
   'GET /api/rules': ok({ rules: [{ domain: 'ads.example', action: 'block', source: 'panel', addedAt: '2026-12-14T10:00:00Z' }], applying: false }),
   'GET /api/settings': ok(settingsBody()),
+  'GET /api/backup/nightly': ok({ backups: [{ name: 'spikehog-backup-2026-12-21.json', created: '2026-12-21T01:00:00Z', size: 2048 }] }),
   'GET /api/system': ok(systemBody),
   'GET /api/update': ok(updateBody()),
   'GET /api/dhcp': ok(dhcpServing()),

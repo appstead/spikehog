@@ -108,4 +108,11 @@ export const settings: Readonly<Record<keyof typeof uk, Message>> = {
   'backup.import': 'Import',
   'backup.confirm': 'Restore from the backup?',
   'backup.confirmLabel': 'Restore',
+  'backup.gone': 'This backup is gone: spikehog keeps only the last 7.',
+  'backup.nightly': 'Nightly backups',
+  'backup.nightlyText': 'Every night at 03:00 spikehog saves a backup by itself and keeps the last 7. They are on the same device, so now and then use “Export” to keep one elsewhere.',
+  'backup.nightlyNone': 'The first nightly backup appears after 03:00.',
+  'backup.nightlyOf': 'Backup of {date}',
+  'backup.nightlyDownload': 'Download the backup of {date}',
+  'backup.nightlyRestore': 'Restore the backup of {date}',
 };

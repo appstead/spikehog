@@ -25,6 +25,7 @@ func (o *Ops) RunBackground(ctx context.Context) {
 	wg.Go(func() { o.watchStandby(ctx) })
 	wg.Go(func() { o.watchTelegram(ctx) })
 	wg.Go(func() { o.watchKidsTime(ctx) })
+	wg.Go(func() { o.watchBackups(ctx) })
 
 	ticker := time.NewTicker(deviceSyncEvery)
 	defer ticker.Stop()

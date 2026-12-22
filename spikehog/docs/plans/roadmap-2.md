@@ -208,6 +208,13 @@ texts (notifications, the weekly report, Telegram's buttons and answers) follow 
 
 ## 6. Nightly backups
 
+**Done.** `panel/nightly_backup.go` writes the backup document once a day from 03:00 local time (a machine that
+was off then writes it at the first round after, every 10 minutes) to `data/panel/backups/`, mode `0600`, and
+keeps the last 7; a write that fails is logged and tried again the next day. `GET /api/backup/nightly` lists
+them and `GET /api/backup/nightly/file?name=` serves one, only by its exact name. *Settings → System →
+Nightly backups* downloads one or restores it through the same question and `POST /api/backup` as a chosen
+file, so a standby refuses it as before.
+
 **Why.** A backup exists only if someone downloads it by hand.
 
 **How.**

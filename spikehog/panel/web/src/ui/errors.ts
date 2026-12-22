@@ -119,6 +119,7 @@ function codeKey(code: ErrorCode): Key {
     case 'bad_upstream':
     case 'bad_local_name':
     case 'bad_backup':
+    case 'no_backup':
     case 'bad_devices':
     case 'too_large':
     case 'bad_scope':
