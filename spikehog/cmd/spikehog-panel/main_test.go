@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"errors"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -191,5 +192,15 @@ func TestAllowHTTPCommandSaysHowToGetBackIn(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), "HTTPS only is off") {
 		t.Errorf("printed %q", out.String())
+	}
+}
+
+func TestVerifyReleaseNeedsBothNamesAndTheSums(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "SHA256SUMS")
+
+	for _, args := range [][]string{nil, {missing}, {missing, missing + ".sig"}} {
+		if err := verifyRelease(args, io.Discard); err == nil {
+			t.Errorf("verify-release %v succeeded", args)
+		}
 	}
 }

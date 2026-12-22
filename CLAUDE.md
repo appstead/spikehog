@@ -78,13 +78,15 @@ spikehog/
   linux/               native Linux install: the systemd units, incl. spikehog-update.path (install.sh installs them)
   panel/               web panel: auth, sessions, Blocky client, HTTP API, embedded UI (ui/dist, else ui/fallback)
   panel/web/           the UI's source: Preact + TypeScript, Vite; tokens.css from the Penpot tokens
-  cmd/spikehog-panel/  panel binary: serve · healthcheck · reset-password · setup-code · ca-fingerprint · allow-http
+  cmd/spikehog-panel/  panel binary: serve · healthcheck · reset-password · setup-code · ca-fingerprint · allow-http · verify-release
   cmd/spikehog-dns/    the entrypoint: runs Blocky (the spikehog binary next to it), restarts it on new settings;
                        starts spikehog-dhcp once data/dhcp exists (not on macOS), or itself as `spikehog-dns dhcp`
                        where that binary is missing
   cmd/spikehog-dhcp/   the DHCP server process (dhcpd); serves only while the panel's settings say so
   dhcpd/               DHCP server: pool, handler, socket (IP_PKTINFO, no raw sockets), probe for other servers
   dhcpconf/            files in data/dhcp shared by the panel (config, probe requests) and spikehog-dhcp (leases, status)
+  releasekey/          the project's public release key (release-key.pem, empty until there is one) and the check of
+                       a release's signature, for spikehog-update
   atomicfile/          durable file write (temp file, fsync, rename) shared by the panel and dhcpconf
   blockyconf/          the panel's settings.yml on top of config.yml: format, paths, marker, crash record,
                        supervisor
