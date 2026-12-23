@@ -507,7 +507,7 @@
 .mini-list,
 .group-list,
 .rule-list,
-.device-grid {
+.device-list {
   display: flex;
   flex-direction: column;
   gap: var(--space-sm);
@@ -1112,10 +1112,25 @@
   width: 240px;
 }
 
+/* at most --tiles in a row, and fewer where one would be narrower than --tile-min */
 .device-grid {
+  --tiles: 4;
+  --tile-min: 250px;
+
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr));
+  grid-template-columns: repeat(
+    auto-fill,
+    minmax(max(min(100%, var(--tile-min)), calc((100% - (var(--tiles) - 1) * var(--space-lg)) / var(--tiles))), 1fr)
+  );
   gap: var(--space-lg);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.device-grid-two {
+  --tiles: 2;
+  --tile-min: 300px;
 }
 
 .device-card {
@@ -1368,7 +1383,7 @@
   padding: 0 var(--space-sm);
 }
 
-/* a card at its narrowest */
+/* four in a row on a laptop */
 .device-grid .device-card {
   container-type: inline-size;
 }
@@ -1389,6 +1404,73 @@
   .device-foot .select select {
     max-width: none;
     width: 100%;
+  }
+}
+
+/* the same card as a row; the parts only some devices have go under it, across its width */
+.device-list {
+  container-type: inline-size;
+}
+
+.device-list .device-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: center;
+  gap: var(--space-md) var(--space-lg);
+  padding: var(--space-md) var(--space-lg);
+}
+
+.device-list .device-card:has(.device-edit, .schedule-editor) {
+  align-items: start;
+}
+
+.device-list .device-stats {
+  grid-template-columns: repeat(2, max-content);
+  gap: var(--space-lg);
+}
+
+.device-list .device-schedule-actions .button {
+  padding: 0 var(--space-xs);
+}
+
+.device-list .tile {
+  padding: 0;
+  background: none;
+}
+
+.device-list .tile strong {
+  font: var(--text-body-strong);
+}
+
+.device-list .device-foot {
+  margin-top: 0;
+}
+
+.device-list .device-categories,
+.device-list .device-iot,
+.device-list .device-quarantine,
+.device-list .anomalies {
+  grid-column: 1 / -1;
+}
+
+@container (min-width: 660px) {
+  .device-list .device-card {
+    grid-template-columns: minmax(0, 1fr) 300px;
+  }
+
+  .device-list .device-foot {
+    grid-row: 1;
+    grid-column: 2;
+  }
+}
+
+@container (min-width: 1100px) {
+  .device-list .device-card {
+    grid-template-columns: minmax(0, 1fr) 180px 290px 300px;
+  }
+
+  .device-list .device-foot {
+    grid-column: 4;
   }
 }
 

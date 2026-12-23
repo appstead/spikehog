@@ -21,6 +21,7 @@ afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
   history.replaceState(null, '', '/');
+  localStorage.clear();
   setLang('uk');
 });
 
@@ -127,6 +128,37 @@ describe('Devices', () => {
     page();
 
     expect(await screen.findByText(/немає групи для дитячих пристроїв/)).toBeTruthy();
+  });
+
+  it('switches between tiles and a list, and opens the next time as it was left', async () => {
+    fakeApi({ 'GET /api/devices': ok(devicesBody()) });
+    page();
+
+    const list = async () => (await screen.findByText('Планшет')).closest('ul');
+    expect((await list())?.className).toBe('device-grid');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Плитками, до 2 в ряд' }));
+    expect((await list())?.className).toBe('device-grid device-grid-two');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Списком' }));
+    expect((await list())?.className).toBe('device-list');
+    expect(screen.getByRole('button', { name: 'Списком' }).getAttribute('aria-pressed')).toBe('true');
+
+    cleanup();
+    page();
+    expect((await list())?.className).toBe('device-list');
+  });
+
+  it('offers tiles or a list on a phone, where one tile fills the width', async () => {
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query === '(max-width: 560px)', addEventListener: () => undefined, removeEventListener: () => undefined,
+    }));
+    localStorage.setItem('spikehog.devicesView', 'two');
+    fakeApi({ 'GET /api/devices': ok(devicesBody()) });
+    page();
+
+    const views = within(await screen.findByRole('group', { name: 'Вигляд' })).getAllByRole('button');
+    expect(views.map((b) => [b.getAttribute('aria-label'), b.getAttribute('aria-pressed')])).toEqual([['Плитками', 'true'], ['Списком', 'false']]);
   });
 
   it('opens the journal of a device', async () => {
