@@ -164,12 +164,14 @@ download() {
 }
 
 # stage <from dir> [link]: puts FILES found there next to the installed ones, as <file>.new. A full disk stops
-# here, with nothing replaced. link: hard links, which need no space, for the copy keep_previous made.
+# here, with nothing replaced. link: hard links, which need no space, for the copy keep_previous made. A file
+# that was not replaced is left out: GNU mv refuses to rename a file onto a hard link of itself.
 stage() {
   unstage
   mkdir -p "$DIR/bin" || return 1
   for f in $FILES; do
     [ -f "$1/$f" ] || continue
+    if [ "${2:-}" = link ] && cmp -s "$1/$f" "$DIR/$f"; then continue; fi
     if [ "${2:-}" != link ] || ! ln "$1/$f" "$DIR/$f.new" 2> /dev/null; then
       cp "$1/$f" "$DIR/$f.new" || return 1
     fi
@@ -182,13 +184,11 @@ unstage() {
   for f in $FILES; do rm -f "${DIR:?}/${f:?}.new"; done
 }
 
-# commit: each staged file is renamed into place, so a running program keeps its file. unstage: a rename onto
-# a hard link of the same file (a rollback) does nothing and leaves the .new behind.
+# commit: each staged file is renamed into place, so a running program keeps its file.
 commit() {
   for f in $FILES; do
     [ ! -f "$DIR/$f.new" ] || mv -f "$DIR/$f.new" "$DIR/$f" || return 1
   done
-  unstage
 }
 
 # keep <file> <copy>: a hard link when it can be: every file here is replaced by a rename, never written to.
