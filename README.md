@@ -610,7 +610,7 @@ The panel looks for a new release once a day (one request to GitHub's release li
 network; Settings → Updates turns it off) and says when one is out. On a native install (macOS, Linux
 without Docker) **Update to …** there installs it: `spikehog-update`, a small root job that watches for the
 panel's request, downloads that release from this project's GitHub releases, checks it against the
-release's `SHA256SUMS` and, once the project signs its releases, the signature on that file, swaps the
+release's `SHA256SUMS` and, from 0.5.1 on, the project's signature on that file, swaps the
 programs and restarts the services. If the new release does not pass its health checks, or a power cut stops
 the update halfway, the previous one is put back. The panel itself never runs as root; under Docker it shows
 the installer command instead, since it has no access to Docker. The last outcome is in
@@ -733,7 +733,8 @@ installable only once its tag is pushed. The Go and Node base images are pinned 
 `spikehog/Dockerfile`; CI runs `govulncheck` with that Go version.
 
 **Signing.** The updater on native installs runs as root, and checksums alone do not show who made a release.
-With a key, `SHA256SUMS` is signed, and spikehog refuses an update without that signature. To set it up once:
+So CI signs `SHA256SUMS`, and spikehog from 0.5.1 on refuses an update from the panel without that signature
+(the installer checks only the checksums). The key was made once, like this:
 
 ```sh
 openssl genpkey -algorithm ed25519 -out release-signing.pem      # the private key: never commit it
@@ -742,8 +743,8 @@ gh secret set RELEASE_SIGNING_KEY --repo appstead/spikehog < release-signing.pem
 ```
 
 Keep `release-signing.pem` offline (a password manager), delete it from the disk and commit
-`release-key.pem`. Set the secret before the first release that has the public key in it: from then on, installs
-accept only signed releases, and a lost key means that every native install must run the installer once.
+`release-key.pem`. Installs accept only releases signed with the key they carry, so a lost or replaced key means
+that every native install must run the installer once.
 macOS's own `openssl` (LibreSSL) may not know ed25519; Homebrew's does.
 
 ### Keeping up with Blocky

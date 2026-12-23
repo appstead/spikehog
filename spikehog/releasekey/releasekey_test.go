@@ -49,8 +49,9 @@ func TestOnlyTheProjectsSignatureOverTheseSumsIsAccepted(t *testing.T) {
 	}
 }
 
-func TestTheBuiltInKeyIsAbsentOrUsable(t *testing.T) {
-	if err := Verify(nil, nil); !errors.Is(err, ErrNoKey) && !errors.Is(err, ErrBadSignature) {
-		t.Fatal(err)
+// An empty or damaged key file would build all the same, and installs would stop checking who made a release.
+func TestTheBuiltInKeyRefusesAnUnsignedRelease(t *testing.T) {
+	if err := Verify([]byte("sums"), nil); !errors.Is(err, ErrBadSignature) {
+		t.Fatalf("got %v, want %v", err, ErrBadSignature)
 	}
 }

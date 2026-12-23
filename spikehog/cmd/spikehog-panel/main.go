@@ -348,7 +348,7 @@ func allowHTTP(cfg panel.Config, out io.Writer) error {
 }
 
 // verifyRelease checks the files SHA256SUMS and SHA256SUMS.sig of a release. A build without a release key
-// warns and accepts: until the project signs its releases, the checksums are all there is.
+// (a fork's own) warns and accepts: the checksums are all it has.
 func verifyRelease(args []string, warn io.Writer) error {
 	const files = 2
 	if len(args) != files {
