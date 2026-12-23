@@ -1,4 +1,4 @@
-import { ChevronDown, ChevronRight, Lock, Pencil, Search, ShieldCheck, Wifi } from 'lucide-preact';
+import { ChevronDown, ChevronRight, Columns2, Columns4, LayoutGrid, List, Lock, Pencil, Search, ShieldCheck, Wifi } from 'lucide-preact';
 import { useRef, useState } from 'preact/hooks';
 
 import { getAnomalies } from '../../api/anomalies';
@@ -7,9 +7,12 @@ import { deviceKinds, getDevices, maxDeviceName, updateDevice } from '../../api/
 import type { Device, DeviceChange, DeviceKind, DeviceList, Profile } from '../../api/devices';
 import { t } from '../../i18n';
 import type { Key } from '../../i18n';
+import { rememberDevicesView, storedDevicesView } from '../../lib/devicesView';
+import type { DevicesView } from '../../lib/devicesView';
 import { ago, num, percent } from '../../lib/format';
 import { navigate } from '../../lib/router';
 import { useLoad } from '../../lib/useLoad';
+import { phoneQuery, useMedia } from '../../lib/useMedia';
 import { Alert } from '../../ui/Alert';
 import { AnomalyList } from '../../ui/Anomalies';
 import { DeviceIcon, autoName, deviceTitle, kindTitle } from '../../ui/DeviceIcon';
@@ -38,6 +41,12 @@ const sortLabels: Readonly<Record<Sort, Key>> = {
   seen: 'devices.sortSeen',
 };
 
+const viewClasses: Readonly<Record<DevicesView, string>> = {
+  two: 'device-grid device-grid-two',
+  four: 'device-grid',
+  list: 'device-list',
+};
+
 /** Saves what changed on a device and says what happened; resolves to true on success. */
 async function save(d: Device, change: DeviceChange, done: string): Promise<boolean> {
   try {
@@ -60,6 +69,8 @@ export function Devices() {
   const [anomalies, reloadAnomalies] = useLoad(getAnomalies, pollMs);
   const [tab, setTab] = useState<Tab>('all');
   const [sort, setSort] = useState<Sort>('queries');
+  const [view, setView] = useState(storedDevicesView);
+  const phone = useMedia(phoneQuery);
   const [search, setSearch] = useState('');
   const [later, setLater] = useState<ReadonlySet<string>>(new Set());
   // the banner stays on its device while that is new: the list's order changes with every poll
@@ -148,6 +159,24 @@ export function Devices() {
           />
         </label>
         <span class="filters-end">
+          <Segmented
+            label={t('devices.view')}
+            value={phone && view === 'two' ? 'four' : view}
+            options={[
+              // one tile fills a phone's width, so there is nothing to pick between two and four
+              ...(phone
+                ? [{ value: 'four' as const, label: t('devices.viewTiles'), icon: <LayoutGrid size={16} aria-hidden="true" /> }]
+                : [
+                    { value: 'two' as const, label: t('devices.viewTwo'), icon: <Columns2 size={16} aria-hidden="true" /> },
+                    { value: 'four' as const, label: t('devices.viewFour'), icon: <Columns4 size={16} aria-hidden="true" /> },
+                  ]),
+              { value: 'list', label: t('devices.viewList'), icon: <List size={16} aria-hidden="true" /> },
+            ]}
+            onChange={(v) => {
+              setView(v);
+              rememberDevicesView(v);
+            }}
+          />
           <label class="select">
             <span class="sr-only">{t('devices.sort')}</span>
             <select
@@ -179,7 +208,7 @@ export function Devices() {
           <p>{t('devices.nothingFoundText')}</p>
         </section>
       ) : (
-        <ul class="device-grid">
+        <ul class={viewClasses[view]}>
           {shown.map((d) => (
             <DeviceCard
               key={d.id}

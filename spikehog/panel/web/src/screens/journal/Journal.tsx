@@ -570,6 +570,10 @@ function Details({ entry: e, deviceName, hide, onChanged }: DetailsProps) {
         ) : (
           <p class="muted mono">{e.reason}</p>
         )}
+        <p class="muted details-extra">
+          {t('journal.type')}: {e.type}
+          {!blocked && ` · ${t('journal.responseTime')}: ${t('journal.ms', { n: num(e.durationMs) })}`}
+        </p>
         <p class="muted">
           {iot
             ? t('journal.iotHint', { who })
