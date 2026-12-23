@@ -400,7 +400,11 @@ func (s *server) stop() {
 	}
 
 	s.closeConn()
-	<-s.served
+
+	if err := <-s.served; err != nil {
+		s.log.Warn("dhcpd: the socket failed while it was being closed", "error", err)
+	}
+
 	s.served = nil
 	s.log.Info("dhcpd: stopped serving")
 }

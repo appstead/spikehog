@@ -394,7 +394,10 @@ func crashLate(t *testing.T, paths Paths, c *clock) *fakeProcess {
 		return nil
 	case next := <-blocky.started:
 		cancel()
-		<-result
+
+		if err := <-result; err != nil && !errors.Is(err, ErrExited) {
+			t.Errorf("Run = %v after it was stopped", err)
+		}
 
 		return next
 	case <-time.After(5 * time.Second):
