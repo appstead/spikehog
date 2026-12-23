@@ -7,7 +7,7 @@
 #   sh /opt/spikehog/install.sh uninstall [--purge]
 #
 # Environment overrides:
-#   SPIKEHOG_VERSION  release to install: its files and its image  (default 0.5.0)
+#   SPIKEHOG_VERSION  release to install: its files and its image  (default 0.5.1)
 #   SPIKEHOG_DIR    install directory              (default /opt/spikehog; for the copy an install keeps, its own)
 #   SPIKEHOG_IMAGE  container image                (default ghcr.io/appstead/spikehog:$SPIKEHOG_VERSION)
 #   SPIKEHOG_NATIVE=1  install natively (systemd services, no Docker); 0: Docker. Default: the way spikehog
@@ -21,7 +21,7 @@
 
 set -eu
 
-SPIKEHOG_VERSION=${SPIKEHOG_VERSION:-0.5.0}
+SPIKEHOG_VERSION=${SPIKEHOG_VERSION:-0.5.1}
 
 # own_dir <script>: the directory of the copy save_installer left in a Docker install, so it acts on that install
 # and not on /opt/spikehog. The .env line tells it from a source checkout.
