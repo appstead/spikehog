@@ -39,6 +39,23 @@ describe('Lists', () => {
     expect(screen.getByText('cdn.jsdelivr.net/…/pro.txt')).toBeTruthy();
   });
 
+  it('names the lists the settings of the panel add, and who they apply to', async () => {
+    fakeApi({
+      'GET /api/rules': ok(rules),
+      'GET /api/lists': ok({
+        ...listsBody,
+        groups: [
+          { name: 'doh', sources: ['https://example.com/doh.txt'], entries: 3000, everyone: true, kids: true },
+          { name: 'nrd', sources: ['https://example.com/nrd.txt'], everyone: true, kids: true },
+        ],
+      }),
+    });
+    page();
+
+    expect((await screen.findByText('Обхід DNS')).closest('li')?.textContent).toContain('Усі пристрої');
+    expect(screen.getByText('Нові домени').closest('li')?.textContent).toContain('Усі пристрої');
+  });
+
   it('starts a list refresh', async () => {
     const calls = fakeApi({
       'GET /api/lists': ok(listsBody),

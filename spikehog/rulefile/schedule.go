@@ -215,7 +215,14 @@ type Client struct {
 	iot        *Set
 	// Categories are a kids client's extra list groups (CategoryClient).
 	Categories []string
-	schedule   *compiled
+	// PausedUntil: the client gets no answers before then, whatever its profile (BlockPause).
+	PausedUntil time.Time
+	schedule    *compiled
+}
+
+// Paused reports whether the client is paused at t.
+func (c Client) Paused(t time.Time) bool {
+	return t.Before(c.PausedUntil)
 }
 
 // Scheduled reports whether the client has a schedule or an override; its answers should then expire soon.

@@ -189,7 +189,7 @@ func TestABackupKeepsAnIoTListAndRestartsAnUnfinishedLearning(t *testing.T) {
 	_, _ = d.Update(idAt(t, d, "192.168.0.41"), DeviceChange{Profile: iotProfile()})
 
 	fresh, _ := testDevices(t)
-	if _, err := fresh.Import(d.Customized()); err != nil {
+	if _, err := fresh.Import(d.Customized(), importOptions{}); err != nil {
 		t.Fatal(err)
 	}
 

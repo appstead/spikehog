@@ -84,6 +84,12 @@ func (s *Server) verifyMCPToken(_ context.Context, secret string, r *http.Reques
 
 	s.mcpLimiter.Succeed(addr)
 
+	if tok.Scope == ScopeSync { // a standby's token copies the backup, nothing more
+		s.log.Warn("Server.verifyMCPToken: a sync token is not for /mcp", "client", addr, "token", tok.Name)
+
+		return nil, auth.ErrInvalidToken
+	}
+
 	return &auth.TokenInfo{
 		Scopes: []string{string(tok.Scope)},
 		UserID: tok.ID,
@@ -157,7 +163,7 @@ func userFacing(err error) bool {
 
 	reasons := []error{
 		ErrBadDomain, ErrTooBroad, ErrTooManyRules, ErrRuleNotFound, ErrReadOnlyRule, ErrBadDuration,
-		ErrDeviceNotFound, ErrBadDeviceName, ErrBadDeviceKind, ErrBadDeviceProfile,
+		ErrDeviceNotFound, ErrBadDeviceName, ErrBadDeviceKind, ErrBadDeviceProfile, ErrStandbyManaged,
 	}
 
 	return slices.ContainsFunc(reasons, func(target error) bool { return errors.Is(err, target) })

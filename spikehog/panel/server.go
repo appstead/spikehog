@@ -21,9 +21,12 @@ import (
 )
 
 const (
-	cookieName   = "spikehog_session"
-	maxBodyBytes = 4 << 10
-	maxPause     = 24 * time.Hour
+	// Two names, since a browser drops a plain HTTP cookie that would replace a Secure one of the same name,
+	// and cookies ignore the port; __Host- also ties the HTTPS one to this host.
+	cookieName       = "spikehog_login"
+	secureCookieName = "__Host-spikehog_login"
+	maxBodyBytes     = 4 << 10
+	maxPause         = 24 * time.Hour
 
 	// img-src lets the setup check load an image from a probe name (rulefile.BrowserCheckDomain), which
 	// never resolves: only the DNS lookup it makes matters, and spikehog answers it locally
@@ -93,8 +96,14 @@ func NewServer(cfg Config, deps Deps) *Server {
 			notify:      newNotifier(cfg.PanelDir(), deps.Log),
 			anomalies:   newAnomalyStore(cfg.PanelDir()),
 			reportState: newReportState(cfg.PanelDir()),
+			nightly:     newNightlyBackups(cfg.PanelDir()),
 			prefs:       prefs,
 			updates:     newUpdateChecker(releasesURL),
+			dhcp:        newDHCPService(cfg.DataDir),
+			hostAddrs:   systemHostAddrs,
+			slowDNS:     newSlowDNSWatch(),
+			standby:     loadStandbyLogged(cfg.PanelDir(), deps.Log),
+			standbys:    &standbyRegistry{dnsPort: "53"},
 			release:     version,
 			log:         deps.Log,
 		},
@@ -143,6 +152,7 @@ func (s *Server) Handler() http.Handler {
 		r.Post("/login/passkey/begin", s.handlePasskeyLoginBegin)
 		r.Post("/login/passkey", s.handlePasskeyLogin)
 		r.Post("/logout", s.handleLogout)
+		r.Get(syncPath, s.handleSync) // a standby's access token, not a session
 
 		r.Group(s.sessionRoutes)
 
@@ -160,12 +170,13 @@ func (s *Server) Handler() http.Handler {
 
 // sessionRoutes are the endpoints that need a session.
 func (s *Server) sessionRoutes(r chi.Router) {
-	r.Use(s.requireSession)
+	r.Use(s.requireSession, s.standbyReadOnly)
 
 	r.Get("/status", s.handleStatus)
 	r.Post("/pause", s.handlePause)
 	r.Post("/resume", s.handleResume)
 	r.Get("/stats", s.handleStats)
+	r.Get("/dns/speed", s.handleDNSSpeed)
 	r.Post("/password", s.handlePassword)
 	r.Get("/queries", s.handleQueries)
 	r.Get("/queries/counts", s.handleQueryCounts)
@@ -175,30 +186,26 @@ func (s *Server) sessionRoutes(r chi.Router) {
 	r.Delete("/rules", s.handleRemoveRule)
 	r.Get("/lists", s.handleLists)
 	r.Post("/lists/refresh", s.handleRefreshLists)
-	r.Get("/devices", s.handleDevices)
-	r.Put("/devices", s.handleUpdateDevice)
-	r.Put("/devices/quarantine", s.handleSetQuarantine)
-	r.Get("/devices/export", s.handleExportDevices)
-	r.Post("/devices/import", s.handleImportDevices)
+	r.Route("/devices", s.deviceRoutes)
 	r.Get("/settings", s.handleSettings)
 	r.Put("/settings", s.handleChangeSettings)
 	r.Get("/preferences", s.handlePreferences)
 	r.Put("/preferences", s.handleSetPreferences)
 	r.Get("/backup", s.handleBackup)
 	r.Post("/backup", s.handleRestore)
+	r.Route("/backup/nightly", s.nightlyBackupRoutes)
 	r.Get("/system", s.handleSystem)
-	r.Get("/check", s.handleCheck)
-	r.Get("/check/browser", s.handleBrowserCheck)
-	r.Get("/tokens", s.handleTokens)
-	r.Post("/tokens", s.handleCreateToken)
-	r.Delete("/tokens", s.handleRevokeToken)
+	r.Route("/check", s.checkRoutes)
+	r.Route("/tokens", s.tokenRoutes)
 	r.Route("/notifications", s.notifyRoutes)
 	r.Route("/iot", s.iotRoutes)
 	r.Route("/anomalies", s.anomalyRoutes)
 	r.Get("/report", s.handleReport)
+	s.dhcpRoutes(r)
 	r.Get("/update", s.handleUpdate)
 	r.Post("/update", s.handleStartUpdate)
 	r.Route("/passkeys", s.passkeyRoutes)
+	r.Route("/standby", s.standbyRoutes)
 	r.Get("/tls/ca.crt", s.handleCACert)
 }
 
@@ -442,7 +449,7 @@ func (s *Server) cookie(r *http.Request, value string, maxAge int) *http.Cookie 
 	// Secure cookie would never be sent back. HttpOnly and SameSite=Strict always apply.
 	return &http.Cookie{ //nolint:gosec // G124: Secure is set whenever the request came over TLS
 
-		Name:     cookieName,
+		Name:     sessionCookie(r),
 		Value:    value,
 		Path:     "/",
 		MaxAge:   maxAge,
@@ -464,8 +471,17 @@ func (s *Server) requireSession(next http.Handler) http.Handler {
 	})
 }
 
+// sessionCookie is the name of the session cookie on r's connection.
+func sessionCookie(r *http.Request) string {
+	if r.TLS != nil {
+		return secureCookieName
+	}
+
+	return cookieName
+}
+
 func sessionToken(r *http.Request) string {
-	c, err := r.Cookie(cookieName)
+	c, err := r.Cookie(sessionCookie(r))
 	if err != nil {
 		return ""
 	}

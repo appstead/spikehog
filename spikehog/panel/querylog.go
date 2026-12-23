@@ -51,8 +51,8 @@ const blockyBlocked = "BLOCKED"
 type QueryFilter struct {
 	// Status keeps only blocked or only allowed queries.
 	Status QueryStatus
-	// Client keeps the queries of one device address.
-	Client string
+	// Clients keeps the queries of these addresses; nil is every address, an empty list none.
+	Clients []string
 	// Search keeps domains containing this text (case-insensitive).
 	Search string
 	// Since keeps queries made at or after this time (inclusive, to the second).
@@ -284,9 +284,14 @@ func (q *QueryLog) conditions(ctx context.Context, f QueryFilter) (string, []any
 		args = append(args, blockyBlocked)
 	}
 
-	if f.Client != "" {
-		where = append(where, "client_ip = ?")
-		args = append(args, f.Client)
+	if f.Clients != nil {
+		clients, err := json.Marshal(f.Clients)
+		if err != nil {
+			return "", nil, fmt.Errorf("encode the addresses: %w", err)
+		}
+
+		where = append(where, "client_ip IN (SELECT value FROM json_each(?))")
+		args = append(args, string(clients))
 	}
 
 	if f.Search != "" {
@@ -297,12 +302,16 @@ func (q *QueryLog) conditions(ctx context.Context, f QueryFilter) (string, []any
 	return strings.Join(where, " AND "), args, nil
 }
 
+// rowidBounds asks for each end apart: SQLite reads one end from the table's edge, but both at once by
+// scanning a whole index.
+const rowidBounds = "SELECT (SELECT min(rowid) FROM log_entries), (SELECT max(rowid) FROM log_entries)"
+
 // sinceRowid returns a rowid such that rows at or above it were made at or after since. It binary
 // searches rowids, comparing times inside SQLite, which parses the zone offset Blocky writes.
 // Blocky inserts rows in time order, so time grows with rowid; gaps left by the retention cleanup are fine.
 func (q *QueryLog) sinceRowid(ctx context.Context, since time.Time) (int64, error) {
 	var lo, hi sql.NullInt64
-	if err := q.db.QueryRowContext(ctx, "SELECT min(rowid), max(rowid) FROM log_entries").Scan(&lo, &hi); err != nil {
+	if err := q.db.QueryRowContext(ctx, rowidBounds).Scan(&lo, &hi); err != nil {
 		return 0, fmt.Errorf("query log bounds: %w", err)
 	}
 	if !lo.Valid {
@@ -534,6 +543,7 @@ func (q *QueryLog) Counts(ctx context.Context, f QueryFilter) (QueryCounts, erro
 
 	args = append([]any{blockyBlocked, blockyBlocked}, args...)
 
+	//nolint:gosec // G701: only fixed condition strings are joined; every value is a bound argument
 	err = q.db.QueryRowContext(ctx, `
 		SELECT count(*), coalesce(sum(response_type = ?), 0),
 		       coalesce(sum(response_type = ? AND `+threatsCondition+`), 0)

@@ -6,6 +6,8 @@
 //	spikehog-panel setup-code       print the one-time code the first password needs (exit 1 once a password is set)
 //	spikehog-panel ca-fingerprint   print the SHA-256 fingerprint of the panel's HTTPS certificate authority
 //	spikehog-panel allow-http       turn "HTTPS only" off, when HTTPS stopped working
+//	spikehog-panel verify-release SUMS SIG
+//	                                exit 0 if SIG signs SUMS with the project's key (spikehog-update calls it)
 package main
 
 import (
@@ -25,6 +27,7 @@ import (
 	_ "time/tzdata" // the image is scratch: no zoneinfo, and kids schedules run on the TZ wall clock
 
 	"github.com/0xERR0R/blocky/spikehog/panel"
+	"github.com/0xERR0R/blocky/spikehog/releasekey"
 )
 
 const (
@@ -62,9 +65,11 @@ func main() {
 		err = printCAFingerprint(cfg, os.Stdout)
 	case "allow-http":
 		err = allowHTTP(cfg, os.Stdout)
+	case "verify-release":
+		err = verifyRelease(os.Args[2:], os.Stderr)
 	default:
 		err = fmt.Errorf("unknown command %q (use: healthcheck, reset-password, setup-code, ca-fingerprint, "+
-			"allow-http)", cmd)
+			"allow-http, verify-release)", cmd)
 	}
 
 	if err != nil {
@@ -338,6 +343,32 @@ func allowHTTP(cfg panel.Config, out io.Writer) error {
 	_, err := fmt.Fprintln(out, "HTTPS only is off: the panel answers plain HTTP again within 10 seconds. A browser "+
 		"that got HSTS keeps HTTPS for that address; open the panel by another name or IP address, or clear "+
 		"the site's data in the browser.")
+
+	return err
+}
+
+// verifyRelease checks the files SHA256SUMS and SHA256SUMS.sig of a release. A build without a release key
+// warns and accepts: until the project signs its releases, the checksums are all there is.
+func verifyRelease(args []string, warn io.Writer) error {
+	const files = 2
+	if len(args) != files {
+		return errors.New("use: verify-release SHA256SUMS SHA256SUMS.sig")
+	}
+
+	sums, err := os.ReadFile(args[0]) //nolint:gosec // G703: spikehog-update names the files it downloaded
+	if err != nil {
+		return err
+	}
+
+	sig, err := os.ReadFile(args[1]) //nolint:gosec // G703: spikehog-update names the files it downloaded
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+
+	err = releasekey.Verify(sums, sig)
+	if errors.Is(err, releasekey.ErrNoKey) {
+		_, err = fmt.Fprintln(warn, "spikehog-panel: the release's signature is not checked:", err)
+	}
 
 	return err
 }

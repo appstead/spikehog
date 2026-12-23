@@ -49,6 +49,48 @@ jobs:
           go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
           govulncheck ./spikehog/...
 
+  # The gates of CLAUDE.md for spikehog's own code. The shell tests stub every system tool, macOS's included.
+  # They are not in the "image" job's needs: a required check that is skipped counts as passed.
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Toolchain versions from the Dockerfile
+        id: tools
+        run: |
+          go=$(sed -n 's/^FROM .*golang:\([0-9][0-9.]*\)-alpine@sha256:.*/\1/p' spikehog/Dockerfile)
+          node=$(sed -n 's/^FROM .*node:\([0-9][0-9.]*\)-alpine@sha256:.*/\1/p' spikehog/Dockerfile)
+          if [ -z "$go" ] || [ -z "$node" ]; then echo "::error::no pinned golang or node image in spikehog/Dockerfile"; exit 1; fi
+          echo "go=$go" >> "$GITHUB_OUTPUT"
+          echo "node=$node" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ steps.tools.outputs.go }}
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ steps.tools.outputs.node }}
+
+      - name: Shell
+        run: |
+          scripts=$(find spikehog -name '*.sh' -not -path '*/node_modules/*' | sort)
+          for f in $scripts; do sh -n "$f"; done
+          shellcheck -s sh $scripts
+          for f in $(printf '%s\n' $scripts | grep '_test\.sh$'); do sh "$f"; done
+
+      - name: Web UI
+        working-directory: spikehog/panel/web
+        run: npm ci && npm run check && npm run build
+
+      - name: Go
+        env:
+          GOTOOLCHAIN: local
+        run: go test -race ./spikehog/...
+
   # Pull requests run untrusted code, so they build without a registry token and push nothing.
   # The job id is "image": main's ruleset requires a check of that name.
   image:
@@ -73,9 +115,10 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
+  # Waits for the archives too: :latest must not move to a version whose GitHub release cannot be made.
   publish:
     if: github.event_name != 'pull_request'
-    needs: govulncheck
+    needs: [govulncheck, checks, archives]
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -200,6 +243,22 @@ jobs:
         with:
           name: archives
           path: dist
+
+      # RELEASE_SIGNING_KEY: the ed25519 private key (PEM) whose public half is spikehog/releasekey/release-key.pem.
+      # An installed spikehog-update with that key refuses a release without this signature.
+      - name: Sign SHA256SUMS
+        env:
+          RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
+        run: |
+          if [ -z "$RELEASE_SIGNING_KEY" ]; then
+            echo "::warning::no RELEASE_SIGNING_KEY secret: this release is not signed"
+            exit 0
+          fi
+          key=$(mktemp)
+          trap 'rm -f "$key"' EXIT
+          printf '%s\n' "$RELEASE_SIGNING_KEY" > "$key"
+          openssl pkeyutl -sign -rawin -inkey "$key" -in dist/SHA256SUMS -out "$RUNNER_TEMP/sig"
+          base64 -w 0 "$RUNNER_TEMP/sig" > dist/SHA256SUMS.sig
 
       - name: GitHub release
         env:

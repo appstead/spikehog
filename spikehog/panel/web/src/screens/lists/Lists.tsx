@@ -6,9 +6,9 @@ import { getLists, refreshLists } from '../../api/lists';
 import type { ListGroup, Lists as ListsData } from '../../api/lists';
 import { listRules, removeRule, setRule } from '../../api/rules';
 import type { Rule, RuleAction } from '../../api/rules';
+import { t, tRich } from '../../i18n';
 import { ago, num, shortDate } from '../../lib/format';
 import { groupDescription, groupTitle, threatsGroup } from '../../lib/groups';
-import { plural } from '../../lib/plural';
 import { useInFlight } from '../../lib/useInFlight';
 import { useLoad } from '../../lib/useLoad';
 import { Alert } from '../../ui/Alert';
@@ -18,6 +18,7 @@ import { LoadError, PageHeader, Skeleton } from '../../ui/Page';
 import { changeText, ruleErrorText } from '../../ui/ruleActions';
 import { Segmented } from '../../ui/Segmented';
 import { showToast } from '../../ui/toast';
+import { SiteCheckCard } from './SiteCheck';
 
 /** While a refresh runs (or a rule is being applied) the screen asks this often. */
 const busyPollMs = 3000;
@@ -25,7 +26,8 @@ const busyPollMs = 3000;
 export function Lists() {
   return (
     <>
-      <PageHeader title="Списки" subtitle="Що блокує spikehog, і ваші власні правила" />
+      <PageHeader title={t('lists.title')} subtitle={t('lists.subtitle')} />
+      <SiteCheckCard />
       <div class="lists-grid">
         <Blocklists />
         <MyRules />
@@ -66,12 +68,12 @@ function Blocklists() {
     <section class="card panel-card">
       <div class="card-head">
         <div>
-          <h2>Підключені блоклисти</h2>
-          <p>{state.kind === 'ok' ? summary(state.data) : 'Списки з config.yml'}</p>
+          <h2>{t('lists.blocklists')}</h2>
+          <p>{state.kind === 'ok' ? summary(state.data) : t('lists.fromConfig')}</p>
         </div>
         <button type="button" class="button button-secondary button-small" disabled={running || starting} onClick={() => void refresh()}>
           <RefreshCw size={14} aria-hidden="true" class={running ? 'spin' : undefined} />
-          {running ? 'Оновлюється…' : 'Оновити зараз'}
+          {running ? t('lists.refreshing') : t('lists.refresh')}
         </button>
       </div>
       {state.kind === 'loading' && <Skeleton height={200} />}
@@ -79,19 +81,14 @@ function Blocklists() {
       {state.kind === 'ok' && (
         <>
           {state.data.refresh.failed && !running && (
-            <Alert tone="error">
-              Не всі списки вдалося завантажити. spikehog далі блокує за останньою збереженою копією; наступна спроба — за
-              розкладом.
-            </Alert>
+            <Alert tone="error">{t('lists.failed')}</Alert>
           )}
           <ul class="group-list">
             {state.data.groups.map((g) => (
               <GroupRow key={g.name} group={g} />
             ))}
           </ul>
-          <p class="footnote">
-            Додати чи вимкнути список можна в config.yml на сервері — у панелі це з’явиться згодом.
-          </p>
+          <p class="footnote">{t('lists.addInConfig')}</p>
         </>
       )}
     </section>
@@ -100,13 +97,13 @@ function Blocklists() {
 
 function summary(l: ListsData): string {
   const total = l.groups.reduce((n, g) => n + (g.entries ?? 0), 0);
-  const parts = [`${num(total)} ${plural(total, 'домен', 'домени', 'доменів')}`];
+  const parts = [t('lists.domains', { count: total, n: num(total) })];
   if (l.refresh.running) {
-    parts.push('оновлюється');
+    parts.push(t('lists.updating'));
   } else if (l.refresh.finishedAt !== null) {
-    parts.push(`оновлено ${ago(l.refresh.finishedAt, Date.now())}`);
+    parts.push(t('lists.updated', { ago: ago(l.refresh.finishedAt, Date.now()) }));
   } else if (l.refreshPeriodSec > 0) {
-    parts.push(`оновлюються кожні ${num(Math.round(l.refreshPeriodSec / 3600))} год`);
+    parts.push(t('lists.period', { hours: num(Math.round(l.refreshPeriodSec / 3600)) }));
   }
 
   return parts.join(' · ');
@@ -123,11 +120,17 @@ function GroupRow({ group: g }: { readonly group: ListGroup }) {
       <div class="group-main">
         <div class="group-title">
           <strong>{groupTitle(g.name)}</strong>
-          {g.everyone ? <Badge tone="brand">Усі пристрої</Badge> : g.kids ? <Badge tone="warning">Дитячий профіль</Badge> : <Badge tone="neutral">Не використовується</Badge>}
+          {g.everyone ? (
+            <Badge tone="brand">{t('lists.everyone')}</Badge>
+          ) : g.kids ? (
+            <Badge tone="warning">{t('lists.kids')}</Badge>
+          ) : (
+            <Badge tone="neutral">{t('lists.unused')}</Badge>
+          )}
         </div>
         {groupDescription(g.name) !== null && <p class="muted">{groupDescription(g.name)}</p>}
         <p class="group-meta">
-          <strong>{g.entries === null ? 'кількість невідома' : `${num(g.entries)} ${plural(g.entries, 'домен', 'домени', 'доменів')}`}</strong>
+          <strong>{g.entries === null ? t('lists.unknownCount') : t('lists.domains', { count: g.entries, n: num(g.entries) })}</strong>
           {g.sources.map((s) => (
             <span key={s} class="mono muted source" title={s}>
               {sourceLabel(s)}
@@ -139,10 +142,10 @@ function GroupRow({ group: g }: { readonly group: ListGroup }) {
   );
 }
 
-/** A list source as a short line: host/…/file for URLs, the path for files, "правила в config" for inline rules. */
+/** A list source as a short line: host/…/file for URLs, the path for files, "rules in config.yml" for inline rules. */
 function sourceLabel(s: string): string {
   if (s.includes('\n')) {
-    return 'правила в config.yml';
+    return t('lists.inlineRules');
   }
   try {
     const u = new URL(s);
@@ -195,7 +198,7 @@ function MyRules() {
         tone: 'success',
         text: changeText(change, tab),
         action: {
-          label: 'Скасувати',
+          label: t('lists.undo'),
           run: () => {
             const back = change.replaced === null ? removeRule(domain, tab) : setRule(domain, change.replaced);
             back.then(reload, (err: unknown) => {
@@ -221,7 +224,7 @@ function MyRules() {
         tone: 'success',
         text: changeText(change, r.action === 'block' ? 'allow' : 'block'),
         action: {
-          label: 'Повернути',
+          label: t('lists.restore'),
           run: () => {
             setRule(r.domain, r.action).then(reload, (err: unknown) => {
               showToast({ tone: 'error', text: errorText(err) });
@@ -244,16 +247,16 @@ function MyRules() {
     <section class="card panel-card">
       <div class="card-head">
         <div>
-          <h2>Мої правила</h2>
-          <p>{applying ? 'Застосовується…' : 'Мають перевагу над усіма списками'}</p>
+          <h2>{t('lists.myRules')}</h2>
+          <p>{applying ? t('lists.applying') : t('lists.myRulesText')}</p>
         </div>
       </div>
       <Segmented
-        label="Правила"
+        label={t('lists.rules')}
         value={tab}
         options={[
-          { value: 'allow', label: 'Завжди дозволені', count: state.kind === 'ok' ? count('allow') : null },
-          { value: 'block', label: 'Завжди заблоковані', count: state.kind === 'ok' ? count('block') : null },
+          { value: 'allow', label: t('lists.alwaysAllowed'), count: state.kind === 'ok' ? count('allow') : null },
+          { value: 'block', label: t('lists.alwaysBlocked'), count: state.kind === 'ok' ? count('block') : null },
         ]}
         onChange={(t) => {
           setTab(t);
@@ -262,7 +265,7 @@ function MyRules() {
       />
       <form class="rule-form" onSubmit={(e) => void add(e)}>
         <label class={problem === null ? 'input' : 'input input-invalid'}>
-          <span class="sr-only">{tab === 'allow' ? 'Домен, який завжди дозволено' : 'Домен, який завжди заблоковано'}</span>
+          <span class="sr-only">{tab === 'allow' ? t('lists.allowInput') : t('lists.blockInput')}</span>
           <input
             class="mono"
             placeholder="*.example.com"
@@ -279,7 +282,7 @@ function MyRules() {
         </label>
         <button type="submit" class="button button-primary" disabled={busy || input.trim() === ''}>
           <Plus size={16} aria-hidden="true" />
-          Додати
+          {t('lists.add')}
         </button>
       </form>
       {problem !== null ? (
@@ -288,8 +291,7 @@ function MyRules() {
         </Alert>
       ) : (
         <Alert tone="info" id="rule-hint">
-          <span class="mono">example.com</span> — лише сам домен. <span class="mono">*.example.com</span> — домен разом із
-          усіма піддоменами.
+          {tRich('lists.syntax', { exact: <span class="mono">example.com</span>, wildcard: <span class="mono">*.example.com</span> })}
         </Alert>
       )}
       {state.kind === 'loading' && <Skeleton height={120} />}
@@ -297,8 +299,8 @@ function MyRules() {
       {state.kind === 'ok' && shown.length === 0 && (
         <p class="empty-note">
           {tab === 'allow'
-            ? 'Тут будуть домени, які ви дозволили — з журналу одним натиском або вручну.'
-            : 'Тут будуть домени, які ви заблокували для всієї мережі.'}
+            ? t('lists.emptyAllow')
+            : t('lists.emptyBlock')}
         </p>
       )}
       {shown.length > 0 && (
@@ -312,21 +314,21 @@ function MyRules() {
                 <strong class="mono">{r.domain}</strong>
                 <span class="muted">
                   {r.source === 'file'
-                    ? `З файлу config/${r.action === 'allow' ? 'allowlist' : 'denylist'}.txt`
+                    ? t('lists.fromFile', { file: r.action === 'allow' ? 'allowlist' : 'denylist' })
                     : r.addedAt === null
-                      ? 'Додано в панелі'
-                      : `Додано ${shortDate(r.addedAt)}`}
+                      ? t('lists.addedInPanel')
+                      : t('lists.addedOn', { date: shortDate(r.addedAt) })}
                 </span>
               </span>
               {r.source === 'file' ? (
-                <span class="row-icon" title="Змінюється у файлі на сервері" aria-label="Лише для читання">
+                <span class="row-icon" title={t('lists.inFile')} aria-label={t('lists.readOnly')}>
                   <FileText size={16} />
                 </span>
               ) : (
                 <button
                   type="button"
                   class="icon-button"
-                  aria-label={`Видалити ${r.domain}`}
+                  aria-label={t('lists.remove', { domain: r.domain })}
                   disabled={removing.has(ruleKey(r))}
                   onClick={() => void removing.run(ruleKey(r), () => remove(r))}
                 >

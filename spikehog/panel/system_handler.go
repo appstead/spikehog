@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"time"
 
+	"github.com/go-chi/chi/v5"
 	"github.com/miekg/dns"
 
 	"github.com/0xERR0R/blocky/spikehog/rulefile"
@@ -162,6 +163,13 @@ type deviceCheck struct {
 	Seen bool `json:"seen"`
 }
 
+// checkRoutes are /api/check, inside the session group: the setup wizard's checks and the site check.
+func (s *Server) checkRoutes(r chi.Router) {
+	r.Get("/", s.handleCheck)
+	r.Get("/browser", s.handleBrowserCheck)
+	r.Get("/site", s.handleSiteCheck)
+}
+
 // handleCheck serves GET /api/check: the setup wizard's last step.
 func (s *Server) handleCheck(w http.ResponseWriter, r *http.Request) {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
@@ -188,7 +196,7 @@ func (o *Ops) Check(ctx context.Context, device string) checkView {
 	if device != "" {
 		view.ThisDevice.IP = device
 
-		counts, err := o.queries.Counts(ctx, QueryFilter{Client: device, Since: time.Now().Add(-seenWithin)})
+		counts, err := o.queries.Counts(ctx, QueryFilter{Clients: []string{device}, Since: time.Now().Add(-seenWithin)})
 		if err != nil {
 			o.log.Warn("Ops.Check: query log unavailable", "error", err)
 		}
@@ -215,12 +223,17 @@ var errNoAnswer = errors.New("no answer")
 
 // probeDNS asks the DNS server for checkDomain, which it answers itself, and returns how long it took.
 func (o *Ops) probeDNS(ctx context.Context) (time.Duration, error) {
+	return o.probeDNSAt(ctx, o.cfg.DNSAddr)
+}
+
+// probeDNSAt asks the spikehog at addr (host:port) for checkDomain.
+func (o *Ops) probeDNSAt(ctx context.Context, addr string) (time.Duration, error) {
 	msg := new(dns.Msg)
 	msg.SetQuestion(dns.Fqdn(checkDomain), dns.TypeA)
 
 	client := &dns.Client{Timeout: checkTimeout}
 
-	answer, rtt, err := client.ExchangeContext(ctx, msg, o.cfg.DNSAddr)
+	answer, rtt, err := client.ExchangeContext(ctx, msg, addr)
 	if err != nil {
 		return 0, err
 	}

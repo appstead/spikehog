@@ -1,6 +1,8 @@
 import { CircleCheck, Info, ShieldAlert, X } from 'lucide-preact';
 import { useEffect, useState } from 'preact/hooks';
 
+import { t } from '../i18n';
+
 export interface ToastAction {
   readonly label: string;
   readonly run: () => void;
@@ -20,12 +22,15 @@ const longText = 90;
 
 let toasts: readonly Toast[] = [];
 let nextId = 1;
-const listeners = new Set<(t: readonly Toast[]) => void>();
+const listeners = new Set<() => void>();
+
+/** The places toasts can show in; only the newest does: an open dialog, else the screen. */
+let hosts: readonly symbol[] = [];
 
 function publish(next: readonly Toast[]): void {
   toasts = next;
   for (const l of listeners) {
-    l(toasts);
+    l();
   }
 }
 
@@ -44,44 +49,56 @@ export function showToast(t: Omit<Toast, 'id'>): void {
 
 const icons = { success: CircleCheck, info: Info, error: ShieldAlert } as const;
 
+/**
+ * Shows the toasts. The screen has one, and so has every modal dialog: what is behind an open modal is
+ * dimmed, cannot be clicked and is not read out, so there the dialog's own takes over.
+ */
 export function Toasts() {
-  const [list, setList] = useState(toasts);
+  const [list, setList] = useState<readonly Toast[]>([]);
 
   useEffect(() => {
-    listeners.add(setList);
+    const host = Symbol('toasts');
+    const update = () => {
+      setList(hosts.at(-1) === host ? toasts : []);
+    };
+    listeners.add(update);
+    hosts = [...hosts, host];
+    publish(toasts);
 
     return () => {
-      listeners.delete(setList);
+      listeners.delete(update);
+      hosts = hosts.filter((h) => h !== host);
+      publish(toasts);
     };
   }, []);
 
   return (
     <div class="toasts" role="status" aria-live="polite">
-      {list.map((t) => {
-        const Icon = icons[t.tone];
+      {list.map((toast) => {
+        const Icon = icons[toast.tone];
 
         return (
-          <div key={t.id} class={`toast toast-${t.tone}`}>
+          <div key={toast.id} class={`toast toast-${toast.tone}`}>
             <Icon size={18} aria-hidden="true" />
-            <p>{t.text}</p>
-            {t.action !== undefined && (
+            <p>{toast.text}</p>
+            {toast.action !== undefined && (
               <button
                 type="button"
                 class="toast-action"
                 onClick={() => {
-                  dismissToast(t.id);
-                  t.action?.run();
+                  dismissToast(toast.id);
+                  toast.action?.run();
                 }}
               >
-                {t.action.label}
+                {toast.action.label}
               </button>
             )}
             <button
               type="button"
               class="icon-button toast-close"
-              aria-label="Закрити"
+              aria-label={t('common.close')}
               onClick={() => {
-                dismissToast(t.id);
+                dismissToast(toast.id);
               }}
             >
               <X size={16} />

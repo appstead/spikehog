@@ -39,6 +39,8 @@ services:
       TZ: ${TZ:-UTC}
       # host names the panel answers to besides IP addresses, localhost and local names (comma-separated)
       SPIKEHOG_PANEL_HOSTS: ${SPIKEHOG_PANEL_HOSTS:-}
+      # the address of the panel's HTTPS, or "off"; empty: :8443
+      SPIKEHOG_PANEL_TLS_LISTEN: ${SPIKEHOG_PANEL_TLS_LISTEN:-}
     volumes:
       # read-only: the panel shows the rules in allowlist.txt and denylist.txt
       - ./config:/app/config:ro

@@ -4,8 +4,12 @@ import { useState } from 'preact/hooks';
 import { ApiError } from '../../api/client';
 import type { ErrorCode } from '../../api/client';
 import { changeNotifications, getNotifications, removeChannel, testChannel } from '../../api/notifications';
-import type { Channel, Notifications, NotificationsChange, NotifyEvents, ReportSchedule } from '../../api/notifications';
+import type { Channel, Notifications, NotificationsChange, NotifyEvents, ReportSchedule, TelegramInfo, TelegramProblem } from '../../api/notifications';
+import { t } from '../../i18n';
+import type { Key } from '../../i18n';
+import { Alert } from '../../ui/Alert';
 import { useLoad } from '../../lib/useLoad';
+import { ConfirmDialog } from '../../ui/ConfirmDialog';
 import { errorText } from '../../ui/errors';
 import { LoadError, Skeleton } from '../../ui/Page';
 import { SettingRow, Toggle } from '../../ui/SettingRow';
@@ -14,33 +18,51 @@ import { showToast } from '../../ui/toast';
 const channelTitles: Readonly<Record<Channel, string>> = { telegram: 'Telegram', ntfy: 'ntfy' };
 
 function notifyErrorText(err: unknown, channel: Channel): string {
-  const problems: Partial<Record<ErrorCode, string>> = {
-    bad_telegram: 'Перевірте токен бота (вигляд 123456:ABC…) і chat id (число або @назва каналу).',
-    bad_ntfy: 'Адреса ntfy має вигляд https://<сервер>/<тема>, і сервер має бути в інтернеті, а не в домашній мережі.',
-    notify_failed: `${channelTitles[channel]} не прийняв повідомлення. Перевірте налаштування каналу.`,
+  const problems: Partial<Record<ErrorCode, Key>> = {
+    bad_telegram: 'notify.badTelegram',
+    bad_telegram_users: 'notify.badUsers',
+    bad_ntfy: 'notify.badNtfy',
+    notify_failed: 'notify.failed',
   };
+  const key = err instanceof ApiError ? problems[err.code] : undefined;
 
-  return (err instanceof ApiError ? problems[err.code] : undefined) ?? errorText(err);
+  return key === undefined ? errorText(err) : t(key, { channel: channelTitles[channel] });
 }
 
-const eventRows: readonly { readonly key: keyof NotifyEvents; readonly title: string; readonly text: string }[] = [
-  { key: 'dnsDown', title: 'DNS-сервер не відповідає', text: 'І коли він знову запрацює. Без нього вся мережа без інтернету.' },
-  { key: 'newDevice', title: 'Новий пристрій у мережі', text: 'Його назва або адреса.' },
-  { key: 'threat', title: 'Заблоковано загрозу', text: 'Фішинг або шкідливе ПЗ: який пристрій і куди звертався, раз на добу.' },
-  { key: 'anomaly', title: 'Підозріла активність', text: 'Пристрій поводиться як заражений: шукає неіснуючі сайти, передає дані через DNS або засипає запитами.' },
-  { key: 'report', title: 'Тижневий звіт', text: 'Запити, блокування, загрози, нові пристрої й підозріла активність за тиждень.' },
+const eventRows: readonly { readonly key: keyof NotifyEvents; readonly title: Key; readonly text: Key }[] = [
+  { key: 'dnsDown', title: 'notify.dnsDown', text: 'notify.dnsDownText' },
+  { key: 'slowDns', title: 'notify.slowDns', text: 'notify.slowDnsText' },
+  {
+    key: 'newDevice',
+    title: 'notify.newDevice',
+    text: 'notify.newDeviceText',
+  },
+  {
+    key: 'kidsTime',
+    title: 'notify.kidsTime',
+    text: 'notify.kidsTimeText',
+  },
+  { key: 'threat', title: 'notify.threat', text: 'notify.threatText' },
+  { key: 'anomaly', title: 'notify.anomaly', text: 'notify.anomalyText' },
+  { key: 'report', title: 'notify.report', text: 'notify.reportText' },
 ];
 
 /** Monday first, as the week goes in Ukraine; the values are Date.getDay's. */
-const weekdays: readonly { readonly value: number; readonly label: string }[] = [
-  { value: 1, label: 'Понеділок' },
-  { value: 2, label: 'Вівторок' },
-  { value: 3, label: 'Середа' },
-  { value: 4, label: 'Четвер' },
-  { value: 5, label: 'П’ятниця' },
-  { value: 6, label: 'Субота' },
-  { value: 0, label: 'Неділя' },
+const weekdays: readonly { readonly value: number; readonly label: Key }[] = [
+  { value: 1, label: 'weekday.mon' },
+  { value: 2, label: 'weekday.tue' },
+  { value: 3, label: 'weekday.wed' },
+  { value: 4, label: 'weekday.thu' },
+  { value: 5, label: 'weekday.fri' },
+  { value: 6, label: 'weekday.sat' },
+  { value: 0, label: 'weekday.sun' },
 ];
+
+const problemTexts: Readonly<Record<TelegramProblem, Key>> = {
+  conflict: 'notify.conflict',
+  unauthorized: 'notify.unauthorized',
+  unreachable: 'notify.unreachable',
+};
 
 const hours = Array.from({ length: 24 }, (_, h) => h);
 
@@ -75,18 +97,26 @@ export function NotificationsCard() {
     case 'ok': {
       const n = state.data;
       const save = (channel: Channel, change: NotificationsChange) =>
-        run(channel, () => changeNotifications(change), `${channelTitles[channel]} підключено. Надішліть тест, щоб перевірити.`);
+        run(channel, () => changeNotifications(change), t('notify.connected', { channel: channelTitles[channel] }));
       const actions = (channel: Channel) => ({
-        test: () => run(channel, async () => (await testChannel(channel), null), 'Тестове сповіщення надіслано.'),
-        remove: () => run(channel, () => removeChannel(channel), `${channelTitles[channel]} вимкнено.`),
+        test: () => run(channel, async () => (await testChannel(channel), null), t('notify.testSent')),
+        remove: () => run(channel, () => removeChannel(channel), t('notify.removed', { channel: channelTitles[channel] })),
       });
 
       body = (
         <>
           {n.telegram === null ? (
-            <TelegramForm busy={busy} onSave={(t) => void save('telegram', { telegram: t })} />
+            <TelegramForm busy={busy} onSave={(tg) => void save('telegram', { telegram: tg })} />
           ) : (
-            <ChannelRow title="Telegram" detail={`чат ${n.telegram.chatId}`} busy={busy} {...actions('telegram')} />
+            <>
+              <ChannelRow title="Telegram" detail={t('notify.chat', { chat: n.telegram.chatId })} busy={busy} {...actions('telegram')} />
+              {n.telegram.problem !== null && <Alert tone="error">{t(problemTexts[n.telegram.problem])}</Alert>}
+              <TelegramUsersForm
+                telegram={n.telegram}
+                busy={busy}
+                onSave={(telegramUsers) => void run('telegram', () => changeNotifications({ telegramUsers }), t('notify.saved'))}
+              />
+            </>
           )}
           {n.ntfy === null ? (
             <NtfyForm busy={busy} onSave={(url) => void save('ntfy', { ntfy: { url } })} />
@@ -94,13 +124,13 @@ export function NotificationsCard() {
             <ChannelRow title="ntfy" detail={n.ntfy.server} busy={busy} {...actions('ntfy')} />
           )}
           {eventRows.map((e) => (
-            <SettingRow key={e.key} title={e.title} text={e.text}>
+            <SettingRow key={e.key} title={t(e.title)} text={t(e.text)}>
               <Toggle
-                label={e.title}
+                label={t(e.title)}
                 on={n.events[e.key]}
                 disabled={busy || (n.telegram === null && n.ntfy === null)}
                 onChange={(on) =>
-                  void run('telegram', () => changeNotifications({ events: { ...n.events, [e.key]: on } }), 'Збережено.')
+                  void run('telegram', () => changeNotifications({ events: { ...n.events, [e.key]: on } }), t('notify.saved'))
                 }
               />
             </SettingRow>
@@ -109,12 +139,11 @@ export function NotificationsCard() {
             <ReportTimeRow
               schedule={n.report}
               disabled={busy || (n.telegram === null && n.ntfy === null)}
-              onChange={(report) => void run('telegram', () => changeNotifications({ report }), 'Збережено.')}
+              onChange={(report) => void run('telegram', () => changeNotifications({ report }), t('notify.saved'))}
             />
           )}
           <p class="setting-text">
-            Якщо вимкнеться сам комп’ютер зі spikehog, сповістити він не зможе: для цього потрібна зовнішня перевірка, наприклад
-            ping-монітор на роутері.
+            {t('notify.offline')}
           </p>
         </>
       );
@@ -126,8 +155,8 @@ export function NotificationsCard() {
     <section class="card panel-card" aria-labelledby="notify-title">
       <div class="card-head">
         <div>
-          <h2 id="notify-title">Сповіщення</h2>
-          <p>Повідомлення в Telegram або ntfy, коли в мережі щось сталося</p>
+          <h2 id="notify-title">{t('notify.title')}</h2>
+          <p>{t('notify.text')}</p>
         </div>
       </div>
       {body}
@@ -145,10 +174,10 @@ function ReportTimeRow({
   readonly onChange: (s: ReportSchedule) => void;
 }) {
   return (
-    <SettingRow title="Коли надсилати звіт" text="За годинником комп’ютера зі spikehog.">
+    <SettingRow title={t('notify.when')} text={t('notify.whenText')}>
       <span class="report-time">
         <label class="select">
-          <span class="sr-only">День звіту</span>
+          <span class="sr-only">{t('notify.day')}</span>
           <select
             value={schedule.weekday}
             disabled={disabled}
@@ -158,14 +187,14 @@ function ReportTimeRow({
           >
             {weekdays.map((d) => (
               <option key={d.value} value={d.value}>
-                {d.label}
+                {t(d.label)}
               </option>
             ))}
           </select>
           <ChevronDown size={16} aria-hidden="true" />
         </label>
         <label class="select">
-          <span class="sr-only">Година звіту</span>
+          <span class="sr-only">{t('notify.hour')}</span>
           <select
             value={schedule.hour}
             disabled={disabled}
@@ -195,22 +224,44 @@ type ChannelRowProps = {
 };
 
 function ChannelRow({ title, detail, busy, test, remove }: ChannelRowProps) {
+  const [removing, setRemoving] = useState(false);
+
   return (
-    <SettingRow title={title} text={`Підключено · ${detail}`}>
+    <SettingRow title={title} text={t('notify.connectedDetail', { detail })}>
       <span class="device-edit-actions">
         <button type="button" class="button button-ghost button-small" disabled={busy} onClick={() => void test()}>
-          <Send size={14} aria-hidden="true" /> Тест
+          <Send size={14} aria-hidden="true" /> {t('notify.test')}
         </button>
         <button
           type="button"
           class="icon-button"
-          aria-label={`Вимкнути ${title}`}
+          aria-label={t('notify.remove', { channel: title })}
           disabled={busy}
-          onClick={() => void remove()}
+          onClick={() => {
+            setRemoving(true);
+          }}
         >
           <Trash2 size={16} />
         </button>
       </span>
+      {removing && (
+        <ConfirmDialog
+          icon={<Trash2 size={20} />}
+          title={t('notify.removeConfirm', { channel: title })}
+          confirmLabel={t('notify.removeLabel')}
+          busy={busy}
+          onConfirm={() => {
+            void remove().then(() => {
+              setRemoving(false);
+            });
+          }}
+          onCancel={() => {
+            setRemoving(false);
+          }}
+        >
+          {t('notify.removeText')}
+        </ConfirmDialog>
+      )}
     </SettingRow>
   );
 }
@@ -228,13 +279,13 @@ function TelegramForm({ busy, onSave }: { readonly busy: boolean; readonly onSav
       }}
     >
       <p class="setting-title">Telegram</p>
-      <p class="setting-text">Створіть бота в @BotFather і напишіть йому; chat id покаже, наприклад, @userinfobot.</p>
+      <p class="setting-text">{t('notify.botHint')}</p>
       <label class="input">
-        <span class="sr-only">Токен бота</span>
+        <span class="sr-only">{t('notify.token')}</span>
         <input
           type="password"
           autoComplete="off"
-          placeholder="Токен бота"
+          placeholder={t('notify.token')}
           value={botToken}
           onInput={(e) => {
             setToken(e.currentTarget.value);
@@ -252,7 +303,53 @@ function TelegramForm({ busy, onSave }: { readonly busy: boolean; readonly onSav
         />
       </label>
       <button type="submit" class="button button-primary button-small" disabled={busy || botToken.trim() === '' || chatId.trim() === ''}>
-        Підключити Telegram
+        {t('notify.connectTelegram')}
+      </button>
+    </form>
+  );
+}
+
+/** Who may press the buttons: Telegram user ids, for a group chat. */
+function TelegramUsersForm({
+  telegram,
+  busy,
+  onSave,
+}: {
+  readonly telegram: TelegramInfo;
+  readonly busy: boolean;
+  readonly onSave: (users: readonly number[]) => void;
+}) {
+  const [text, setText] = useState(telegram.users.join(', '));
+  const parts = text.split(/[\s,]+/).filter((p) => p !== '');
+  const valid = parts.every((p) => /^[1-9][0-9]{0,15}$/.test(p));
+
+  return (
+    <form
+      class="notify-form"
+      onSubmit={(e) => {
+        e.preventDefault();
+        onSave(parts.map(Number));
+      }}
+    >
+      <p class="setting-text">
+        {t('notify.usersHint')}
+      </p>
+      <label class="input">
+        <span class="sr-only">{t('notify.users')}</span>
+        <input
+          inputMode="numeric"
+          autoComplete="off"
+          placeholder={t('notify.usersPlaceholder')}
+          value={text}
+          aria-invalid={!valid}
+          onInput={(e) => {
+            setText(e.currentTarget.value);
+          }}
+        />
+      </label>
+      {!valid && <p class="setting-text">{t('notify.digits')}</p>}
+      <button type="submit" class="button button-ghost button-small" disabled={busy || !valid}>
+        {t('notify.saveUsers')}
       </button>
     </form>
   );
@@ -270,13 +367,13 @@ function NtfyForm({ busy, onSave }: { readonly busy: boolean; readonly onSave: (
       }}
     >
       <p class="setting-title">ntfy</p>
-      <p class="setting-text">Тема ntfy працює як пароль: хто її знає, той читає повідомлення. Візьміть довгу випадкову назву.</p>
+      <p class="setting-text">{t('notify.ntfyHint')}</p>
       <label class="input">
-        <span class="sr-only">Адреса теми ntfy</span>
+        <span class="sr-only">{t('notify.ntfyTopic')}</span>
         <input
           type="url"
           autoComplete="off"
-          placeholder="https://ntfy.sh/ваша-тема"
+          placeholder={t('notify.ntfyPlaceholder')}
           value={url}
           onInput={(e) => {
             setURL(e.currentTarget.value);
@@ -284,7 +381,7 @@ function NtfyForm({ busy, onSave }: { readonly busy: boolean; readonly onSave: (
         />
       </label>
       <button type="submit" class="button button-primary button-small" disabled={busy || url.trim() === ''}>
-        Підключити ntfy
+        {t('notify.connectNtfy')}
       </button>
     </form>
   );

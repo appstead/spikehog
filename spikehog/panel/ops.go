@@ -5,8 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"net/netip"
 	"sync"
 	"time"
+
+	"github.com/0xERR0R/blocky/spikehog/oui"
 )
 
 // Ops is what the panel does for a user, apart from HTTP: the web API calls it, and so can other front
@@ -20,8 +23,9 @@ type Ops struct {
 	activity  *activityCache
 	refresher *listRefresher
 	settings  *settingsStore
-	// neighbours maps IP addresses to MAC addresses (the host's neighbour table)
+	// neighbours maps IP addresses to MAC addresses (the host's neighbour table); vendors names their brands.
 	neighbours func() (map[string]string, error)
+	vendors    oui.Table
 	// applyWait is how long a rule change waits for Blocky to use it.
 	applyWait time.Duration
 	// profilesMu keeps a profile snapshot and its write together (syncProfiles).
@@ -33,11 +37,22 @@ type Ops struct {
 	// reportCache and reportState: the weekly report (report.go).
 	reportCache reportCache
 	reportState *reportState
+	// nightly are the backups the panel writes by itself (nightly_backup.go).
+	nightly *nightlyBackups
 	// prefs are the panel's own choices, shared with Server; updates is the release check (update.go).
 	prefs   *preferencesStore
 	updates *updateChecker
 	// release is the running release (the build's version).
 	release string
+	// dhcp is the panel's side of spikehog-dhcp (dhcp.go).
+	dhcp *dhcpService
+	// slowDNS is the upstreams' speed from round to round (slow_dns.go).
+	slowDNS *slowDNSWatch
+	// hostAddrs are this machine's addresses (pause.go: its role).
+	hostAddrs func() []netip.Addr
+	// standby is this spikehog's primary, when it is a standby; standbys, its standbys when it is a primary.
+	standby  *standbyLink
+	standbys *standbyRegistry
 	// settingsSaved runs after settings.yml changed: the HTTPS certificate follows the local names.
 	settingsSaved func()
 	log           *slog.Logger

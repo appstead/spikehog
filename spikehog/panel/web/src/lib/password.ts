@@ -1,3 +1,6 @@
+import { t } from '../i18n';
+import type { Key } from '../i18n';
+
 // What the setup form checks before sending; the panel enforces the same limits.
 
 /** bcrypt uses only the first 72 bytes of a password (the panel refuses longer ones). */
@@ -58,10 +61,12 @@ export function passwordStrength(password: string, minLength: number): Strength 
   return Math.min(score, 4) as Strength;
 }
 
-export const strengthLabel: Readonly<Record<Strength, string>> = {
-  0: 'Закороткий',
-  1: 'Слабкий',
-  2: 'Середній',
-  3: 'Надійний',
-  4: 'Дуже надійний',
+const strengthKeys: Readonly<Record<Strength, Key>> = {
+  0: 'password.strength0',
+  1: 'password.strength1',
+  2: 'password.strength2',
+  3: 'password.strength3',
+  4: 'password.strength4',
 };
+
+export const strengthLabel = (s: Strength): string => t(strengthKeys[s]);

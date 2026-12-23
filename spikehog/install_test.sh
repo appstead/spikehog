@@ -2,12 +2,15 @@
 # Tests for install.sh's pure helpers and its checks, with docker, ss and curl replaced by shell functions.
 #   sh spikehog/install_test.sh
 # Runs on any POSIX sh (Linux or macOS); it changes nothing outside a temporary directory.
+# Variables and functions here are read by the sourced install.sh, which shellcheck cannot follow (SC2034, SC2329,
+# SC2317, SC1091); needles such as '$DIR' are meant literally (SC2016).
+# shellcheck disable=SC2034,SC2329,SC2317,SC1091,SC2016,SC2030,SC2031
 
 set -u
 
 here=$(cd "$(dirname "$0")" && pwd)
 work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
+trap 'rm -rf "${work:?}"' EXIT
 
 SPIKEHOG_INSTALL_SOURCED=1
 SPIKEHOG_DIR=$work/opt
@@ -79,10 +82,17 @@ for v in 1.27.0 1.29.2 2.20.3 v2.20.3 ''; do compose_v1_too_old "$v" && fail "co
 mkdir -p "$SPIKEHOG_DIR"
 printf 'SPIKEHOG_IMAGE=ghcr.io/appstead/spikehog:0.1.0\nTZ=UTC\nSPIKEHOG_PANEL_HOSTS=dns.example.net\n' > "$SPIKEHOG_DIR/.env"
 SPIKEHOG_IMAGE=ghcr.io/appstead/spikehog:0.2.0
-write_env Europe/Kyiv
+write_env Europe/Kyiv > /dev/null
 eq "write_env over an existing .env" \
-  "$(printf 'SPIKEHOG_IMAGE=ghcr.io/appstead/spikehog:0.2.0\nTZ=Europe/Kyiv\nSPIKEHOG_PANEL_HOSTS=dns.example.net')" \
+  "$(printf 'SPIKEHOG_IMAGE=ghcr.io/appstead/spikehog:0.2.0\nTZ=UTC\nSPIKEHOG_PANEL_HOSTS=dns.example.net')" \
   "$(cat "$SPIKEHOG_DIR/.env")"
+printf 'TZ=Europe/Kyiv\n' > "$SPIKEHOG_DIR/.env"
+contains "write_env says it keeps the user's time zone" "$(write_env UTC)" "Europe/Kyiv"
+eq "write_env keeps the user's TZ on an update" \
+  "$(printf 'SPIKEHOG_IMAGE=ghcr.io/appstead/spikehog:0.2.0\nTZ=Europe/Kyiv')" "$(cat "$SPIKEHOG_DIR/.env")"
+printf 'TZ=\n' > "$SPIKEHOG_DIR/.env"
+write_env Europe/Kyiv > /dev/null
+contains "write_env fills an empty TZ" "$(cat "$SPIKEHOG_DIR/.env")" "TZ=Europe/Kyiv"
 rm -f "$SPIKEHOG_DIR/.env"
 write_env UTC
 eq "write_env without a .env" "$(printf 'SPIKEHOG_IMAGE=ghcr.io/appstead/spikehog:0.2.0\nTZ=UTC')" "$(cat "$SPIKEHOG_DIR/.env")"
@@ -184,6 +194,7 @@ out=$(next_steps)
 contains "fresh install shows the code" "$out" "ABCDE-FGHJK"
 contains "panel URL uses the IP" "$out" "http://192.168.1.20:8080"
 contains "uninstall from the saved copy" "$out" "sh $SPIKEHOG_DIR/install.sh uninstall"
+contains "a directory of its own: the update command names it" "$out" "| SPIKEHOG_DIR='$SPIKEHOG_DIR' sh"
 
 PANEL_CODE='set'
 read_setup_code
@@ -197,7 +208,7 @@ eq "control characters are not printed" "" "$SETUP_CODE"
 # ---- the CA fingerprint: printed with the HTTPS address, to check when a device is told to trust the CA
 read_ca_fingerprint
 eq "HTTPS off: no fingerprint" "" "$CA_FINGERPRINT"
-lacks "HTTPS off: no HTTPS address" "$(next_steps)" "https://"
+lacks "HTTPS off: no HTTPS address" "$(next_steps)" ":8443"
 PANEL_FP=AB:CD:EF:01:23:45:67:89:AB:CD:EF:01:23:45:67:89:AB:CD:EF:01:23:45:67:89:AB:CD:EF:01:23:45:67:89
 read_ca_fingerprint
 eq "fingerprint read" "$PANEL_FP" "$CA_FINGERPRINT"
@@ -283,6 +294,13 @@ ENVIRONMENT='SPIKEHOG_PANEL_HOSTS=dns.home SPIKEHOG_PANEL_LISTEN=:8081'
 eq "panel port from systemctl edit" 8081 "$(panel_port)"
 ENVIRONMENT='SPIKEHOG_PANEL_LISTEN=192.168.1.20:9090'
 eq "panel port with an address" 9090 "$(panel_port)"
+
+# check_ports looks at the port the panel is moved to, not at 8080, which another program may use
+checked_ports() { ( check_port() { echo "$1"; }; check_ports ) 2>&1 | tr '\n' ' '; }
+eq "native: the panel's own port is checked" "53 9090 " "$(checked_ports)"
+MODE=docker
+eq "Docker: 8080 is checked" "53 8080 " "$(checked_ports)"
+MODE=native
 
 as_service() { [ "$1 $2" = "$NATIVE_DIR/bin/spikehog-panel setup-code" ] && printf 'KLMNP-QRSTU\n'; }
 read_setup_code
@@ -370,6 +388,156 @@ eq "shipped config.yml needs no doh upgrade" "" "$(cp "$here/config/config.yml" 
 printf 'blocking:\n  clientGroupsBlock:\n    default: [ads]\n' > "$work/own.yml"
 contains "upgrade_doh leaves a file of the user's own" "$(upgrade_doh "$work/own.yml" 2>&1)" "no doh list group"
 eq "upgrade_doh does not edit it" "$(printf 'blocking:\n  clientGroupsBlock:\n    default: [ads]')" "$(cat "$work/own.yml")"
+
+# ---- own_dir: the copy an install keeps acts on its own directory; a source checkout does not
+srv=$work/srv/spikehog
+mkdir -p "$srv/config" "$work/checkout"
+cp "$here/install.sh" "$srv/install.sh"
+cp "$here/install.sh" "$here/docker-compose.yml" "$work/checkout/"
+printf 'SPIKEHOG_IMAGE=ghcr.io/appstead/spikehog:0.4.0\nTZ=UTC\n' > "$srv/.env"
+eq "own_dir of an install" "$(cd "$srv" && pwd)" "$(own_dir "$srv/install.sh")"
+eq "own_dir of a checkout" "" "$(own_dir "$work/checkout/install.sh")"
+eq "own_dir under curl | sh" "" "$(own_dir sh)"
+eq "a sourced copy takes its own directory" "$(cd "$srv" && pwd)" \
+  "$(cd / && sh -c 'SPIKEHOG_INSTALL_SOURCED=1; unset SPIKEHOG_DIR; docker() { return 1; }; . "$0"; echo "$SPIKEHOG_DIR"' "$srv/install.sh")"
+
+# ---- uninstall and switching between Docker and native. Every path is redirected before anything runs: the
+# defaults may be this machine's own spikehog.
+SPIKEHOG_DIR=$srv
+# the functions the tests above replaced and unset
+. "$here/install.sh"
+set +e
+NATIVE_DIR=$srv
+UNITS=$work/units
+SUDO='' ROOT=''
+RESOLVED_DROPIN=$work/resolved.conf
+SPIKEHOG_YES=1
+mkdir -p "$UNITS"
+calls=$work/calls
+: > "$calls"
+docker() { echo "docker $*" >> "$calls"; [ "$1 ${2:-}" != "compose version" ] || return 0; [ "${DOWN:-ok}" = ok ] || [ "$1" != compose ]; }
+systemctl() { echo "systemctl $*" >> "$calls"; }
+have() { [ "$1" = docker ] || command -v "$1" > /dev/null 2>&1; }
+id() { if [ "${1:-}" = -u ]; then echo 0; else return 1; fi; }
+gone() { [ ! -e "$1" ] && echo yes || echo no; }
+cp "$here/docker-compose.yml" "$srv/docker-compose.yml"
+cp "$here/config/config.yml" "$srv/config/config.yml"
+
+DOWN=fail
+out=$( (uninstall; echo rc=$?) 2>&1)
+lacks "a failed uninstall is not a success" "$out" "rc=0"
+eq "a failed uninstall keeps the compose file" no "$(gone "$srv/docker-compose.yml")"
+DOWN=ok
+out=$( (uninstall; echo rc=$?) 2>&1)
+contains "uninstall in its own directory" "$out" "config kept in $srv/config"
+contains "uninstall stops the containers" "$(cat "$calls")" "docker compose down"
+eq "after an uninstall nothing is installed" "" "$(installed_mode)"
+: > "$RESOLVED_DROPIN"
+out=$( (uninstall; echo rc=$?) 2>&1)
+lacks "nothing to uninstall: no success" "$out" "rc=0"
+contains "nothing to uninstall: says where it looked" "$out" "$srv"
+eq "nothing to uninstall: systemd-resolved is left alone" no "$(gone "$RESOLVED_DROPIN")"
+rm -f "$RESOLVED_DROPIN"
+
+SPIKEHOG_NATIVE=1 MODE=''
+contains "Docker to native: accepted after an uninstall" "$( (choose_mode; echo "MODE=$MODE") 2>&1)" "MODE=native"
+# NATIVE_DIR is /opt/spikehog on a real machine
+MODE=native NATIVE_DIR=/opt/spikehog
+printf '  mine:\n    - "/app/config/mine.txt"\n    - https://example.org/app/data/list.txt\n' >> "$srv/config/config.yml"
+switch_layout "$srv/config/config.yml" > /dev/null
+got=$(cat "$srv/config/config.yml")
+contains "Docker to native: list path" "$got" "- /opt/spikehog/config/denylist.txt"
+contains "Docker to native: journal path" "$got" "target: /opt/spikehog/data/querylog.db"
+contains "Docker to native: a quoted path" "$got" '"/opt/spikehog/config/mine.txt"'
+contains "Docker to native: a URL is not a path" "$got" "https://example.org/app/data/list.txt"
+MODE=docker
+switch_layout "$srv/config/config.yml" > /dev/null
+eq "and back: the shipped paths" "$(grep -v '^#' "$here/config/config.yml" | grep /app/)" \
+  "$(grep -v '^#' "$srv/config/config.yml" | grep ' /app/')"
+eq "the right layout already: nothing to do" "" "$(switch_layout "$srv/config/config.yml")"
+NATIVE_DIR=$srv SPIKEHOG_NATIVE='' MODE=''
+
+: > "$calls"
+(uninstall --purge) > /dev/null 2>&1
+contains "purge after an uninstall still finds the data volume" "$(cat "$calls")" "docker compose -f $REMOVED_COMPOSE down --volumes"
+eq "purge removes the directory" yes "$(gone "$srv")"
+
+# ---- save_config: a full disk leaves config.yml as it was
+mkdir -p "$srv/config"
+printf 'old\n' > "$srv/config/config.yml"
+tee() { printf 'ol' > "$1"; }
+(save_config "$srv/config/config.yml" new) && fail "save_config: a cut-short write must fail"
+eq "save_config: the file is untouched" old "$(cat "$srv/config/config.yml")"
+eq "save_config: no leftovers" yes "$(gone "$srv/config/config.yml.new")"
+unset -f tee
+save_config "$srv/config/config.yml" new
+eq "save_config" "new old" "$(cat "$srv/config/config.yml") $(cat "$srv/config/config.yml.bak")"
+
+# ---- a native reinstall: the running services are touched only once everything is in place
+MODE=native SERVICE_USER=nobody SPIKEHOG_VERSION=0.6.0 SPIKEHOG_SRC=$here
+WORK=$work/unpacked
+native_install() { # the main program's order, without the download and the checks
+  : > "$calls"
+  ( prepare_native; stop_updater
+    if can_roll_back; then replace_native; else install_native; fi
+    enable_native; start_updater ) > "$work/native-out" 2>&1
+}
+chown() { :; }
+chmod() { command chmod "$@"; }
+program() { printf '#!/bin/sh\n# release %s\nexit 0\n' "$1"; }
+mkdir -p "$WORK/spikehog/bin" "$WORK/spikehog/systemd" "$WORK/spikehog/config"
+for b in spikehog spikehog-dns spikehog-panel spikehog-dhcp; do program 0.6.0 > "$WORK/spikehog/bin/$b"; done
+printf '#!/bin/sh\n' > "$WORK/spikehog/bin/spikehog-update"
+cp "$here/linux/"* "$WORK/spikehog/systemd/"
+cp "$here/config/"* "$WORK/spikehog/config/"
+printf '0.6.0\n' > "$WORK/spikehog/VERSION"
+mkdir -p "$srv/bin"
+for b in spikehog spikehog-dns spikehog-panel; do program 0.4.0 > "$srv/bin/$b"; command chmod 755 "$srv/bin/$b"; done
+printf '0.4.0\n' > "$srv/VERSION"
+cp "$here/linux/"* "$UNITS/"
+release_of() { sed -n 's/^# release //p' "$srv/bin/$1"; }
+
+# a release whose updater cannot roll back: the copy fails
+cp() { case "$*" in *bin/spikehog-dns*) return 1 ;; esac; command cp "$@"; }
+native_install; rc=$?
+[ "$rc" -ne 0 ] || fail "native: a failed copy must stop the installer"
+for b in spikehog spikehog-dns spikehog-panel; do eq "native: a failed copy keeps bin/$b" 0.4.0 "$(release_of "$b")"; done
+eq "native: a failed copy leaves nothing behind" "" "$(find "$srv" "$UNITS" -name '*.new')"
+lacks "native: a failed copy leaves the services running" "$(grep -v spikehog-update "$calls")" "stop"
+lacks "native: a failed copy restarts nothing" "$(cat "$calls")" "restart"
+unset -f cp
+
+# this release's updater does the reinstall; the health checks of 0.6.0 fail
+cp "$here/update.sh" "$WORK/spikehog/bin/spikehog-update"
+sys=$work/sys
+mkdir -p "$sys"
+printf '#!/bin/sh\necho "systemctl $*" >> "%s"\n' "$calls" > "$sys/systemctl"
+printf '#!/bin/sh\n[ "$1" != -s ] || { echo Linux; exit 0; }\nexec /usr/bin/uname "$@"\n' > "$sys/uname"
+command chmod 755 "$sys/systemctl" "$sys/uname"
+printf '#!/bin/sh\n# release 0.6.0\nexit 1\n' > "$WORK/spikehog/bin/spikehog"
+reinstall() { # with PATH and the updater's waits set for the test, in a subshell
+  ( PATH="$sys:$PATH" SPIKEHOG_UPDATE_WAIT=0 SPIKEHOG_UPDATE_SETTLE=0
+    export PATH SPIKEHOG_UPDATE_WAIT SPIKEHOG_UPDATE_SETTLE; native_install )
+}
+reinstall && fail "native: a release that does not come up must fail the installer"
+contains "native: says the old release is back" "$(cat "$work/native-out")" "0.4.0 is back and running"
+for b in spikehog spikehog-dns spikehog-panel; do eq "native: bin/$b is back" 0.4.0 "$(release_of "$b")"; done
+eq "native: VERSION is back" 0.4.0 "$(cat "$srv/VERSION")"
+lacks "native: the services were restarted, not stopped" "$(cat "$calls")" "stop spikehog-dns"
+contains "native: updates from the panel work again" "$(cat "$calls")" "enable --quiet --now spikehog-update.path"
+program 0.6.0 > "$WORK/spikehog/bin/spikehog"
+reinstall || fail "native: a good reinstall failed: $(cat "$work/native-out")"
+for b in spikehog spikehog-dns spikehog-panel spikehog-dhcp; do eq "native: bin/$b is new" 0.6.0 "$(release_of "$b")"; done
+eq "native: one restart" 1 "$(grep -c 'systemctl restart' "$calls")"
+unset -f chown chmod id have systemctl docker
+
+# ---- SPIKEHOG_PANEL_TLS_LISTEN and SPIKEHOG_PANEL_HOSTS reach the container from .env
+for v in SPIKEHOG_PANEL_HOSTS SPIKEHOG_PANEL_TLS_LISTEN; do
+  contains "compose passes $v on" "$(cat "$here/docker-compose.yml")" "$v: \${$v:-}"
+done
+contains "archive: the installer the updater refreshes" "$(cat "$here/build-archive.sh")" 'spikehog/install.sh "$root/install.sh"'
+contains "update path: an update that was cut short" "$(cat "$here/linux/spikehog-update.path")" "PathExists=/opt/spikehog/update/applying"
+contains "update unit: may replace the units" "$(cat "$here/linux/spikehog-update.service")" "ReadWritePaths=/opt/spikehog /etc/systemd/system"
 
 if [ "$failures" -gt 0 ]; then
   printf '%s failure(s)\n' "$failures"

@@ -173,7 +173,9 @@ func (s *Server) searchQueries(ctx context.Context, in searchQueriesInput) (Quer
 		return QueryPage{}, err
 	}
 
-	f.Client = device
+	if device != "" {
+		f.Clients = []string{device}
+	}
 
 	period := cmp.Or(in.Period, defaultWindow)
 

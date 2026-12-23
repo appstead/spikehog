@@ -21,7 +21,18 @@ type Preferences struct {
 	HSTS bool `json:"hsts"`
 	// UpdateCheckOff stops the daily look at the project's releases (update.go).
 	UpdateCheckOff bool `json:"updateCheckOff"`
+	// Language is the panel's and its messages' language; empty leaves the panel to the browser's and the
+	// messages Ukrainian.
+	Language string `json:"language,omitempty"`
 }
+
+// The languages the panel speaks.
+const (
+	LangUK = "uk"
+	LangEN = "en"
+)
+
+func validLanguage(l string) bool { return l == "" || l == LangUK || l == LangEN }
 
 // prefsCacheTTL: every request reads the preferences (httpsOnly); a file edited by hand shows within it.
 const prefsCacheTTL = 10 * time.Second
@@ -123,6 +134,12 @@ func (s *Server) handleSetPreferences(w http.ResponseWriter, r *http.Request) {
 	if (turningOn && r.TLS == nil) || (prefs.HSTS && !prefs.HTTPSOnly) {
 		writeError(w, http.StatusUnprocessableEntity, "https_required",
 			"turn httpsOnly on from a page served over HTTPS, and hsts only with httpsOnly")
+
+		return
+	}
+
+	if !validLanguage(prefs.Language) {
+		writeError(w, http.StatusUnprocessableEntity, "bad_language", "language is uk or en")
 
 		return
 	}

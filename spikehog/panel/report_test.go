@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"fmt"
 	"net/http"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -65,7 +66,7 @@ func TestAShortLogGivesAReportThatSaysItIsPartial(t *testing.T) {
 	if !r.Partial || now.Sub(r.From) > 21*time.Hour {
 		t.Errorf("partial %v from %v", r.Partial, r.From)
 	}
-	if text := reportText(r, time.UTC); !strings.Contains(text, "Звіт лише за 1 дн.") {
+	if text := reportText(r, time.UTC, LangUK); !strings.Contains(text, "Звіт лише за 1 дн.") {
 		t.Errorf("text:\n%s", text)
 	}
 }
@@ -105,7 +106,7 @@ func TestTheReportNamesNewDevicesAndAnomalies(t *testing.T) {
 		t.Errorf("new devices %d %+v, anomalies %d", r.NewDeviceCount, r.NewDevices, r.Anomalies)
 	}
 
-	text := reportText(r, time.UTC)
+	text := reportText(r, time.UTC, LangUK)
 	for _, want := range []string{"Нових пристроїв: 2 — 192.168.0.31, 192.168.0.30.", "Незвична поведінка пристроїв: 1"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("text has no %q:\n%s", want, text)
@@ -222,12 +223,20 @@ func TestReportTextReadsLikeAMessage(t *testing.T) {
 		"Запитів: 1 234 567, заблоковано 123 456 (10%).\n" +
 		"Зупинено загроз: 3 — iPad (2), 192.168.0.9 (1).\n" +
 		"Найчастіше блокувалися: ads.example (4 321), t.example (12)."
-	if got := reportText(r, time.UTC); got != want {
+	if got := reportText(r, time.UTC, LangUK); got != want {
 		t.Errorf("got:\n%s\nwant:\n%s", got, want)
 	}
 
+	wantEN := "spikehog · week 14 Dec–21 Dec\n" +
+		"Queries: 1,234,567, blocked 123,456 (10%).\n" +
+		"Threats stopped: 3, on iPad (2), 192.168.0.9 (1).\n" +
+		"Blocked most: ads.example (4,321), t.example (12)."
+	if got := reportText(r, time.UTC, LangEN); got != wantEN {
+		t.Errorf("in English got:\n%s\nwant:\n%s", got, wantEN)
+	}
+
 	for n, want := range map[int]string{0: "0", 999: "999", 1000: "1 000", 12345: "12 345", 1000000: "1 000 000"} {
-		if got := groupDigits(n); got != want {
+		if got := groupDigits(n, " "); got != want {
 			t.Errorf("groupDigits(%d) = %q", n, got)
 		}
 	}
@@ -283,5 +292,34 @@ func BenchmarkWeeklyReport(b *testing.B) {
 		if err != nil || r.Queries < rows {
 			b.Fatalf("%+v %v", r, err)
 		}
+	}
+}
+
+func TestAReportThatCannotBeBuiltIsTriedAgain(t *testing.T) {
+	h := loggedIn(t)
+	res, _ := h.do(http.MethodPut, "/api/notifications", `{"ntfy":{"url":"`+testNtfyURL+`"},"report":{"weekday":1,"hour":9}}`)
+	expectStatus(t, res, http.StatusOK)
+	c := newChannelServer(t)
+	h.ops.notify.sender.client = c.client()
+
+	at := time.Date(2026, 12, 21, 9, 0, 0, 0, time.Local)
+
+	// the log is there and is no database: reading it fails
+	if err := os.WriteFile(h.cfg.QueryLogPath(), []byte(strings.Repeat("not a database ", 100)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h.ops.reportRound(t.Context(), at)
+	if n := len(c.messages()); n != 0 {
+		t.Fatalf("%d messages without a report", n)
+	}
+
+	if err := os.Remove(h.cfg.QueryLogPath()); err != nil {
+		t.Fatal(err)
+	}
+	h.ops.reportRound(t.Context(), at.Add(time.Minute))
+	h.ops.reportRound(t.Context(), at.Add(2*time.Minute))
+
+	if n := len(c.messages()); n != 1 {
+		t.Fatalf("%d messages, want the report once it could be built", n)
 	}
 }

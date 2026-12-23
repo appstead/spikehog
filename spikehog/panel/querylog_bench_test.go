@@ -79,7 +79,7 @@ func BenchmarkQueryLogLarge(b *testing.B) {
 
 	b.Run("counts 24h client", func(b *testing.B) {
 		for b.Loop() {
-			if _, err := q.Counts(b.Context(), QueryFilter{Since: today, Client: "192.168.0.7"}); err != nil {
+			if _, err := q.Counts(b.Context(), QueryFilter{Since: today, Clients: []string{"192.168.0.7"}}); err != nil {
 				b.Fatal(err)
 			}
 		}

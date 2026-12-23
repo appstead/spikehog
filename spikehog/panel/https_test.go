@@ -13,8 +13,8 @@ import (
 )
 
 // withHTTPS gives h's server the panel's certificate and serves the same handler over HTTPS, as
-// spikehog-panel does next to plain HTTP. It returns a harness on HTTPS (the same cookies, a client that
-// trusts the CA) and a plain HTTP one that does not follow redirects.
+// spikehog-panel does next to plain HTTP. It returns a harness on HTTPS, logged in there too (a client that
+// trusts the CA), and a plain HTTP one that does not follow redirects.
 func withHTTPS(t *testing.T, h *harness) (secure, plain *harness, certs *PanelTLS) {
 	t.Helper()
 
@@ -51,6 +51,11 @@ func withHTTPS(t *testing.T, h *harness) (secure, plain *harness, certs *PanelTL
 	p.client = &http.Client{Jar: h.client.Jar, CheckRedirect: func(*http.Request, []*http.Request) error {
 		return http.ErrUseLastResponse
 	}}
+
+	if h.server.auth.IsSetUp() {
+		res, _ := s.do(http.MethodPost, "/api/login", `{"password":"correct horse battery"}`)
+		expectStatus(t, res, http.StatusOK)
+	}
 
 	return &s, &p, certs
 }
@@ -193,5 +198,39 @@ func TestAllowHTTPTurnsHTTPSOnlyAndHSTSOff(t *testing.T) {
 	got, err := newPreferencesStore(dir).Get()
 	if err != nil || got != (Preferences{HideAddresses: true}) {
 		t.Errorf("after allow-http: %+v, %v", got, err)
+	}
+}
+
+func TestHTTPAndHTTPSLoginsKeepTheirOwnCookies(t *testing.T) {
+	h := loggedIn(t)
+	secure, plain, _ := withHTTPS(t, h)
+
+	login := `{"password":"correct horse battery"}`
+
+	res, _ := secure.do(http.MethodPost, "/api/login", login)
+	expectStatus(t, res, http.StatusOK)
+
+	overTLS := res.header.Get("Set-Cookie")
+	if !strings.HasPrefix(overTLS, secureCookieName+"=") || !strings.Contains(overTLS, "Secure") ||
+		!strings.Contains(overTLS, "Path=/") {
+		t.Errorf("HTTPS cookie: %q", overTLS)
+	}
+
+	res, _ = plain.do(http.MethodPost, "/api/login", login)
+	expectStatus(t, res, http.StatusOK)
+
+	if got := res.header.Get("Set-Cookie"); !strings.HasPrefix(got, cookieName+"=") || strings.Contains(got, "Secure") {
+		t.Errorf("HTTP cookie: %q", got)
+	}
+
+	// logging out over HTTP ends that session only
+	res, _ = plain.do(http.MethodPost, "/api/logout", "{}")
+	expectStatus(t, res, http.StatusNoContent)
+
+	res, _ = plain.do(http.MethodGet, "/api/status", "")
+	expectStatus(t, res, http.StatusUnauthorized)
+
+	if _, body := secure.do(http.MethodGet, "/api/session", ""); body["authenticated"] != true {
+		t.Error("the HTTPS session ended too")
 	}
 }

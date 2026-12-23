@@ -1,11 +1,11 @@
 import { ListChecks } from 'lucide-preact';
-import { useEffect, useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
 
 import { ApiError } from '../../api/client';
 import { getLearned, maxIoTAllow, updateDevice } from '../../api/devices';
 import type { Device, DeviceChange } from '../../api/devices';
+import { t } from '../../i18n';
 import { num, shortDate } from '../../lib/format';
-import { plural } from '../../lib/plural';
 import { deviceTitle } from '../../ui/DeviceIcon';
 import { Dialog } from '../../ui/Dialog';
 import { errorText } from '../../ui/errors';
@@ -22,7 +22,7 @@ export function DeviceIoTRow({ device: d, onSaved }: Props) {
     setBusy(true);
     try {
       const res = await updateDevice(d.id, c);
-      showToast({ tone: 'success', text: res.applied ? done : 'Збережено. Застосується, щойно spikehog відповість.' });
+      showToast({ tone: 'success', text: res.applied ? done : t('devices.pending') });
       onSaved();
 
       return true;
@@ -41,12 +41,11 @@ export function DeviceIoTRow({ device: d, onSaved }: Props) {
     <div class="device-iot">
       {d.learnSince === null ? (
         <span>
-          {n === 0 ? 'Список порожній: пристрій не отримує жодної адреси.' : `Дозволено ${num(n)} ${plural(n, 'домен', 'домени', 'доменів')}.`}
+          {n === 0 ? t('iot.empty') : t('iot.allowed', { count: n, n: num(n) })}
         </span>
       ) : (
         <span>
-          Навчання з {shortDate(d.learnSince)}: пристрій працює як звичайно, spikehog записує, куди він ходить. Список буде повним
-          близько {shortDate(d.learnSince + 7 * 86_400_000)}.
+          {t('iot.learning', { since: shortDate(d.learnSince), until: shortDate(d.learnSince + 7 * 86_400_000) })}
         </span>
       )}
       <span class="device-iot-actions">
@@ -59,16 +58,16 @@ export function DeviceIoTRow({ device: d, onSaved }: Props) {
           }}
         >
           <ListChecks size={14} aria-hidden="true" />
-          {d.learnSince === null ? 'Змінити список' : 'Переглянути список'}
+          {d.learnSince === null ? t('iot.change') : t('iot.review')}
         </button>
         {d.learnSince === null && (
           <button
             type="button"
             class="button button-ghost button-small"
             disabled={busy}
-            onClick={() => void change({ learn: true }, `«${deviceTitle(d)}»: навчання почалося.`)}
+            onClick={() => void change({ learn: true }, t('iot.learnStarted', { name: deviceTitle(d) }))}
           >
-            Навчити знову
+            {t('iot.relearn')}
           </button>
         )}
       </span>
@@ -80,7 +79,7 @@ export function DeviceIoTRow({ device: d, onSaved }: Props) {
             setEditing(false);
           }}
           onSave={async (iotAllow) => {
-            if (await change({ iotAllow }, `«${deviceTitle(d)}»: тепер лише дозволені домени.`)) {
+            if (await change({ iotAllow }, t('iot.limited', { name: deviceTitle(d) }))) {
               setEditing(false);
             }
           }}
@@ -92,7 +91,7 @@ export function DeviceIoTRow({ device: d, onSaved }: Props) {
 
 function iotErrorText(err: unknown): string {
   return err instanceof ApiError && err.code === 'bad_iot_allow'
-    ? `Перевірте список: домен на рядок, до ${num(maxIoTAllow)}, без IP-адрес і без самих «com» чи «com.ua».`
+    ? t('iot.bad', { max: num(maxIoTAllow) })
     : errorText(err);
 }
 
@@ -108,6 +107,8 @@ function IoTListDialog({ device: d, busy, onClose, onSave }: DialogProps) {
   const [text, setText] = useState<string | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
   const [asked, setAsked] = useState(0);
+  // read once per opening: every devices poll brings a new array, which must not replace the text being edited
+  const current = useRef(d.iotAllow);
 
   useEffect(() => {
     let live = true;
@@ -122,7 +123,7 @@ function IoTListDialog({ device: d, busy, onClose, onSave }: DialogProps) {
         // the current list still can be edited without the query log
         if (live) {
           setFailed(errorText(err));
-          setText(d.iotAllow.join('\n'));
+          setText(current.current.join('\n'));
         }
       },
     );
@@ -130,7 +131,7 @@ function IoTListDialog({ device: d, busy, onClose, onSave }: DialogProps) {
     return () => {
       live = false;
     };
-  }, [d.id, d.iotAllow]);
+  }, [d.id]);
 
   const lines = (text ?? '').split('\n').map((l) => l.trim()).filter((l) => l !== '');
 
@@ -138,8 +139,8 @@ function IoTListDialog({ device: d, busy, onClose, onSave }: DialogProps) {
     <Dialog
       icon={<ListChecks size={20} />}
       tone="brand"
-      title={`Дозволені домени для «${deviceTitle(d)}»`}
-      text="Пристрій отримає відповідь лише для цих доменів. Решта заблокована; журнал покаже їх як «Поза списком IoT»."
+      title={t('iot.dialog', { name: deviceTitle(d) })}
+      text={t('iot.dialogText')}
       busy={busy}
       onClose={onClose}
     >
@@ -151,7 +152,7 @@ function IoTListDialog({ device: d, busy, onClose, onSave }: DialogProps) {
       >
         <div class="field">
           <label class="field-label" for={`iot-${d.id}`}>
-            Список
+            {t('iot.list')}
           </label>
           <textarea
             id={`iot-${d.id}`}
@@ -166,18 +167,18 @@ function IoTListDialog({ device: d, busy, onClose, onSave }: DialogProps) {
           />
           <span class="field-hint">
             {text === null
-              ? 'Читаю журнал…'
+              ? t('iot.reading')
               : failed === null
-                ? `Пристрій звертався до ${num(asked)} ${plural(asked, 'адреси', 'адрес', 'адрес')}; сайт із багатьма адресами — «*.сайт». Домен на рядок, до ${num(maxIoTAllow)}.`
-                : `Журнал недоступний (${failed}), тут поточний список. Домен на рядок, до ${num(maxIoTAllow)}.`}
+                ? t('iot.asked', { count: asked, n: num(asked), max: num(maxIoTAllow) })
+                : t('iot.noJournal', { reason: failed, max: num(maxIoTAllow) })}
           </span>
         </div>
         <div class="dialog-actions">
           <button type="button" class="button button-secondary" disabled={busy} onClick={onClose}>
-            Скасувати
+            {t('iot.cancel')}
           </button>
           <button type="submit" class="button button-primary" disabled={busy || text === null}>
-            Зберегти й обмежити
+            {t('iot.save')}
           </button>
         </div>
       </form>

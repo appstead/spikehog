@@ -53,6 +53,7 @@ export const devicesBody = (over: Record<string, unknown> = {}) => ({
   kidsGroups: ['ads', 'threats', 'mine', 'adult'],
   clock: { time: '21:40', zone: 'EET' },
   quarantine: '',
+  dhcp: false,
   ...over,
 });
 
@@ -106,6 +107,7 @@ export function overviewRoutes(): Record<string, FakeReply> {
     'GET /api/lists': ok(listsBody),
     'GET /api/anomalies': ok(anomaliesBody()),
     'GET /api/report': ok(reportBody()),
+    'GET /api/dns/speed': ok({ slow: [] }),
   };
 }
 
@@ -164,10 +166,13 @@ export const checkBody = (over: Record<string, unknown> = {}) => ({
   ...over,
 });
 
+/** GET /api/notifications' Telegram channel: anyone in the chat may press, presses arrive. */
+export const telegramBody = (over: Record<string, unknown> = {}) => ({ chatId: '-1001234', users: [], problem: '', ...over });
+
 export const notificationsBody = (over: Record<string, unknown> = {}) => ({
   telegram: null,
   ntfy: null,
-  events: { newDevice: true, threat: true, dnsDown: true, anomaly: true, report: true },
+  events: { newDevice: true, threat: true, dnsDown: true, anomaly: true, report: true, kidsTime: true, slowDns: true },
   report: { weekday: 1, hour: 9 },
   ...over,
 });
@@ -182,4 +187,60 @@ export const updateBody = (over: Record<string, unknown> = {}) => ({
   updater: true,
   pending: false,
   ...over,
+});
+
+export const dhcpNet = {
+  interface: 'eth0',
+  serverIp: '192.168.0.5',
+  subnet: '192.168.0.0/24',
+  router: '192.168.0.1',
+  rangeStart: '192.168.0.100',
+  rangeEnd: '192.168.0.199',
+  leaseSeconds: 43200,
+};
+
+/** GET /api/dhcp: not set up yet, with the proposal read from the network. */
+export const dhcpBody = (over: Record<string, unknown> = {}) => ({
+  supported: true,
+  config: null,
+  proposal: { ...dhcpNet, enabled: false },
+  running: false,
+  status: null,
+  probe: null,
+  leases: 0,
+  ...over,
+});
+
+/** GET /api/dhcp while spikehog serves addresses. */
+export const dhcpServing = (over: Record<string, unknown> = {}) =>
+  dhcpBody({
+    config: { ...dhcpNet, enabled: true },
+    running: true,
+    status: { at: new Date().toISOString(), serving: true },
+    leases: 7,
+    ...over,
+  });
+
+/** GET /api/standby on a primary with one standby that keeps up. */
+export const standbyPrimary = (over: Record<string, unknown> = {}) => ({
+  node: 'pi',
+  primary: null,
+  standbys: [
+    { address: '192.168.0.43', name: 'nas', release: '0.5.0', lastSync: new Date().toISOString(), versionMismatch: false, dns: true, ...over },
+  ],
+});
+
+/** GET /api/standby on a standby of 192.168.0.42. */
+export const standbyPaired = (over: Record<string, unknown> = {}) => ({
+  node: 'nas',
+  primary: {
+    address: '192.168.0.42:8443',
+    fingerprint: 'AB:CD:EF:01:23:45:67:89:AB:CD:EF:01:23:45:67:89:AB:CD:EF:01:23:45:67:89:AB:CD:EF:01:23:45:67:89',
+    pairedAt: '2026-12-14T10:00:00Z',
+    lastSync: new Date().toISOString(),
+    lastTry: new Date().toISOString(),
+    release: '0.5.0',
+    ...over,
+  },
+  standbys: [],
 });

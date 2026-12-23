@@ -22,7 +22,7 @@ there, not only hot paths.
   normalize at the boundary (parse, validate, map) so downstream code sees one type.
 - **API errors by code.** Panel errors arrive as `{ error, message }`; model `error` as a union of the
   codes the server sends (`wrong_password`, `locked`, `blocky_unavailable`, …) and branch on it, never on
-  `message`. The Ukrainian text the user sees lives in the UI.
+  `message`. The text the user sees lives in the UI's catalogs (`src/i18n`).
 - **Exhaustive checks via `never`** — for discriminated unions, `switch` with a `default` branch assigning
   to a `never` variable. The compiler catches forgotten cases when new union variants are added.
 - Prefer `interface` for object contracts that may be extended; `type` for unions, mapped types and

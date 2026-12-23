@@ -38,9 +38,22 @@ func writeBlockyLog(tb testing.TB, path string, now time.Time, rows []logRow) {
 // writeBlockyLogNX is writeBlockyLog with NXDOMAIN answers for the domains in nx.
 func writeBlockyLogNX(tb testing.TB, path string, now time.Time, rows []logRow, nx map[string]bool) {
 	tb.Helper()
+	writeBlockyLogWith(tb, path, now, rows, logOptions{nx: nx})
+}
+
+// logOptions vary what writeBlockyLogWith writes: NXDOMAIN answers for the domains in nx, no client name
+// (a router that does not answer reverse lookups) for the clients in unnamed, and each row's duration in
+// durationMs (3 ms for rows past its end).
+type logOptions struct {
+	nx, unnamed map[string]bool
+	durationMs  []int64
+}
+
+func writeBlockyLogWith(tb testing.TB, path string, now time.Time, rows []logRow, opts logOptions) {
+	tb.Helper()
 
 	code := func(domain string) string {
-		if nx[domain] {
+		if opts.nx[domain] {
 			return "NXDOMAIN"
 		}
 
@@ -69,12 +82,22 @@ func writeBlockyLogNX(tb testing.TB, path string, now time.Time, rows []logRow, 
 		tb.Fatal(err)
 	}
 
-	for _, r := range rows {
+	for i, r := range rows {
+		names := []string{"dev-" + r.client}
+		if opts.unnamed[r.client] {
+			names = nil
+		}
+
+		duration := int64(3)
+		if i < len(opts.durationMs) {
+			duration = opts.durationMs[i]
+		}
+
 		w.Write(&querylog.LogEntry{
 			Start:          now.Add(-r.ago).In(r.zone),
 			ClientIP:       r.client,
-			ClientNames:    []string{"dev-" + r.client},
-			DurationMs:     3,
+			ClientNames:    names,
+			DurationMs:     duration,
 			ResponseReason: r.reason,
 			ResponseType:   r.respType,
 			ResponseCode:   code(r.domain),
@@ -262,7 +285,7 @@ func TestQueryLogCountsPerStatus(t *testing.T) {
 		t.Fatalf("got %+v, want %+v (status and cursor are ignored)", counts, want)
 	}
 
-	counts, err = q.Counts(t.Context(), QueryFilter{Since: now.Add(-time.Hour), Client: "192.168.0.10"})
+	counts, err = q.Counts(t.Context(), QueryFilter{Since: now.Add(-time.Hour), Clients: []string{"192.168.0.10"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -284,7 +307,7 @@ func TestQueryLogCountsPerStatus(t *testing.T) {
 func TestQueryLogClientAndSearch(t *testing.T) {
 	_, list := kyivLog(t)
 
-	expectDomains(t, list(QueryFilter{Client: "192.168.0.11"}), "a_b.example", "evil.example")
+	expectDomains(t, list(QueryFilter{Clients: []string{"192.168.0.11"}}), "a_b.example", "evil.example")
 
 	// LIKE wildcards in the search are plain text
 	expectDomains(t, list(QueryFilter{Search: "a_b"}), "a_b.example")
@@ -468,7 +491,7 @@ func TestQueryLogLeavesOutThePanelsOwnCheck(t *testing.T) {
 	}
 
 	// the setup check asks whether the browser's machine used spikehog: the probe is not that machine's query
-	counts, err = q.Counts(t.Context(), QueryFilter{Since: now.Add(-time.Hour), Client: "127.0.0.1"})
+	counts, err = q.Counts(t.Context(), QueryFilter{Since: now.Add(-time.Hour), Clients: []string{"127.0.0.1"}})
 	if err != nil || counts.All != 0 {
 		t.Fatalf("the machine itself: got %+v, %v; want no queries", counts, err)
 	}
@@ -541,5 +564,55 @@ func TestQueryLogActivityKeepsTheLatestClientsWhenCapped(t *testing.T) {
 	slices.Sort(ips)
 	if !slices.Equal(ips, []string{"192.168.0.20", "192.168.0.30"}) {
 		t.Fatalf("over the cap the clients that queried last are kept: %v", ips)
+	}
+}
+
+func TestTheJournalOfADeviceHasAllItsAddresses(t *testing.T) {
+	h := loggedIn(t)
+	h.macs.set(map[string]string{"192.168.0.10": macA, "fd00::10": macA})
+	writeBlockyLog(t, h.cfg.QueryLogPath(), time.Now(), []logRow{
+		{time.Minute, time.UTC, "192.168.0.10", "four.example", "RESOLVED", "RESOLVED (upstream)"},
+		{time.Minute, time.UTC, "fd00::10", "six.example", "RESOLVED", "RESOLVED (upstream)"},
+		{time.Minute, time.UTC, "192.168.0.20", "other.example", "RESOLVED", "RESOLVED (upstream)"},
+	})
+	h.syncDevices()
+
+	for id, want := range map[string]int{idAt(t, h.ops.devices, "fd00::10"): 2, "nobody": 0} {
+		_, page := h.do(http.MethodGet, "/api/queries?window=1h&device="+id, "")
+		_, counts := h.do(http.MethodGet, "/api/queries/counts?window=1h&device="+id, "")
+
+		if items, _ := page["items"].([]any); len(items) != want || counts["all"] != float64(want) {
+			t.Errorf("device %s: %d entries, counts %v, want %d", id, len(items), counts, want)
+		}
+	}
+}
+
+func TestTheLogsBoundsAreReadWithoutAScan(t *testing.T) {
+	h := newHarness(t)
+	writeBlockyLog(t, h.cfg.QueryLogPath(), time.Now(), []logRow{
+		{time.Minute, time.UTC, "192.168.0.10", "a.example", "RESOLVED", "RESOLVED (upstream)"},
+	})
+
+	rows, err := h.ops.queries.db.QueryContext(t.Context(), "EXPLAIN QUERY PLAN "+rowidBounds)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var (
+			id, parent, unused int
+			detail             string
+		)
+		if err := rows.Scan(&id, &parent, &unused, &detail); err != nil {
+			t.Fatal(err)
+		}
+
+		if strings.HasPrefix(detail, "SCAN log_entries") {
+			t.Errorf("the whole log is scanned: %s", detail)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
 	}
 }

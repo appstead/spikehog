@@ -4,18 +4,19 @@ import { useState } from 'preact/hooks';
 import { changePreferences, getPreferences } from '../../api/preferences';
 import type { Preferences } from '../../api/preferences';
 import { getSession } from '../../api/session';
+import { t, tRich } from '../../i18n';
 import { useCommands } from '../../lib/platform';
 import { useLoad } from '../../lib/useLoad';
 import { errorText } from '../../ui/errors';
 import { Fingerprint, httpsURL, onHTTPS } from '../../ui/HttpsNote';
-import { Skeleton } from '../../ui/Page';
+import { LoadError, Skeleton } from '../../ui/Page';
 import { SettingRow, Toggle } from '../../ui/SettingRow';
 import { showToast } from '../../ui/toast';
 
 /** Settings → HTTPS: trust the panel's certificate on each device, then keep to HTTPS. */
 export function HttpsCard() {
-  const [session] = useLoad(getSession);
-  const [prefs, , replace] = useLoad(getPreferences);
+  const [session, reloadSession] = useLoad(getSession);
+  const [prefs, reloadPrefs, replace] = useLoad(getPreferences);
   const [busy, setBusy] = useState(false);
   const commands = useCommands();
 
@@ -35,10 +36,26 @@ export function HttpsCard() {
     <div class="card-head">
       <div>
         <h2 id="https-title">HTTPS</h2>
-        <p>Шифроване з’єднання з панеллю</p>
+        <p>{t('httpsCard.text')}</p>
       </div>
     </div>
   );
+
+  const failed = session.kind === 'error' ? session : prefs.kind === 'error' ? prefs : null;
+  if (failed !== null) {
+    return (
+      <section class="card panel-card" aria-labelledby="https-title">
+        {head}
+        <LoadError
+          text={errorText(failed.error)}
+          onRetry={() => {
+            reloadSession();
+            reloadPrefs();
+          }}
+        />
+      </section>
+    );
+  }
 
   if (session.kind !== 'ok' || prefs.kind !== 'ok') {
     return (
@@ -54,7 +71,7 @@ export function HttpsCard() {
     return (
       <section class="card panel-card" aria-labelledby="https-title">
         {head}
-        <p class="muted">HTTPS вимкнено на сервері (SPIKEHOG_PANEL_TLS_LISTEN=off).</p>
+        <p class="muted">{t('httpsCard.off')}</p>
       </section>
     );
   }
@@ -67,82 +84,75 @@ export function HttpsCard() {
       {head}
       <p class={secure ? 'https-state https-state-on' : 'https-state'}>
         <Lock size={16} aria-hidden="true" />
-        {secure ? 'Ця сторінка відкрита через HTTPS.' : 'Ця сторінка відкрита через звичайний HTTP: пароль іде мережею відкрито.'}
+        {secure ? t('httpsCard.secure') : t('httpsCard.plain')}
       </p>
       <p class="setting-text">
-        spikehog має власний сертифікат. Щоб браузер йому довіряв, встановіть його на кожному пристрої, з якого відкриваєте
-        панель. Перед цим звірте відбиток (SHA-256) — його показав і інсталятор:
+        {t('httpsCard.install')}
       </p>
       <Fingerprint value={https.fingerprint} />
       <div class="https-actions">
         <a class="button button-secondary button-small" href="/api/tls/ca.crt" download="spikehog-ca.crt">
           <Download size={16} aria-hidden="true" />
-          Завантажити сертифікат
+          {t('httpsCard.download')}
         </a>
         {!secure && (
           <a class="button button-primary button-small" href={httpsURL(https, location.pathname)}>
-            Відкрити через HTTPS
+            {t('httpsCard.open')}
           </a>
         )}
       </div>
       <details class="https-guide">
-        <summary>Як встановити сертифікат</summary>
+        <summary>{t('httpsCard.how')}</summary>
         <dl>
           <dt>iPhone, iPad</dt>
           <dd>
-            Завантажте сертифікат у Safari й дозвольте профіль. Далі Параметри → Загальні → VPN і керування пристроєм →
-            «spikehog local CA» → Інсталювати. Потім Параметри → Загальні → Про пристрій → Довіра сертифікатам → увімкніть
-            spikehog.
+            {t('httpsCard.ios')}
           </dd>
           <dt>Android</dt>
           <dd>
-            Налаштування → Безпека → Шифрування й облікові дані → Встановити сертифікат → Сертифікат ЦС → виберіть
-            завантажений файл. Назви пунктів різняться між виробниками; пошук у налаштуваннях за словом «сертифікат»
-            знаходить його.
+            {t('httpsCard.android')}
           </dd>
           <dt>Windows</dt>
-          <dd>Відкрийте файл → Інсталювати сертифікат → Локальний комп’ютер → Довірені кореневі центри сертифікації.</dd>
+          <dd>{t('httpsCard.windows')}</dd>
           <dt>macOS</dt>
-          <dd>Відкрийте файл у «Зв’язці ключів» (зв’язка System), двічі клацніть «spikehog local CA» → Довіра → Завжди довіряти.</dd>
+          <dd>{t('httpsCard.macos')}</dd>
           <dt>Firefox</dt>
-          <dd>Має власне сховище: Налаштування → Приватність і захист → Сертифікати → Переглянути сертифікати → Центри сертифікації → Імпортувати.</dd>
+          <dd>{t('httpsCard.firefox')}</dd>
         </dl>
         <p class="muted">
-          Цей сертифікат може підписувати лише локальні імена (.local, .lan, назву цієї машини) і приватні адреси, тож
-          довіра до нього не відкриває шлях до чужих сайтів.
+          {t('httpsCard.constraints')}
         </p>
       </details>
       <SettingRow
-        title="Лише HTTPS"
+        title={t('httpsCard.only')}
         text={
           secure
-            ? 'Звичайний HTTP перенаправлятиме сюди. Увімкніть, коли HTTPS працює на всіх ваших пристроях.'
-            : 'Увімкнути можна зі сторінки, відкритої через HTTPS: так видно, що цей браузер довіряє сертифікату.'
+            ? t('httpsCard.onlyText')
+            : t('httpsCard.onlyPlain')
         }
       >
         <Toggle
-          label="Лише HTTPS"
+          label={t('httpsCard.only')}
           on={httpsOnly}
           disabled={busy || (!secure && !httpsOnly)}
           onChange={(on) =>
-            void change(on ? { httpsOnly: true } : { httpsOnly: false, hsts: false }, on ? 'Тепер лише HTTPS.' : 'HTTP знову працює.')
+            void change(on ? { httpsOnly: true } : { httpsOnly: false, hsts: false }, on ? t('httpsCard.onlyOn') : t('httpsCard.onlyOff'))
           }
         />
       </SettingRow>
       <SettingRow
         title="HSTS"
-        text="Браузери рік не відкриватимуть панель через HTTP, навіть якщо ввести http://. Якщо сертифікат зламається, доступ з цього браузера пропаде, тож вмикайте, лише коли HTTPS давно працює без проблем."
+        text={t('httpsCard.hstsText')}
       >
         <Toggle
           label="HSTS"
           on={hsts}
           disabled={busy || (!hsts && (!secure || !httpsOnly))}
-          onChange={(on) => void change({ hsts: on }, on ? 'HSTS увімкнено.' : 'HSTS вимкнено.')}
+          onChange={(on) => void change({ hsts: on }, on ? t('httpsCard.hstsOn') : t('httpsCard.hstsOff'))}
         />
       </SettingRow>
       <p class="setting-text">
-        Якщо HTTPS перестане працювати, на сервері виконайте <code>{commands.allowHTTP}</code> — панель знову відкриється
-        через HTTP.
+        {tRich('httpsCard.allowHttp', { command: <code>{commands.allowHTTP}</code> })}
       </p>
     </section>
   );

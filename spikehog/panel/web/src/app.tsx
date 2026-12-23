@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'preact/hooks';
 
 import { onUnauthorized } from './api/client';
 import { getSession } from './api/session';
+import { t } from './i18n';
 import type { Session } from './api/session';
 import { PlatformContext } from './lib/platform';
 import { navigate, useRoute } from './lib/router';
@@ -39,7 +40,7 @@ export function App() {
 
   useEffect(() => {
     void load();
-    onUnauthorized(() => void load('Сесія завершилась. Увійдіть знову.'));
+    onUnauthorized(() => void load(t('app.sessionEnded')));
 
     return () => {
       onUnauthorized(null);
@@ -55,7 +56,7 @@ export function App() {
           <div class="card auth-card">
             <Alert tone="error">{state.text}</Alert>
             <button type="button" class="button button-primary" onClick={() => void load()}>
-              Спробувати ще раз
+              {t('app.retry')}
             </button>
           </div>
         </main>
@@ -89,7 +90,7 @@ function Screens({ state, route, load }: ScreensProps) {
           navigate('welcome');
           void load();
         }}
-        onAlreadySetUp={() => void load('Пароль уже задано з іншого пристрою — увійдіть з ним.')}
+        onAlreadySetUp={() => void load(t('app.alreadySetUp'))}
       />
     );
   }

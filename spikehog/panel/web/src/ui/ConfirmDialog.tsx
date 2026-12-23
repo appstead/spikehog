@@ -1,6 +1,10 @@
 import type { ComponentChildren } from 'preact';
 import { useEffect, useId, useRef } from 'preact/hooks';
 
+import { t } from '../i18n';
+
+import { Toasts } from './toast';
+
 type ConfirmDialogProps = {
   /** An icon at its size (20) for what is about to happen. */
   readonly icon: ComponentChildren;
@@ -53,12 +57,13 @@ export function ConfirmDialog({ icon, title, children, confirmLabel, busy, onCon
       </div>
       <div class="dialog-actions">
         <button type="button" class="button button-secondary" autofocus disabled={busy} onClick={onCancel}>
-          Скасувати
+          {t('common.cancel')}
         </button>
         <button type="button" class="button button-danger" disabled={busy} onClick={onConfirm}>
           {confirmLabel}
         </button>
       </div>
+      <Toasts />
     </dialog>
   );
 }

@@ -1,6 +1,7 @@
 import { asRecord, field, isString, listField, oneOf, optionalTime, request, timeField } from './client';
 
-export type TokenScope = 'read' | 'manage';
+/** sync is a standby spikehog's: it reads the backup document and nothing else. */
+export type TokenScope = 'read' | 'manage' | 'sync';
 
 /** The panel keeps at most this many tokens (tokens.go). */
 export const maxTokens = 10;
@@ -30,7 +31,7 @@ function parseToken(v: unknown): AccessToken {
   return {
     id: field(o, 'id', isString),
     name: field(o, 'name', isString),
-    scope: field(o, 'scope', oneOf<TokenScope>(['read', 'manage'])),
+    scope: field(o, 'scope', oneOf<TokenScope>(['read', 'manage', 'sync'])),
     createdAt: timeField(o, 'createdAt'),
     lastUsedAt: optionalTime(o, 'lastUsedAt'),
   };

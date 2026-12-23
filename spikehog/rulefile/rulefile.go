@@ -127,6 +127,9 @@ type ProfilesDoc struct {
 	Known      []KnownClient
 	// IoT are the domains an iot device may reach, by device id ("example.com" or "*.example.com").
 	IoT map[string][]string
+	// Paused are the clients that get no answers until a time, whatever their profile: a device's MAC
+	// address and its addresses.
+	Paused map[string]time.Time
 }
 
 // KnownClient is a client quarantine leaves alone: a MAC address, or an IP address with the MAC address of
@@ -152,6 +155,7 @@ func CategoryClient(category string) string {
 //	known <client> [<MAC address>]             a client quarantine leaves alone
 //	iot <client> <id>                          a device that reaches its own list only
 //	iotallow <id> <domain>                     on that list
+//	pause <client> <Unix seconds>              no answers until then
 func RenderProfiles(doc ProfilesDoc) []byte {
 	var b bytes.Buffer
 
@@ -194,6 +198,10 @@ func RenderProfiles(doc ProfilesDoc) []byte {
 		}
 	}
 
+	for _, client := range slices.Sorted(maps.Keys(doc.Paused)) {
+		writeLine(&b, linePause, client, strconv.FormatInt(doc.Paused[client].Unix(), 10))
+	}
+
 	if doc.Quarantine != "" {
 		writeLine(&b, lineQuarantine, doc.Quarantine)
 
@@ -217,6 +225,7 @@ const (
 	lineQuarantine = "quarantine"
 	lineKnown      = "known"
 	lineIoTAllow   = "iotallow"
+	linePause      = "pause"
 )
 
 func writeLine(b *bytes.Buffer, fields ...string) {
@@ -233,6 +242,7 @@ type Profiles struct {
 	known      map[string]string // client → the MAC address of the device at an IP address
 	iot        map[string]*Set   // iot device id → its list
 	iotLines   map[string][]string
+	paused     map[string]time.Time // client → the end of its pause
 }
 
 type clientLine struct {
@@ -245,6 +255,7 @@ func ParseProfiles(data []byte) Profiles {
 	p := Profiles{
 		byClient: map[string]clientLine{}, schedules: map[string]*compiled{}, categories: map[string][]string{},
 		known: map[string]string{}, iot: map[string]*Set{}, iotLines: map[string][]string{},
+		paused: map[string]time.Time{},
 	}
 
 	sc := bufio.NewScanner(bytes.NewReader(data))
@@ -281,6 +292,8 @@ func (p *Profiles) parseLine(fields []string) {
 		if mode := strings.ToLower(fields[1]); mode == QuarantineFilter || mode == QuarantineBlock {
 			p.quarantine = mode
 		}
+	case kind == linePause && len(fields) == withSchedule:
+		p.parsePause(fields[1], fields[2])
 	case kind == lineIoTAllow && len(fields) == withSchedule:
 		p.iotLines[fields[1]] = append(p.iotLines[fields[1]], fields[2])
 	case kind == lineKnown && len(fields) <= withSchedule:
@@ -309,6 +322,14 @@ func (p *Profiles) parseLine(fields []string) {
 
 			p.byClient[client] = cl
 		}
+	}
+}
+
+// parsePause reads "pause <client> <Unix seconds>".
+func (p *Profiles) parsePause(client, until string) {
+	end, err := strconv.ParseInt(until, 10, 64)
+	if client = normalizeClient(client); client != "" && err == nil {
+		p.paused[client] = time.Unix(end, 0)
 	}
 }
 
@@ -353,9 +374,9 @@ func (p Profiles) Len() int {
 	return len(p.byClient)
 }
 
-// Active reports whether any client can get a profile: one has it, or quarantine is on.
+// Active reports whether any client can get a profile or a pause: one has it, or quarantine is on.
 func (p Profiles) Active() bool {
-	return len(p.byClient) > 0 || p.quarantine != ""
+	return len(p.byClient) > 0 || p.quarantine != "" || len(p.paused) > 0
 }
 
 // isKnown reports whether quarantine leaves a client alone. With its MAC address, that address decides, or
@@ -387,11 +408,13 @@ func (p Profiles) Client(mac, ip string) Client {
 		cl, ok = p.byClient[ip]
 	}
 
+	paused := p.pausedUntil(mac, ip)
+
 	if !ok && p.quarantine != "" && !p.isKnown(mac, ip) {
-		return Client{Profile: ProfileQuarantine, NoInternet: p.quarantine == QuarantineBlock}
+		return Client{Profile: ProfileQuarantine, NoInternet: p.quarantine == QuarantineBlock, PausedUntil: paused}
 	}
 
-	c := Client{Profile: cl.profile}
+	c := Client{Profile: cl.profile, PausedUntil: paused}
 	if cl.profile == ProfileIoT {
 		c.iot = p.iot[cl.id]
 		if c.iot == nil {
@@ -405,6 +428,19 @@ func (p Profiles) Client(mac, ip string) Client {
 	}
 
 	return c
+}
+
+// pausedUntil is the later end of the pauses of the client's MAC address and IP address.
+func (p Profiles) pausedUntil(mac, ip string) time.Time {
+	var end time.Time
+
+	for _, client := range []string{mac, ip} {
+		if until, ok := p.paused[client]; ok && client != "" && until.After(end) {
+			end = until
+		}
+	}
+
+	return end
 }
 
 // validCategory: a category name is lower-case ASCII letters, so its client name stays a plain token.

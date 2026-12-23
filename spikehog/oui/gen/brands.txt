@@ -1,0 +1,101 @@
+# The brands spikehog names: Brand<TAB>the starts of IEEE organization names it covers, lower case, "; "
+# between them. First match wins, on whole words ("sonos" is not SonoSite). Only makers of whole devices a
+# household owns: module makers (Intel, Murata, Hon Hai…) sit in other brands' devices and would mislead.
+# Espressif and Tuya stay, as smart plugs without an address block of their own use their modules.
+
+# phones, tablets, computers
+Apple	apple
+Samsung	samsung electronics
+Huawei	huawei technologies; huawei device
+Honor	honor device
+Xiaomi	xiaomi; beijing xiaomi
+OPPO	guangdong oppo
+realme	realme
+vivo	vivo mobile
+OnePlus	oneplus
+Motorola	motorola mobility
+Nokia	hmd global
+Google	google
+Google Nest	nest labs
+Microsoft	microsoft
+Lenovo	lenovo
+Dell	dell
+HP	hp inc
+ASUS	asustek
+Acer	acer
+MSI	micro-star
+Framework	framework computer
+
+# TVs, consoles, audio, streaming
+LG	lg electronics; lg innotek
+Sony	sony
+Nintendo	nintendo
+Valve	valve
+TCL	tcl
+Hisense	hisense
+Panasonic	panasonic
+Sharp	sharp corporation
+Vizio	vizio
+Roku	roku
+Sonos	sonos
+Bose	bose
+Amazon	amazon technologies; amazon.com; blink by amazon
+Skyworth	skyworth; shenzhen skyworth
+
+# wearables
+Garmin	garmin
+Fitbit	fitbit
+Amazfit	anhui huami
+Withings	withings
+
+# network
+TP-Link	tp-link
+Mercusys	mercusys
+Netgear	netgear
+D-Link	d-link
+Zyxel	zyxel
+Ubiquiti	ubiquiti
+MikroTik	routerboard
+Keenetic	keenetic
+Belkin	belkin
+Tenda	tenda
+eero	eero
+Arcadyan	arcadyan
+Sagemcom	sagemcom
+Technicolor	technicolor
+ZTE	zte corporation
+AVM FRITZ!	avm audiovisuelles
+Meraki	cisco meraki
+
+# storage, small computers
+Synology	synology
+QNAP	qnap
+Western Digital	western digital
+Raspberry Pi	raspberry pi
+
+# smart home, cameras
+Espressif	espressif
+Tuya	tuya
+Philips Hue	signify; philips lighting
+Hikvision	hangzhou hikvision
+Dahua	zhejiang dahua
+EZVIZ	hangzhou ezviz
+Reolink	reolink
+Ring	ring llc
+Arlo	arlo
+ecobee	ecobee
+iRobot	irobot
+Roborock	beijing roborock
+Dreame	dreame
+Shelly	shelly
+IKEA	ikea
+Wyze	wyze
+
+# printers and peripherals
+Brother	brother industries
+Canon	canon
+Epson	seiko epson
+Xerox	xerox
+Kyocera	kyocera
+Logitech	logitech
+Razer	razer

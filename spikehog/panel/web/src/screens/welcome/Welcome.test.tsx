@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/preact';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { setLang } from '../../i18n';
 import { fakeApi } from '../../test/fakeApi';
 import { checkBody, devicesBody, ok, systemBody } from '../../test/fixtures';
 import { Toasts } from '../../ui/toast';
@@ -10,6 +11,7 @@ afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
   vi.useRealTimers();
+  setLang('uk');
 });
 
 const page = (onDone = () => undefined) =>
@@ -32,6 +34,22 @@ describe('Welcome', () => {
     expect(screen.getByText('router.asus.com')).toBeTruthy();
     expect(screen.queryByText('tplinkwifi.net')).toBeNull();
     expect(screen.getByText(/Raspberry Pi 4/)).toBeTruthy();
+  });
+
+  it('guides in English, menu paths and the fields to fill in included', async () => {
+    setLang('en');
+    fakeApi({ 'GET /api/system': ok(systemBody) });
+    page();
+
+    expect(await screen.findByRole('heading', { name: 'Set spikehog as the DNS in the router' })).toBeTruthy();
+    expect(screen.getByText('Advanced')).toBeTruthy();
+    expect(screen.getByText('DHCP Server')).toBeTruthy();
+    expect(screen.getByText('empty').tagName).toBe('B');
+    expect(screen.getByRole('button', { name: 'Other' })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Set up this device only' }));
+    fireEvent.click(screen.getByRole('button', { name: 'iPhone' }));
+    expect(screen.getByText('Manual').tagName).toBe('B');
   });
 
   it('selects the address for copying where the browser does not allow it', async () => {

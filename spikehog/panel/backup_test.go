@@ -162,7 +162,7 @@ func TestRestoreRefusesABadBackupAndChangesNothing(t *testing.T) {
 		"not json":      {`{"format":`, codeBadBackup, http.StatusUnprocessableEntity},
 		"unknown field": {valid(func(b map[string]any) { b["password"] = "x" }), codeBadBackup, http.StatusUnprocessableEntity},
 		"other format":  {valid(func(b map[string]any) { b["format"] = "pihole" }), codeBadBackup, http.StatusUnprocessableEntity},
-		"newer version": {valid(func(b map[string]any) { b["version"] = 2 }), codeBadBackup, http.StatusUnprocessableEntity},
+		"newer version": {valid(func(b map[string]any) { b["version"] = backupVersion + 1 }), codeBadBackup, http.StatusUnprocessableEntity},
 		"bad domain":    {valid(func(b map[string]any) { b["rules"] = []any{map[string]any{"domain": "com", "action": "block"}} }), codeBadBackup, http.StatusUnprocessableEntity},
 		"twice": {valid(func(b map[string]any) {
 			b["rules"] = []any{map[string]any{"domain": "a.example", "action": "block"}, map[string]any{"domain": "A.example", "action": "allow"}}
@@ -240,7 +240,7 @@ func TestDevicesImport(t *testing.T) {
 		{MAC: strings.ToUpper(macA), Name: "Ноутбук", Kind: KindLaptop},
 		{Addresses: map[string]time.Time{"192.168.0.20": t0}, Profile: ProfileKids},
 		{MAC: macB, Addresses: map[string]time.Time{"::ffff:192.168.0.30": t0}, Name: "TV", LastSeen: t0},
-	})
+	}, importOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -263,10 +263,27 @@ func TestDevicesImport(t *testing.T) {
 		}
 	}
 
-	if _, err := d.Import([]BackupDevice{{MAC: macB, Name: "x"}, {Name: "no address"}}); !errors.Is(err, ErrBadDeviceAddress) {
+	if _, err := d.Import([]BackupDevice{{MAC: macB, Name: "x"}, {Name: "no address"}}, importOptions{}); !errors.Is(err, ErrBadDeviceAddress) {
 		t.Fatalf("invalid device: %v", err)
 	}
 	if got := d.Customized(); len(got) != 3 || got[1].Name != "TV" || got[1].FirstSeen != t0 {
 		t.Fatalf("a refused import changes nothing: %+v", got)
+	}
+}
+
+func TestARestoredLanguageMustBeOneThePanelSpeaks(t *testing.T) {
+	h := loggedIn(t)
+	if err := h.ops.prefs.Set(Preferences{Language: LangEN}); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, c := range []struct{ restored, want string }{{"xx", LangEN}, {LangUK, LangUK}} {
+		if err := h.ops.restorePreferences(&Preferences{Language: c.restored}); err != nil {
+			t.Fatal(err)
+		}
+
+		if prefs, _ := h.ops.prefs.Get(); prefs.Language != c.want {
+			t.Fatalf("restored %q: language %q, want %q", c.restored, prefs.Language, c.want)
+		}
 	}
 }

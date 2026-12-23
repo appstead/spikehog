@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/preact';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
+import { setLang } from '../../i18n';
 import { fakeApi } from '../../test/fakeApi';
 import { anomaliesBody, devicesBody, dgaFinding, fail, ok, stranger, tablet } from '../../test/fixtures';
 import { Toasts } from '../../ui/toast';
@@ -20,6 +21,7 @@ afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
   history.replaceState(null, '', '/');
+  setLang('uk');
 });
 
 const page = () =>
@@ -39,6 +41,34 @@ describe('Devices', () => {
     expect(screen.getByText('2 пристрої у мережі · 2 зараз онлайн')).toBeTruthy();
     expect(screen.getByText('192.168.0.131 · d0:c5:d3:…:17')).toBeTruthy();
     expect(screen.getByText('24%')).toBeTruthy();
+  });
+
+  it('speaks English: counts, brands, profiles and the device types', async () => {
+    setLang('en');
+    fakeApi({
+      'GET /api/devices': ok(devicesBody({
+        devices: [{ ...stranger, hostname: undefined, vendor: 'Apple' }, { ...tablet, mac: 'da:a1:19:00:00:01', privateMac: true }],
+      })),
+    });
+    page();
+
+    expect(await screen.findByText('2 devices in the network · 2 online now')).toBeTruthy();
+    expect(screen.getByText('Apple device', { selector: 'strong' })).toBeTruthy();
+    expect(screen.getByText('192.168.0.131 · da:a1:19:…:01 · private address')).toBeTruthy();
+    expect(screen.getAllByRole('option', { name: 'Profile: Kids' }).length).toBeGreaterThan(0);
+  });
+
+  it('names a device the router does not name by its brand, and marks a made-up MAC address', async () => {
+    fakeApi({
+      'GET /api/devices': ok(devicesBody({
+        devices: [{ ...stranger, hostname: undefined, vendor: 'Apple' }, { ...tablet, mac: 'da:a1:19:00:00:01', privateMac: true }],
+      })),
+    });
+    page();
+
+    expect(await screen.findByText(/^Пристрій Apple · 192\.168\.0\.143 · підключився/)).toBeTruthy();
+    expect(screen.getByText('Пристрій Apple', { selector: 'strong' })).toBeTruthy();
+    expect(screen.getByText('192.168.0.131 · da:a1:19:…:01 · приватна адреса')).toBeTruthy();
   });
 
   it('asks to name a new device and saves the name', async () => {
@@ -110,7 +140,7 @@ describe('Devices', () => {
     fireEvent.click(within(card).getByRole('button', { name: 'Журнал' }));
 
     expect(location.pathname).toBe('/journal');
-    expect(location.search).toBe('?client=192.168.0.131');
+    expect(location.search).toBe('?device=a1b2c3d4e5f6');
   });
 
   it('sends only the new name on a rename, so a profile set elsewhere stays', async () => {
@@ -276,5 +306,86 @@ describe('Devices: unusual behaviour', () => {
     const card = (await screen.findByText('Шукає сайти, яких не існує')).closest('li.device-card');
     expect(card?.textContent).toContain('Планшет');
     expect(screen.getAllByText('Шукає сайти, яких не існує')).toHaveLength(1);
+  });
+
+  it('gives a device a fixed address once spikehog hands out addresses', async () => {
+    const calls = fakeApi({
+      'GET /api/devices': ok(devicesBody({ dhcp: true })),
+      'PUT /api/devices': ok({ id: tablet.id, name: 'Планшет', profile: 'standard', applied: true, fixedIp: '192.168.0.60' }),
+    });
+    page();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Перейменувати «Планшет» (192.168.0.131)' }));
+    const field = screen.getByLabelText('Постійна адреса');
+    fireEvent.input(field, { target: { value: '192.168.0.60' } });
+    fireEvent.submit(field.closest('form') ?? field);
+
+    expect(await screen.findByText('Збережено: «Планшет».')).toBeTruthy();
+    expect(calls.find((c) => c.key === 'PUT /api/devices')?.body).toEqual({ id: tablet.id, fixedIp: '192.168.0.60' });
+  });
+
+  it('offers no fixed address while DHCP is not set up', async () => {
+    fakeApi({ 'GET /api/devices': ok(devicesBody({ devices: [{ ...tablet, fixedIp: '192.168.0.60' }] })) });
+    page();
+
+    expect(await screen.findByText(/192\.168\.0\.131 · d0:c5:d3:…:17 · постійна адреса/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Перейменувати «Планшет» (192.168.0.131)' }));
+    expect(screen.queryByLabelText('Постійна адреса')).toBeNull();
+  });
+
+  it('says why a fixed address was refused', async () => {
+    fakeApi({ 'GET /api/devices': ok(devicesBody({ dhcp: true })), 'PUT /api/devices': fail(409, 'fixed_ip_taken') });
+    page();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Перейменувати «Планшет» (192.168.0.131)' }));
+    const field = screen.getByLabelText('Постійна адреса');
+    fireEvent.input(field, { target: { value: '192.168.0.60' } });
+    fireEvent.submit(field.closest('form') ?? field);
+
+    expect(await screen.findByText('Цю адресу вже закріплено за іншим пристроєм.')).toBeTruthy();
+  });
+
+  it('sends only what the form changed, whatever was changed elsewhere meanwhile', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let name = 'Планшет';
+    const calls = fakeApi({
+      'GET /api/devices': () => ok(devicesBody({ devices: [{ ...tablet, name }] })),
+      'PUT /api/devices': ok({ id: tablet.id, applied: true }),
+    });
+    render(<Devices />);
+    fireEvent.click(await screen.findByRole('button', { name: /Перейменувати/ }));
+    name = 'Планшет Марка';
+    await vi.advanceTimersByTimeAsync(31_000);
+
+    fireEvent.change(screen.getByLabelText('Тип'), { target: { value: 'laptop' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Зберегти' }));
+
+    await vi.waitFor(() => {
+      expect(calls.find((c) => c.key === 'PUT /api/devices')?.body).toEqual({ id: tablet.id, kind: 'laptop' });
+    });
+    vi.useRealTimers();
+  });
+
+  it('keeps the typed name of a new device when the order of the list changes', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const other = { ...stranger, id: '001122334455', ip: '192.168.0.150', addresses: ['192.168.0.150'], hostname: 'other' };
+    let list = [stranger, other];
+    fakeApi({ 'GET /api/devices': () => ok(devicesBody({ devices: list })) });
+    render(<Devices />);
+    const input = await screen.findByLabelText<HTMLInputElement>('Назва пристрою');
+    fireEvent.input(input, { target: { value: 'Ноутбук гостя' } });
+
+    list = [other, stranger];
+    await vi.advanceTimersByTimeAsync(31_000);
+
+    expect(screen.getByLabelText<HTMLInputElement>('Назва пристрою').value).toBe('Ноутбук гостя');
+    vi.useRealTimers();
+  });
+
+  it('says that another device has the fixed address', async () => {
+    fakeApi({ 'GET /api/devices': ok(devicesBody({ devices: [{ ...tablet, fixedIp: '192.168.0.20', fixedIpBusy: true }], dhcp: true })) });
+    render(<Devices />);
+
+    expect(await screen.findByText(/Постійну адресу 192\.168\.0\.20 зараз займає інший пристрій/)).toBeTruthy();
   });
 });

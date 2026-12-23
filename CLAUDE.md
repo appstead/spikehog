@@ -49,8 +49,9 @@ Run from the repository root.
 | build | `docker build -f spikehog/Dockerfile -t spikehog:dev .` |
 
 Upstream CI (`makefile.yml`) runs build, test, race, docker-build, e2e-test, goreleaser, lint and
-generate-check on the whole module; `spikehog-image.yml` runs `govulncheck ./spikehog/...` with the Go
-version pinned in `spikehog/Dockerfile` and builds the multi-arch image.
+generate-check on the whole module; `spikehog-image.yml` runs the test, web and
+shell gates (`checks`) and `govulncheck ./spikehog/...` with the Go version pinned in `spikehog/Dockerfile`, and
+builds the multi-arch image.
 
 Environment: no `.env`. The panel reads `SPIKEHOG_PANEL_LISTEN` (`:8080`), `SPIKEHOG_BLOCKY_URL`
 (`http://127.0.0.1:4000`), `SPIKEHOG_DATA_DIR` (`/app/data`), `SPIKEHOG_CONFIG_DIR` (`/app/config`,
@@ -72,22 +73,34 @@ spikehog/
   Dockerfile           multi-arch scratch image
   docker-compose.yml   the service(s), host networking, data volume
   install.sh           one-command installer (POSIX sh): Docker, or native with systemd; on macOS it hands over to macos/install.sh
-  update.sh            spikehog-update: installs the release the panel asks for on a native install, as root; rolls back
+  update.sh            spikehog-update: installs the release the panel asks for on a native install, as root; rolls back;
+                       its `apply` does the installers' reinstalls too
   build-archive.sh     the native release archives (macOS, Linux)
   macos/               native macOS install: install.sh, launchd plists
   linux/               native Linux install: the systemd units, incl. spikehog-update.path (install.sh installs them)
   panel/               web panel: auth, sessions, Blocky client, HTTP API, embedded UI (ui/dist, else ui/fallback)
   panel/web/           the UI's source: Preact + TypeScript, Vite; tokens.css from the Penpot tokens
-  cmd/spikehog-panel/  panel binary: serve · healthcheck · reset-password · setup-code · ca-fingerprint · allow-http
-  cmd/spikehog-dns/    the entrypoint: runs Blocky (the spikehog binary next to it), restarts it on new settings
-  blockyconf/          the panel's settings.yml on top of config.yml: format, paths, marker, supervisor
+  cmd/spikehog-panel/  panel binary: serve · healthcheck · reset-password · setup-code · ca-fingerprint · allow-http · verify-release
+  cmd/spikehog-dns/    the entrypoint: runs Blocky (the spikehog binary next to it), restarts it on new settings;
+                       starts spikehog-dhcp once data/dhcp exists (not on macOS), or itself as `spikehog-dns dhcp`
+                       where that binary is missing
+  cmd/spikehog-dhcp/   the DHCP server process (dhcpd); serves only while the panel's settings say so
+  dhcpd/               DHCP server: pool, handler, socket (IP_PKTINFO, no raw sockets), probe for other servers
+  dhcpconf/            files in data/dhcp shared by the panel (config, probe requests) and spikehog-dhcp (leases, status)
+  releasekey/          the project's public release key (release-key.pem, empty until there is one) and the check of
+                       a release's signature, for spikehog-update
+  atomicfile/          durable file write (temp file, fsync, rename) shared by the panel and dhcpconf
+  blockyconf/          the panel's settings.yml on top of config.yml: format, paths, marker, crash record,
+                       supervisor
   rulefile/            rule files shared by the panel (writes) and rulesresolver (reads)
   rulesresolver/       Blocky resolver for the panel's rules and device profiles, above blocking (server/server.go)
   neigh/               the host's neighbour table (IP → MAC: netlink, or the routing table on macOS)
+  oui/                 MAC address → brand, for unnamed devices: oui.txt from the IEEE registry (oui/gen, brands.txt)
   layout/              default config and data directories (/app in the image, /opt/spikehog native), and the platform
   integrations/        for AI assistants: claude-code/skills/spikehog-install (SKILL.md + preflight.sh, POSIX sh)
   docs/                plans/ and audits/ of this fork
-.github/workflows/spikehog-image.yml   image build, native archives, GitHub release; every other workflow is Blocky's
+.github/workflows/spikehog-image.yml   spikehog's gates (`checks`), image build, native archives, signed
+                                       GitHub release; every other workflow is Blocky's
 ```
 
 **Invariants**
@@ -97,11 +110,14 @@ spikehog/
 - **Blocky's HTTP API is reached only through the panel.** It has no auth (anyone could switch blocking
   off), so it listens on localhost; every panel endpoint except `/healthz`, `/api/session`, `/api/setup`,
   `/api/login` and `/api/login/passkey[/begin]` (WebAuthn, `panel/passkeys_handler.go`) requires a session; `/mcp` (for AI assistants) requires an access token instead, and
-  does not exist while no token does. The first password needs the one-time setup code
+  does not exist while no token does; `GET /api/sync` (a standby's copy of its primary, `panel/sync.go`) takes
+  only a token of scope `sync`, which `/mcp` refuses. The first password needs the one-time setup code
   (`panel/setup-code`), and every route but `/healthz` refuses unknown `Host` names (DNS rebinding).
   Reference: `spikehog/panel/server.go`, `spikehog/panel/mcp.go`, `spikehog/panel/hosts.go`.
 - **DNS keeps working when the panel fails.** The panel is a separate process; nothing in the DNS path
-  depends on it.
+  depends on it. The same holds for DHCP: `spikehog-dhcp` is a child of `spikehog-dns`, never of the panel.
+- **The DHCP server is off until a probe finds no other DHCP server** (`panel/dhcp.go`); two servers break
+  the network.
 - **`install.sh` stays POSIX `sh`.** It runs as `curl … | sh` on Alpine, Debian, NAS systems and macOS.
 - **The `scratch` image has no shell.** Healthchecks and maintenance are subcommands of the binaries
   (`spikehog healthcheck`, `spikehog-panel reset-password`).
@@ -122,7 +138,7 @@ spikehog/
 | Coverage checker | none |
 | Versioning | SemVer git tags `spikehog-vX.Y.Z` (the image workflow publishes `X.Y.Z`, `X.Y`, `latest`) |
 | Reports and plans | `spikehog/docs/audits/` · `spikehog/docs/plans/` |
-| Human language | English for code, comments, logs, commits and PRs; UI text in Ukrainian (no i18n yet) |
+| Human language | English for code, comments, logs, commits and PRs; UI text in Ukrainian and English, through `spikehog/panel/web/src/i18n` (`uk` holds the keys) |
 
 ## Rules
 

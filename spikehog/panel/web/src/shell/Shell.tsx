@@ -4,23 +4,31 @@ import type { LucideIcon } from 'lucide-preact';
 import { useState } from 'preact/hooks';
 
 import { logout } from '../api/session';
+import { t } from '../i18n';
+import type { Key } from '../i18n';
 import { navigate, routePaths } from '../lib/router';
 import type { Route } from '../lib/router';
 import { effectiveTheme, toggleTheme } from '../lib/theme';
+import { useServerLang } from '../lib/language';
+import { useNewRelease } from '../lib/release';
+import { useStandby } from '../lib/standby';
 import { narrowQuery, useMedia } from '../lib/useMedia';
+import { Alert } from '../ui/Alert';
 import { errorText } from '../ui/errors';
 import { Logo } from '../ui/Logo';
 import { showToast, Toasts } from '../ui/toast';
 import { ProtectionCard } from './ProtectionCard';
 
-export const routeTitles: Readonly<Record<Route, string>> = {
-  overview: 'Огляд',
-  journal: 'Журнал',
-  lists: 'Списки',
-  devices: 'Пристрої',
-  settings: 'Налаштування',
-  welcome: 'Перший запуск',
+const routeKeys: Readonly<Record<Route, Key>> = {
+  overview: 'nav.overview',
+  journal: 'nav.journal',
+  lists: 'nav.lists',
+  devices: 'nav.devices',
+  settings: 'nav.settings',
+  welcome: 'nav.welcome',
 };
+
+export const routeTitle = (r: Route): string => t(routeKeys[r]);
 
 const nav: readonly (readonly [Route, LucideIcon])[] = [
   ['overview', LayoutDashboard],
@@ -39,6 +47,9 @@ export type ShellProps = {
 export function Shell({ route, onLoggedOut, children }: ShellProps) {
   const [theme, setTheme] = useState(effectiveTheme);
   const narrow = useMedia(narrowQuery);
+  const standby = useStandby();
+  const release = useNewRelease();
+  useServerLang();
 
   const leave = async () => {
     try {
@@ -54,7 +65,7 @@ export function Shell({ route, onLoggedOut, children }: ShellProps) {
     <button
       type="button"
       class="icon-button"
-      aria-label={theme === 'dark' ? 'Світла тема' : 'Темна тема'}
+      aria-label={theme === 'dark' ? t('shell.lightTheme') : t('shell.darkTheme')}
       onClick={() => {
         setTheme(toggleTheme());
       }}
@@ -63,7 +74,7 @@ export function Shell({ route, onLoggedOut, children }: ShellProps) {
     </button>
   );
   const logoutButton = (
-    <button type="button" class="icon-button" aria-label="Вийти" onClick={() => void leave()}>
+    <button type="button" class="icon-button" aria-label={t('shell.logout')} onClick={() => void leave()}>
       <LogOut size={18} />
     </button>
   );
@@ -71,14 +82,14 @@ export function Shell({ route, onLoggedOut, children }: ShellProps) {
   return (
     <div class={narrow ? 'shell shell-narrow' : 'shell'}>
       <a class="skip-link" href="#main">
-        До вмісту
+        {t('shell.skip')}
       </a>
       {narrow ? (
         <header class="topbar">
           <Logo />
           <div class="topbar-actions">
             {themeButton}
-            <NavLink route="settings" current={route} class="icon-button" label="Налаштування">
+            <NavLink route="settings" current={route} class="icon-button" label={t('nav.settings')}>
               <SlidersHorizontal size={18} aria-hidden="true" />
             </NavLink>
             {logoutButton}
@@ -89,13 +100,13 @@ export function Shell({ route, onLoggedOut, children }: ShellProps) {
           <div class="sidebar-brand">
             <Logo />
           </div>
-          <nav aria-label="Розділи">
+          <nav aria-label={t('shell.sections')}>
             <ul class="nav">
               {nav.map(([r, Icon]) => (
                 <li key={r}>
                   <NavLink route={r} current={route} class="nav-item">
                     <Icon size={18} aria-hidden="true" />
-                    {routeTitles[r]}
+                    {routeTitle(r)}
                   </NavLink>
                 </li>
               ))}
@@ -111,16 +122,33 @@ export function Shell({ route, onLoggedOut, children }: ShellProps) {
         </aside>
       )}
       <main class="main" id="main" tabIndex={-1}>
+        {release !== null && (
+          <Alert tone="info">
+            {t('update.updated', { version: release })}{' '}
+            <button
+              type="button"
+              class="link-button"
+              onClick={() => {
+                location.reload();
+              }}
+            >
+              {t('update.reload')}
+            </button>
+          </Alert>
+        )}
+        {standby?.primary != null && (
+          <Alert tone="info">{t('shell.standbyBanner', { address: standby.primary.address })}</Alert>
+        )}
         {children}
       </main>
       {narrow && (
-        <nav class="tabbar" aria-label="Розділи">
+        <nav class="tabbar" aria-label={t('shell.sections')}>
           {nav
             .filter(([r]) => r !== 'settings')
             .map(([r, Icon]) => (
               <NavLink key={r} route={r} current={route} class="tab">
                 <Icon size={22} aria-hidden="true" />
-                {routeTitles[r]}
+                {routeTitle(r)}
               </NavLink>
             ))}
         </nav>

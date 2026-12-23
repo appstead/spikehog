@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/preact';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
+import { setLang } from '../../i18n';
 import { fakeApi, session } from '../../test/fakeApi';
 import type { FakeReply } from '../../test/fakeApi';
 import { fail, notificationsBody, ok, settingsBody, systemBody, updateBody } from '../../test/fixtures';
@@ -21,6 +22,7 @@ afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
   vi.useRealTimers();
+  setLang('uk');
 });
 
 const page = () =>
@@ -40,6 +42,13 @@ const routes = () => ({
   'GET /api/tokens': ok({ tokens: [] }),
   'GET /api/notifications': ok(notificationsBody()),
   'GET /api/passkeys': ok({ items: [], here: { host: 'localhost', available: true } }),
+  'GET /api/backup/nightly': ok({ backups: [] }),
+});
+
+const nightly = 'spikehog-backup-2026-12-21.json';
+const nightlyRoutes = () => ({
+  ...routes(),
+  'GET /api/backup/nightly': ok({ backups: [{ name: nightly, created: '2026-12-21T01:00:00Z', size: 2048 }] }),
 });
 
 const backup = {
@@ -89,6 +98,80 @@ describe('Settings', () => {
     await vi.waitFor(() => {
       expect(calls.filter((c) => c.key === 'GET /api/settings').length).toBeGreaterThan(settingsLoads);
     });
+  });
+
+  it('keeps what is typed in a card that a restore does not change', async () => {
+    fakeApi({ ...routes(), 'POST /api/backup': ok({ rules: 9, devices: 9, settings: false }) });
+    page();
+    await screen.findByRole('button', { name: 'Імпорт' });
+    fireEvent.input(screen.getByLabelText('Новий пароль'), { target: { value: 'half typed' } });
+    fireEvent.input(await screen.findByLabelText('Токен бота'), { target: { value: '123:abc' } });
+
+    chooseFile(JSON.stringify(backup));
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Відновити' }));
+
+    await vi.waitFor(() => {
+      expect(screen.queryByRole('dialog')).toBeNull();
+    });
+    expect(screen.getByLabelText<HTMLInputElement>('Новий пароль').value).toBe('half typed');
+    expect(screen.getByLabelText<HTMLInputElement>('Токен бота').value).toBe('123:abc');
+  });
+
+  it('speaks English, the restore question and its outcome included', async () => {
+    setLang('en');
+    fakeApi({ ...routes(), 'POST /api/backup': ok({ rules: 2, devices: 1, settings: true }) });
+    page();
+
+    expect(await screen.findByRole('heading', { name: 'DNS provider' })).toBeTruthy();
+    expect(screen.getByText('Recommended')).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Notifications' })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Access for AI assistants' })).toBeTruthy();
+
+    chooseFile(JSON.stringify(backup));
+    const dialog = await screen.findByRole('dialog', { name: 'Restore from the backup?' });
+    expect(within(dialog).getByText(/names and profiles of 1 device and the DNS server settings restored/)).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Restore' }));
+
+    expect(await screen.findByText(/Restored from the backup: 2 rules, 1 device\. The DNS server restarts/)).toBeTruthy();
+  });
+
+  it('restores a nightly backup after the same question as a chosen file', async () => {
+    const calls = fakeApi({
+      ...nightlyRoutes(),
+      [`GET /api/backup/nightly/file?name=${nightly}`]: ok(backup),
+      'POST /api/backup': ok({ rules: 2, devices: 1, settings: true }),
+    });
+    page();
+
+    const list = await screen.findByRole('list', { name: 'Нічні копії' });
+    expect(within(list).getByText('2 КБ')).toBeTruthy();
+    const download = within(list).getByRole('link', { name: /Завантажити копію за/ });
+    expect(download.getAttribute('href')).toBe(`/api/backup/nightly/file?name=${nightly}`);
+
+    fireEvent.click(within(list).getByRole('button', { name: /Відновити копію за/ }));
+    const dialog = await screen.findByRole('dialog', { name: 'Відновити з копії?' });
+    expect(calls.some((c) => c.key === 'POST /api/backup')).toBe(false);
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Відновити' }));
+    expect(await screen.findByText(/Відновлено з копії: 2 правила, 1 пристрій/)).toBeTruthy();
+    expect(calls.find((c) => c.key === 'POST /api/backup')?.body).toEqual(backup);
+  });
+
+  it('says when a nightly backup is gone', async () => {
+    fakeApi({ ...nightlyRoutes(), [`GET /api/backup/nightly/file?name=${nightly}`]: fail(404, 'no_backup') });
+    page();
+
+    fireEvent.click(await screen.findByRole('button', { name: /Відновити копію за/ }));
+
+    expect(await screen.findByText('Цієї копії вже немає: spikehog тримає лише останні 7.')).toBeTruthy();
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('says when the first nightly backup comes', async () => {
+    fakeApi(routes());
+    page();
+
+    expect(await screen.findByText('Перша нічна копія з’явиться після 03:00.')).toBeTruthy();
   });
 
   it('leaves devices out of the question when the backup has none', async () => {
@@ -292,7 +375,8 @@ describe('Settings', () => {
     fireEvent.click(saveServers);
 
     expect(await screen.findByText(/Не вдалося прочитати адресу сервера/)).toBeTruthy();
-    expect(calls.at(-1)?.body).toEqual({ provider: 'custom', servers: ['1.1.1.1', 'https://'] });
+    const saved = calls.filter((c) => c.key === 'PUT /api/settings'); // the cards' polls go on meanwhile
+    expect(saved.at(-1)?.body).toEqual({ provider: 'custom', servers: ['1.1.1.1', 'https://'] });
   });
 
   it('changes the password and explains a wrong current one', async () => {

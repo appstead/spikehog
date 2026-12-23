@@ -96,7 +96,7 @@ describe('UpdateCard', () => {
     });
   });
 
-  it('offers a page reload once the panel answers from the new release', async () => {
+  it('waits for the outcome while the update runs', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     let polls = 0;
     fakeApi({
@@ -111,7 +111,15 @@ describe('UpdateCard', () => {
     expect(await screen.findByText(/Оновлення встановлюється/)).toBeTruthy();
     await vi.advanceTimersByTimeAsync(3000);
 
-    expect(await screen.findByText(/spikehog оновлено до 0.4.0/)).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Перезавантажити сторінку' })).toBeTruthy();
+    expect(await screen.findByText('Встановлено 0.4.0 — це остання версія.')).toBeTruthy();
+  });
+
+  it('gives the installer command when nothing picked the update up', async () => {
+    fakeApi({ 'GET /api/update': ok(updateBody({ last: { state: 'failed', version: '0.4.0', reason: 'no_answer', at: '' } })) });
+    card();
+
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toContain('Служба оновлення на сервері не відповіла');
+    expect(alert.textContent).toContain(installer);
   });
 });

@@ -18,6 +18,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/0xERR0R/blocky/spikehog/dhcpconf"
 	"github.com/0xERR0R/blocky/spikehog/rulefile"
 )
 
@@ -81,6 +82,10 @@ var (
 	ErrBadDeviceName    = fmt.Errorf("a name is up to %d characters, without control characters", maxDeviceNameLen)
 	ErrBadDeviceKind    = errors.New("unknown device kind")
 	ErrBadDeviceProfile = errors.New("unknown profile")
+	// ErrFixedIPNoMAC: a fixed address is given by MAC address, and the device's is unknown.
+	ErrFixedIPNoMAC = errors.New("the device has no known MAC address")
+	// ErrFixedIPTaken: another device has this fixed address.
+	ErrFixedIPTaken = errors.New("another device has this address")
 )
 
 // storedDevice is one device the panel has seen: one MAC address when the neighbour table knew it, with
@@ -100,9 +105,11 @@ type storedDevice struct {
 	IoTAllow   []string   `json:"iotAllow,omitempty"`
 	LearnSince *time.Time `json:"learnSince,omitempty"`
 	// Quarantined: first seen while quarantine was on, and not approved yet (quarantine.go).
-	Quarantined bool      `json:"quarantined,omitempty"`
-	FirstSeen   time.Time `json:"firstSeen"`
-	LastSeen    time.Time `json:"lastSeen"`
+	Quarantined bool `json:"quarantined,omitempty"`
+	// FixedIP is the address spikehog's DHCP server always gives the device (by its MAC address).
+	FixedIP   netip.Addr `json:"fixedIp,omitzero"`
+	FirstSeen time.Time  `json:"firstSeen"`
+	LastSeen  time.Time  `json:"lastSeen"`
 }
 
 // IP is the address to show: the IPv4 address seen last, else the address seen last.
@@ -136,10 +143,10 @@ func (d *storedDevice) profile() Profile {
 	return d.Profile
 }
 
-// customized: the user named the device, typed it, gave it a profile or a schedule.
-func (d *storedDevice) customized() bool {
+// customized: the user named the device, typed it, or gave it a profile, a schedule, a pause or more time.
+func (d *storedDevice) customized(now time.Time) bool {
 	return d.Name != "" || d.Kind != "" || d.profile() != ProfileStandard || d.Schedule != nil ||
-		len(d.Categories) > 0
+		len(d.Categories) > 0 || d.activeOverride(now) != nil
 }
 
 // onlyLoopback: the device is the machine spikehog runs on, asking itself (the panel's own check, say).
@@ -439,7 +446,7 @@ func (d *Devices) prune() bool {
 	pruned := false
 
 	for id, dev := range d.devices {
-		if dev.onlyLoopback() && !dev.customized() {
+		if dev.onlyLoopback() && !dev.customized(d.now()) {
 			delete(d.devices, id)
 			delete(d.saved, id)
 
@@ -454,7 +461,7 @@ func (d *Devices) prune() bool {
 	var ids []string
 
 	for id, dev := range d.devices {
-		if dev.Name == "" && dev.profile() == ProfileStandard {
+		if dev.Name == "" && dev.profile() == ProfileStandard && !dev.FixedIP.IsValid() {
 			ids = append(ids, id)
 		}
 	}
@@ -494,6 +501,8 @@ type DeviceChange struct {
 	Learn    *bool
 	// Approve lets a quarantined device out of quarantine; naming it or giving it a profile does too.
 	Approve bool
+	// FixedIP sets the device's fixed DHCP address; the zero address removes it.
+	FixedIP *netip.Addr
 }
 
 // normalized trims the name and fills in the standard profile, or says which setting is invalid.
@@ -557,13 +566,17 @@ func (d *Devices) Update(id string, change DeviceChange) (storedDevice, error) {
 		return storedDevice{}, err
 	}
 
+	fixedIP, err := d.fixedIPChange(dev, change)
+	if err != nil {
+		return storedDevice{}, err
+	}
+
 	old := dev.clone()
 	dev.Name, dev.Kind, dev.Profile = set.Name, set.Kind, set.Profile
 	dev.Schedule, dev.Override, dev.Categories = schedule, override, cats
-	dev.IoTAllow, dev.LearnSince = iotAllow, learn
+	dev.IoTAllow, dev.LearnSince, dev.FixedIP = iotAllow, learn, fixedIP
 
-	if change.Approve || (change.Name != nil && set.Name != "") ||
-		(change.Profile != nil && set.Profile != ProfileStandard) {
+	if change.approves(set) {
 		dev.Quarantined = false
 	}
 
@@ -574,6 +587,55 @@ func (d *Devices) Update(id string, change DeviceChange) (storedDevice, error) {
 	}
 
 	return dev.clone(), nil
+}
+
+// approves: the change lets a quarantined device out, by approving, naming it or giving it a profile.
+func (change DeviceChange) approves(set DeviceSettings) bool {
+	return change.Approve || (change.Name != nil && set.Name != "") ||
+		(change.Profile != nil && set.Profile != ProfileStandard)
+}
+
+// fixedIPChange is the device's fixed address after change: only a device known by its MAC address gets one,
+// and no two devices share one. Callers hold d.mu.
+func (d *Devices) fixedIPChange(dev *storedDevice, change DeviceChange) (netip.Addr, error) {
+	if change.FixedIP == nil {
+		return dev.FixedIP, nil
+	}
+
+	ip := *change.FixedIP
+	if !ip.IsValid() {
+		return netip.Addr{}, nil
+	}
+
+	if dev.MAC == "" {
+		return netip.Addr{}, ErrFixedIPNoMAC
+	}
+
+	for _, other := range d.devices {
+		if other != dev && other.FixedIP == ip {
+			return netip.Addr{}, ErrFixedIPTaken
+		}
+	}
+
+	return ip, nil
+}
+
+// Reservations are the devices' fixed addresses, for the DHCP server, by address.
+func (d *Devices) Reservations() []dhcpconf.Reservation {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
+	out := []dhcpconf.Reservation{}
+
+	for _, dev := range d.devices {
+		if dev.FixedIP.IsValid() && dev.MAC != "" {
+			out = append(out, dhcpconf.Reservation{MAC: dhcpconf.NormalMAC(dev.MAC), IP: dev.FixedIP})
+		}
+	}
+
+	slices.SortFunc(out, func(a, b dhcpconf.Reservation) int { return a.IP.Compare(b.IP) })
+
+	return out
 }
 
 // categoriesChange is the device's categories after change; only a kids device gets new ones.
@@ -595,7 +657,8 @@ func categoriesChange(dev *storedDevice, profile Profile, change DeviceChange) (
 }
 
 // timetableChange is the device's schedule and override after change, for a device with profile. An
-// override that ended is dropped; a new one needs the kids profile. Callers hold d.mu.
+// override that ended is dropped, and so is more time on a device that is no longer a kids device; any
+// device may be paused. Callers hold d.mu.
 func (d *Devices) timetableChange(dev *storedDevice, profile Profile, change DeviceChange) (
 	*DeviceSchedule, *DeviceOverride, error,
 ) {
@@ -615,9 +678,13 @@ func (d *Devices) timetableChange(dev *storedDevice, profile Profile, change Dev
 			return nil, nil, err
 		}
 
-		if override != nil && profile != ProfileKids {
+		if override != nil && override.Mode == rulefile.ProfileKids && profile != ProfileKids {
 			return nil, nil, ErrBadOverride
 		}
+	}
+
+	if override != nil && override.Mode == rulefile.ProfileKids && profile != ProfileKids {
+		override = nil
 	}
 
 	return schedule, override, nil
@@ -633,46 +700,76 @@ type BackupDevice struct {
 	Schedule   *DeviceSchedule      `json:"schedule,omitempty"`
 	Categories []string             `json:"categories,omitempty"`
 	// IoTAllow is an iot device's list; Learning, while it is learned.
-	IoTAllow  []string  `json:"iotAllow,omitempty"`
-	Learning  bool      `json:"learning,omitempty"`
-	FirstSeen time.Time `json:"firstSeen,omitzero"`
-	LastSeen  time.Time `json:"lastSeen,omitzero"`
+	IoTAllow []string `json:"iotAllow,omitempty"`
+	Learning bool     `json:"learning,omitempty"`
+	// Override is the device's pause or extra time while it lasts, so a standby gives the same.
+	Override *DeviceOverride `json:"override,omitempty"`
+	// Quarantined: the user has not approved the device yet; a device listed without it is approved.
+	Quarantined bool      `json:"quarantined,omitempty"`
+	FirstSeen   time.Time `json:"firstSeen,omitzero"`
+	LastSeen    time.Time `json:"lastSeen,omitzero"`
 }
 
 // ErrBadDeviceAddress is a backup device without a valid MAC address or IP address.
 var ErrBadDeviceAddress = fmt.Errorf("a device needs a valid MAC address or 1..%d IP addresses", maxDeviceAddrs)
 
-// Customized returns the devices the user named, typed or gave a profile; the rest find themselves again.
+// Customized returns the devices the user set something for; the rest find themselves again.
 func (d *Devices) Customized() []BackupDevice {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 
+	return d.backupDevices(func(dev *storedDevice) bool { return dev.customized(d.now()) })
+}
+
+// ForBackup returns the customized devices and, while quarantine is on, every approved one: a standby or a
+// new install would quarantine a device it is not told about.
+func (d *Devices) ForBackup() []BackupDevice {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
+	return d.backupDevices(func(dev *storedDevice) bool {
+		return dev.customized(d.now()) || (d.quarantine != QuarantineOff && !dev.Quarantined)
+	})
+}
+
+// backupDevices are the devices pick chooses, in an order that depends on nothing but them. Callers hold d.mu.
+func (d *Devices) backupDevices(pick func(*storedDevice) bool) []BackupDevice {
 	var out []BackupDevice
 
 	for _, dev := range d.devices {
-		if !dev.customized() {
+		if !pick(dev) {
 			continue
 		}
 
 		out = append(out, BackupDevice{
 			MAC: dev.MAC, Addresses: maps.Clone(dev.Addresses), Name: dev.Name, Kind: dev.Kind,
 			Profile: dev.profile(), Schedule: dev.Schedule, Categories: dev.Categories,
-			IoTAllow: dev.IoTAllow, Learning: dev.learning(),
-			FirstSeen: dev.FirstSeen, LastSeen: dev.LastSeen,
+			IoTAllow: dev.IoTAllow, Learning: dev.learning(), Override: dev.activeOverride(d.now()),
+			Quarantined: dev.Quarantined, FirstSeen: dev.FirstSeen, LastSeen: dev.LastSeen,
 		})
 	}
 
-	slices.SortFunc(out, func(a, b BackupDevice) int {
-		return strings.Compare(a.Name+"\x00"+a.MAC, b.Name+"\x00"+b.MAC)
-	})
+	slices.SortFunc(out, func(a, b BackupDevice) int { return strings.Compare(a.sortKey(), b.sortKey()) })
 
 	return out
 }
 
+func (b BackupDevice) sortKey() string {
+	return b.Name + "\x00" + b.MAC + "\x00" + strings.Join(slices.Sorted(maps.Keys(b.Addresses)), " ")
+}
+
+type importOptions struct {
+	// mirror: devices the import leaves out lose what the user set, as a standby copying its primary must.
+	mirror bool
+	// quarantine is the mode to set along with the devices; nil keeps the current one.
+	quarantine *QuarantineMode
+}
+
 // Import applies the settings of backup devices: to the device with the same MAC address (a device known
-// by its address only: the same address), else to a new device. Other devices keep theirs. Nothing
-// changes when a device is invalid or the file cannot be written. It returns how many devices were new.
-func (d *Devices) Import(in []BackupDevice) (int, error) {
+// by its address only: the same address), else to a new device. Other devices keep theirs, unless
+// opts.mirror. Nothing changes when a device is invalid or the file cannot be written. It returns how many
+// devices were new.
+func (d *Devices) Import(in []BackupDevice, opts importOptions) (int, error) {
 	if len(in) > d.max {
 		return 0, fmt.Errorf("at most %d devices", d.max)
 	}
@@ -691,32 +788,69 @@ func (d *Devices) Import(in []BackupDevice) (int, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 
-	old, oldSaved := d.cloneAll(), maps.Clone(d.saved)
+	old, oldSaved, oldMode := d.cloneAll(), maps.Clone(d.saved), d.quarantine
 
 	added := 0
+	kept := map[*storedDevice]bool{}
 
 	for i := range devs {
-		isNew, err := d.importOne(&devs[i])
+		dev, isNew, err := d.importOne(&devs[i])
 		if err != nil {
 			d.devices, d.saved = old, oldSaved
 
 			return 0, err
 		}
 
+		kept[dev] = true
+
 		if isNew {
 			added++
 		}
 	}
 
+	if opts.quarantine != nil {
+		d.setQuarantine(*opts.quarantine)
+	}
+
+	if opts.mirror {
+		d.resetOthers(kept)
+	}
+
 	d.prune()
 
 	if err := d.save(); err != nil {
-		d.devices, d.saved = old, oldSaved
+		d.devices, d.saved, d.quarantine = old, oldSaved, oldMode
 
 		return 0, err
 	}
 
 	return added, nil
+}
+
+// resetOthers makes the devices not in kept what they are to the primary: without settings and, while
+// quarantine is on, not approved. Callers hold d.mu.
+func (d *Devices) resetOthers(kept map[*storedDevice]bool) {
+	approvedAt := map[string]bool{}
+
+	for dev := range kept {
+		for addr := range dev.Addresses {
+			approvedAt[addr] = approvedAt[addr] || !dev.Quarantined
+		}
+	}
+
+	for _, dev := range d.devices {
+		if kept[dev] {
+			continue
+		}
+
+		dev.Name, dev.Kind, dev.Profile, dev.Schedule, dev.Override = "", "", "", nil, nil
+		dev.Categories, dev.IoTAllow, dev.LearnSince = nil, nil, nil
+
+		// a device known here by its address only can be one the primary knows by its MAC address
+		sameAddress := func(addr string) bool { return approvedAt[addr] }
+		dev.Quarantined = d.quarantine != QuarantineOff &&
+			(dev.MAC != "" || !slices.ContainsFunc(slices.Collect(maps.Keys(dev.Addresses)), sameAddress))
+	}
 }
 
 // stored validates b and returns it as a device without an ID.
@@ -728,7 +862,7 @@ func (b BackupDevice) stored() (storedDevice, error) {
 
 	dev := storedDevice{
 		Addresses: map[string]time.Time{}, Name: set.Name, Kind: set.Kind, Profile: set.Profile,
-		FirstSeen: b.FirstSeen.UTC(), LastSeen: b.LastSeen.UTC(),
+		Quarantined: b.Quarantined, FirstSeen: b.FirstSeen.UTC(), LastSeen: b.LastSeen.UTC(),
 	}
 
 	if b.Schedule != nil {
@@ -741,16 +875,8 @@ func (b BackupDevice) stored() (storedDevice, error) {
 		return storedDevice{}, err
 	}
 
-	if dev.Profile == ProfileIoT {
-		if dev.IoTAllow, err = normalizeIoTAllow(b.IoTAllow); err != nil {
-			return storedDevice{}, err
-		}
-
-		// learning starts again here: an iot device without a list would reach nothing
-		if b.Learning || len(dev.IoTAllow) == 0 {
-			now := time.Now().UTC()
-			dev.LearnSince = &now
-		}
+	if err := b.storeProfileParts(&dev); err != nil {
+		return storedDevice{}, err
 	}
 
 	if dev.FirstSeen.IsZero() {
@@ -782,8 +908,48 @@ func (b BackupDevice) stored() (storedDevice, error) {
 	return dev, nil
 }
 
-// importOne gives dev's settings to the device it is, or adds it and reports so. Callers hold d.mu.
-func (d *Devices) importOne(dev *storedDevice) (bool, error) {
+// storeProfileParts gives dev what only its profile has (an iot device's list), and its override.
+func (b BackupDevice) storeProfileParts(dev *storedDevice) error {
+	var err error
+
+	if dev.Override, err = b.storedOverride(dev.Profile); err != nil {
+		return err
+	}
+
+	switch dev.Profile {
+	case ProfileIoT:
+		if dev.IoTAllow, err = normalizeIoTAllow(b.IoTAllow); err != nil {
+			return err
+		}
+
+		// learning starts again here: an iot device without a list would reach nothing
+		if b.Learning || len(dev.IoTAllow) == 0 {
+			now := time.Now().UTC()
+			dev.LearnSince = &now
+		}
+	case ProfileKids, ProfileStandard: // nothing beyond what every device has
+	}
+
+	return err
+}
+
+// storedOverride is the backup's override while it lasts; more time only for a kids device.
+func (b BackupDevice) storedOverride(profile Profile) (*DeviceOverride, error) {
+	if b.Override == nil || (b.Override.Mode == rulefile.ProfileKids && profile != ProfileKids) {
+		return nil, nil //nolint:nilnil // no override is a valid device
+	}
+
+	lasts, err := b.Override.lasts(time.Now())
+	if err != nil || !lasts {
+		return nil, err
+	}
+
+	return &DeviceOverride{Mode: b.Override.Mode, Until: b.Override.Until.UTC()}, nil
+}
+
+// importOne gives dev's settings to the device it is, or adds it and reports so; it returns the device
+// that has them. Callers hold d.mu.
+func (d *Devices) importOne(dev *storedDevice) (*storedDevice, bool, error) {
 	same := d.byMAC(dev.MAC)
 
 	if dev.MAC == "" {
@@ -798,22 +964,22 @@ func (d *Devices) importOne(dev *storedDevice) (bool, error) {
 
 	if same != nil {
 		same.Name, same.Kind, same.Profile, same.Schedule = dev.Name, dev.Kind, dev.Profile, dev.Schedule
-		same.Categories, same.Quarantined = dev.Categories, false
-		same.IoTAllow, same.LearnSince = dev.IoTAllow, dev.LearnSince
+		same.Categories, same.Quarantined = dev.Categories, dev.Quarantined
+		same.IoTAllow, same.LearnSince, same.Override = dev.IoTAllow, dev.LearnSince, dev.Override
 
-		return false, nil
+		return same, false, nil
 	}
 
 	id, err := newDeviceID()
 	if err != nil {
-		return false, err
+		return nil, false, err
 	}
 
 	dev.ID = id
 	d.devices[id] = dev
 	d.saved[id] = dev.LastSeen
 
-	return true, nil
+	return dev, true, nil
 }
 
 // cloneAll copies every device, for a rollback. Callers hold d.mu.
@@ -870,6 +1036,21 @@ func (d *Devices) IDsByIP() map[string]string {
 	return out
 }
 
+// AddressesOf are the addresses IDsByIP gives the device with id; none for an unknown one.
+func (d *Devices) AddressesOf(id string) []string {
+	out := []string{}
+
+	for addr, owner := range d.IDsByIP() {
+		if owner == id {
+			out = append(out, addr)
+		}
+	}
+
+	slices.Sort(out)
+
+	return out
+}
+
 // owners maps every known address to the device seen at it most recently. Callers hold d.mu.
 func (d *Devices) owners() map[string]*storedDevice {
 	out := map[string]*storedDevice{}
@@ -888,7 +1069,8 @@ func (d *Devices) owners() map[string]*storedDevice {
 // Profiles lists the clients rulesresolver gives a non-standard profile (kids, iot once learned): a device
 // by its MAC address and by the addresses it owns. The DNS server often lacks a client's MAC address (its
 // own host, or a neighbour entry that expired), and a kids device must not go unfiltered then. A kids
-// device's schedule, override and categories are under its id, as an iot device's list is.
+// device's schedule, override and categories are under its id, as an iot device's list is; a paused device
+// of any profile is paused by its MAC address and addresses.
 func (d *Devices) Profiles() rulefile.ProfilesDoc {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -920,15 +1102,25 @@ func (d *Devices) Profiles() rulefile.ProfilesDoc {
 		}
 	}
 
+	doc.Paused = map[string]time.Time{}
+
 	for addr, dev := range d.owners() {
 		if e, ok := entry(dev, addr); ok {
 			doc.Entries = append(doc.Entries, e)
+		}
+
+		if until, ok := dev.pausedUntil(now); ok {
+			doc.Paused[addr] = until
 		}
 	}
 
 	for _, dev := range d.devices {
 		if e, ok := entry(dev, dev.MAC); ok && dev.MAC != "" {
 			doc.Entries = append(doc.Entries, e)
+		}
+
+		if until, ok := dev.pausedUntil(now); ok && dev.MAC != "" {
+			doc.Paused[dev.MAC] = until
 		}
 	}
 
@@ -975,7 +1167,8 @@ func (d *Devices) Snapshot() ([]storedDevice, map[string]string) {
 	out := make([]storedDevice, 0, len(d.devices))
 
 	for _, dev := range d.devices {
-		if dev.Name != "" || dev.profile() != ProfileStandard || dev.Quarantined || dev.LastSeen.After(cutoff) {
+		if dev.Name != "" || dev.profile() != ProfileStandard || dev.Quarantined || dev.FixedIP.IsValid() ||
+			dev.LastSeen.After(cutoff) {
 			out = append(out, dev.clone())
 		}
 	}

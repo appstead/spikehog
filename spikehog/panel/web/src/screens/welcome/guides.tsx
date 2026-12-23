@@ -1,15 +1,21 @@
 import type { ComponentChildren } from 'preact';
 
+import { t, tRich } from '../../i18n';
+import type { Key } from '../../i18n';
+
 export const routers = ['tplink', 'asus', 'keenetic', 'mikrotik', 'other'] as const;
 export type Router = (typeof routers)[number];
 
-export const routerNames: Readonly<Record<Router, string>> = {
+const routerNames: Readonly<Record<Exclude<Router, 'other'>, string>> = {
   tplink: 'TP-Link',
   asus: 'ASUS',
   keenetic: 'Keenetic',
   mikrotik: 'MikroTik',
-  other: 'Інший',
 };
+
+export function routerName(router: Router): string {
+  return router === 'other' ? t('guide.otherRouter') : routerNames[router];
+}
 
 export const systems = ['android', 'iphone', 'windows', 'macos'] as const;
 export type DeviceSystem = (typeof systems)[number];
@@ -21,6 +27,7 @@ export const systemNames: Readonly<Record<DeviceSystem, string>> = {
   macos: 'macOS',
 };
 
+/** Separates the menu items of a path in the catalogs, and on screen. */
 const arrow = ' → ';
 
 function Path({ parts }: { readonly parts: readonly string[] }) {
@@ -36,84 +43,51 @@ function Path({ parts }: { readonly parts: readonly string[] }) {
   );
 }
 
+/** Text between ** marks in a step is what the user looks for on screen, so it is bold. */
+function emphasis(text: string): ComponentChildren[] {
+  return text.split('**').map((piece, i) => (i % 2 === 1 ? <b>{piece}</b> : piece));
+}
+
+/** One step: {ip} in bold, {path} as the menu path from the path key. */
+function step(key: Key, ip: string, path?: Key): ComponentChildren {
+  const parts = { ip: <b>{ip}</b>, ...(path === undefined ? {} : { path: <Path parts={t(path).split(arrow)} /> }) };
+
+  return <>{tRich(key, parts).flatMap((piece) => (typeof piece === 'string' ? emphasis(piece) : [piece]))}</>;
+}
+
 /** The steps to make the router hand out spikehog's address as the network's DNS server. */
 export function routerSteps(router: Router, ip: string): readonly ComponentChildren[] {
-  const primary = (field: string) => (
-    <>
-      У полі «{field}» вкажіть <b>{ip}</b>.
-    </>
-  );
-  const save = 'Збережіть. Телефони підхоплять зміни після перепідключення до Wi-Fi.';
+  const save = step('guide.save', ip);
 
   switch (router) {
     case 'tplink':
       return [
-        <>
-          Відкрийте <b>tplinkwifi.net</b> і увійдіть як адміністратор.
-        </>,
-        <>
-          Перейдіть: <Path parts={['Додатково', 'Мережа', 'DHCP-сервер']} />.
-        </>,
-        primary('Основний DNS'),
-        <>
-          Поле «Додатковий DNS» залиште <b>порожнім</b>.
-        </>,
+        step('guide.tplink1', ip),
+        step('guide.goTo', ip, 'guide.tplinkPath'),
+        step('guide.tplink3', ip),
+        step('guide.tplink4', ip),
         save,
       ];
     case 'asus':
-      return [
-        <>
-          Відкрийте <b>router.asus.com</b> і увійдіть як адміністратор.
-        </>,
-        <>
-          Перейдіть: <Path parts={['Локальна мережа', 'DHCP-сервер']} />.
-        </>,
-        primary('DNS-сервер 1'),
-        <>
-          «DNS-сервер 2» залиште порожнім, а «Повідомляти IP роутера разом із DNS» — <b>Ні</b>.
-        </>,
-        save,
-      ];
+      return [step('guide.asus1', ip), step('guide.goTo', ip, 'guide.asusPath'), step('guide.asus3', ip), step('guide.asus4', ip), save];
     case 'keenetic':
       return [
-        <>
-          Відкрийте <b>my.keenetic.net</b> і увійдіть як адміністратор.
-        </>,
-        <>
-          Перейдіть: <Path parts={['Мої мережі і Wi-Fi', 'Домашня мережа']} /> і відкрийте налаштування DHCP-сервера.
-        </>,
-        primary('DNS 1'),
-        <>
-          «DNS 2» залиште <b>порожнім</b>.
-        </>,
+        step('guide.keenetic1', ip),
+        step('guide.keenetic2', ip, 'guide.keeneticPath'),
+        step('guide.keenetic3', ip),
+        step('guide.keenetic4', ip),
         save,
       ];
     case 'mikrotik':
       return [
-        <>
-          Відкрийте WinBox або WebFig роутера.
-        </>,
-        <>
-          Перейдіть: <Path parts={['IP', 'DHCP Server', 'Networks']} /> і відкрийте вашу мережу.
-        </>,
-        primary('DNS Servers'),
-        <>
-          Інших адрес у «DNS Servers» не залишайте.
-        </>,
-        <>Натисніть OK. Пристрої підхоплять зміни, коли поновлять адресу (або після перепідключення).</>,
+        step('guide.mikrotik1', ip),
+        step('guide.mikrotik2', ip, 'guide.mikrotikPath'),
+        step('guide.mikrotik3', ip),
+        step('guide.mikrotik4', ip),
+        step('guide.mikrotik5', ip),
       ];
     case 'other':
-      return [
-        <>
-          Відкрийте сторінку роутера — зазвичай <b>192.168.0.1</b> або <b>192.168.1.1</b> (адреса є на наліпці знизу).
-        </>,
-        <>Знайдіть розділ «LAN», «Локальна мережа» або «DHCP-сервер».</>,
-        <>
-          У полі «Основний DNS» або «DNS 1» вкажіть <b>{ip}</b>.
-        </>,
-        <>Друге поле DNS залиште порожнім.</>,
-        save,
-      ];
+      return [step('guide.other1', ip), step('guide.other2', ip), step('guide.other3', ip), step('guide.other4', ip), save];
   }
 }
 
@@ -122,55 +96,16 @@ export function deviceSteps(system: DeviceSystem, ip: string): readonly Componen
   switch (system) {
     case 'android':
       return [
-        <>
-          Відкрийте <Path parts={['Налаштування', 'Мережа та інтернет', 'Wi-Fi']} /> і натисніть ⚙ біля своєї мережі.
-        </>,
-        <>
-          Натисніть «Змінити», відкрийте «Додаткові параметри» і в «Параметрах IP» виберіть <b>Статичні</b>.
-        </>,
-        <>
-          У полі «DNS 1» вкажіть <b>{ip}</b>, «DNS 2» залиште порожнім.
-        </>,
-        <>
-          Якщо в «Приватному DNS» вказано адресу сервера — поставте <b>Автоматично</b>, інакше телефон обходитиме
-          spikehog.
-        </>,
+        step('guide.android1', ip, 'guide.androidPath'),
+        step('guide.android2', ip),
+        step('guide.android3', ip),
+        step('guide.android4', ip),
       ];
     case 'iphone':
-      return [
-        <>
-          Відкрийте <Path parts={['Параметри', 'Wi-Fi']} /> і натисніть ⓘ біля своєї мережі.
-        </>,
-        <>
-          Натисніть «Налаштувати DNS» і виберіть <b>Вручну</b>.
-        </>,
-        <>
-          Видаліть наявні сервери й додайте <b>{ip}</b>. Збережіть.
-        </>,
-      ];
+      return [step('guide.iphone1', ip, 'guide.iphonePath'), step('guide.iphone2', ip), step('guide.iphone3', ip)];
     case 'windows':
-      return [
-        <>
-          Відкрийте <Path parts={['Параметри', 'Мережа й Інтернет']} /> і виберіть своє з’єднання (Wi-Fi або Ethernet).
-        </>,
-        <>
-          Біля «Призначення DNS-сервера» натисніть «Змінити» і виберіть <b>Вручну</b>, увімкніть IPv4.
-        </>,
-        <>
-          У полі «Бажаний DNS» вкажіть <b>{ip}</b>, «Додатковий DNS» залиште порожнім. Збережіть.
-        </>,
-      ];
+      return [step('guide.windows1', ip, 'guide.windowsPath'), step('guide.windows2', ip), step('guide.windows3', ip)];
     case 'macos':
-      return [
-        <>
-          Відкрийте <Path parts={['Системні параметри', 'Мережа']} />, виберіть Wi-Fi і натисніть «Подробиці».
-        </>,
-        <>
-          На вкладці <b>DNS</b> видаліть наявні сервери кнопкою «−».
-        </>,
-        <>
-          Додайте <b>{ip}</b> кнопкою «+» і натисніть OK.
-        </>,
-      ];
+      return [step('guide.macos1', ip, 'guide.macosPath'), step('guide.macos2', ip), step('guide.macos3', ip)];
   }
 }

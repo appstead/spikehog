@@ -64,7 +64,7 @@ The installer:
 1. checks the CPU architecture, Docker and Docker Compose (the v2 plugin, or `docker-compose` 1.27 or
    newer), and that the machine's address is a private one: spikehog is for a home network, and on a public
    address it would be an open resolver (`SPIKEHOG_ALLOW_PUBLIC=1` overrides this);
-2. checks that ports 53 and 8080 are free. On Ubuntu and Debian, `systemd-resolved` holds port 53: the
+2. checks that port 53 and the panel's port, 8080, are free. On Ubuntu and Debian, `systemd-resolved` holds port 53: the
    installer asks, and turns its stub listener off only after the image is downloaded (uninstalling
    turns it back on);
 3. puts `docker-compose.yml`, `config/` and a copy of `install.sh` into `/opt/spikehog`, keeping your
@@ -76,7 +76,10 @@ It installs one release: the files and the image come from the same version (`SP
 default the one the installer was released with).
 
 Its only question is the one about `systemd-resolved` (and, on a public address, whether to go on);
-`SPIKEHOG_YES=1` answers the first yes, and `SPIKEHOG_DIR` installs somewhere other than `/opt/spikehog`.
+`SPIKEHOG_YES=1` answers the first yes, and `SPIKEHOG_DIR` installs somewhere other than `/opt/spikehog`
+(Docker only). To update such an install, name the directory again, or a second spikehog would go into
+`/opt/spikehog`: `curl -fsSL … | SPIKEHOG_DIR=/srv/spikehog sh`. Its own copy, `/srv/spikehog/install.sh`,
+knows where it lies: `sh /srv/spikehog/install.sh uninstall` needs no variable.
 
 With [Claude Code](https://claude.com/claude-code): copy
 [`spikehog/integrations/claude-code/skills/spikehog-install/`](spikehog/integrations/claude-code/skills/spikehog-install)
@@ -102,8 +105,10 @@ Raspberry Pi Zero. `SPIKEHOG_NATIVE=1` chooses it where Docker is installed too.
    stop. They run as `spikehog`, not root: the DNS server gets only the right to use port 53, and both
    may write only to `/opt/spikehog/data`.
 
-A machine has one or the other: to switch, uninstall first (your config is kept). OpenRC systems such as
-Alpine use Docker.
+A machine has one or the other. To switch, uninstall first, then install with `SPIKEHOG_NATIVE=1` (or `0` for
+Docker). Your config is kept and its paths are changed for the new layout; the data is not moved, because
+Docker keeps it in a volume, so download a backup first (*Settings → System*) and restore it afterwards. The
+journal starts again. OpenRC systems such as Alpine use Docker.
 
 ### On a Mac
 
@@ -135,7 +140,9 @@ It asks for the administrator password once.
 
 ## First run
 
-Open `http://<spikehog address>:8080` from any device on the network. The panel is in Ukrainian.
+Open `http://<spikehog address>:8080` from any device on the network. The panel speaks English and
+Ukrainian: the browser's language picks one (Ukrainian when the browser lists it), and *Settings → Language*
+changes it; notifications and the weekly report follow that choice.
 A three-step wizard starts:
 
 1. **Password** (at least 10 characters), with the setup code the installer printed, so that no one
@@ -165,6 +172,42 @@ own or the provider's). Devices prefer it and skip spikehog. In the router's IPv
 either set the IPv6 DNS to the spikehog machine's IPv6 address or stop announcing a DNS server
 there. Turning IPv6 off on the home network works too.
 
+### When the router will not change its DNS server
+
+Many ISP routers lock the DNS field. spikehog can then hand out the addresses itself (Docker and Linux; not
+on a Mac): *Settings → DHCP server → Set up DHCP*.
+
+1. Turn DHCP off in the router (*LAN* or *DHCP Server*). Two DHCP servers on one network hand out
+   clashing addresses.
+2. *Check the network*: spikehog asks the network for a DHCP server and refuses to go on while one answers.
+3. Check the values it read from the network (range `.100`–`.199` of a `/24`, the router as the gateway,
+   spikehog as the DNS server, 12-hour leases) and press *Turn on DHCP*.
+
+Devices pick spikehog up as they renew their address; reconnecting to Wi-Fi does it at once. Their own host
+names show up in *Devices*, and a device's card can keep it on one address (*Fixed address*). While it
+serves, spikehog checks for another DHCP server every hour and sends a notification if one appears. The DHCP
+server runs apart from the panel (`spikehog-dhcp`, started by the DNS service) and keeps its leases in
+`data/dhcp/leases.json`, so a restart reissues the same addresses. Its settings are not in a backup.
+
+To go back, turn DHCP on in the router first, then *Turn off* on the card.
+
+### A second spikehog as a standby
+
+If the board running spikehog stops, the network loses DNS. A second install (a NAS, an old laptop) can stand
+by: the router hands it out as the second DNS server, and it filters the same way.
+
+1. On the primary: *Settings → Access for AI assistants → New token*, access *Standby server*.
+2. On the second spikehog: *Settings → Standby server*: the primary's address (its HTTPS port, 8443
+   unless changed) and the token. It shows the primary's certificate fingerprint: compare it
+   with the one on the primary (*Settings → HTTPS*) and confirm. The token is sent only after that.
+3. In the router, set the second DNS server to the standby's address.
+
+The standby copies the rules, devices, profiles, schedules, quarantine mode and DNS settings every 5 minutes
+and replaces its own with them; it refuses changes to those (make them on the primary). Each keeps its own
+journal, and the primary's overview shows whether the standby keeps up and answers DNS. Both must run the
+same release; they refuse to sync otherwise. Schedules follow each machine's clock: the standby warns when
+the clocks differ.
+
 ## Using the panel
 
 The panel lives at `http://<spikehog address>:8080`, on a phone as well as on a computer, in a
@@ -182,17 +225,32 @@ light or a dark theme.
   list blocked it and allow it: the change works within a second.
 - **Lists** — the blocklists with their size and last refresh (*refresh now* is there), and your
   own rules: domains always allowed and always blocked, which beat every list. Rules from
-  `config/allowlist.txt` and `config/denylist.txt` are shown read-only.
+  `config/allowlist.txt` and `config/denylist.txt` are shown read-only. *Why does a site not work?* on top
+  takes an address and a device and says what blocks it there (a list, your rule, the device's IoT list,
+  quarantine or schedule, or nothing at all), with the fix for that cause; *Check it now* on a blocked
+  journal row opens it. Its lookups show in the journal as queries from the spikehog machine.
 - **Devices** — every device that used spikehog, known by its MAC address so it keeps its name when
-  its IP changes. Give devices names, and set the **kids profile** on children's devices, with
+  its IP changes. Until you name one, it shows the name the router gives it, else the brand its MAC
+  address belongs to ("Apple device"; a phone's private Wi-Fi address names none). Give devices names, and set the **kids profile** on children's devices, with
   categories and a schedule if you like. *Export* saves the names, kinds, profiles, categories and
   schedules in a file; *Import* gives them to the same devices on another install
   (found by MAC address, or by IP address without one) and leaves rules and settings alone.
+  *Pause* on a card takes any device off the internet for 15 minutes to 2 hours (*Resume* ends it
+  sooner); *Pause a group* does it for every device of one type ("dinner, all phones offline"). The
+  router and the machine spikehog runs on are marked on their cards, a pause by type leaves them out,
+  and pausing one on its own asks twice: when the router forwards every device's queries, its pause
+  takes the whole network offline. Pausing the device you are on warns you first; the panel still
+  opens at spikehog's IP address.
 - **Settings** — where allowed queries go (Quad9 + Cloudflare Security, Cloudflare, Google, or
   your own DoH / DoT / plain DNS server), the answer to a blocked query (`0.0.0.0` or NXDOMAIN),
   how often lists refresh, DNS rebinding protection, cache prefetching, blocking DNS bypass for every
   device, how long the journal is kept (1, 7 or 30 days), and the panel password. Applying them restarts the DNS server, which
   takes a few seconds.
+- **Backups** — *Settings → System → Export* saves your rules, devices and settings in one file (not the
+  password), and *Import* restores one. Every night at 03:00 (the machine's local time; later that day if
+  it was off) spikehog also saves one by itself in `data/panel/backups/` and keeps the last 7: *Nightly
+  backups* lists them, to download or restore. They sit on the same disk, so keep an exported copy
+  elsewhere too.
 
 <p align="center"><img src="spikehog/docs/assets/screens/journal.jpg" alt="Journal: every query with its device and result" width="900"></p>
 
@@ -211,7 +269,7 @@ The CA can only sign local names (`localhost`, the machine's name, `*.local`, `*
 `*.internal`) and private addresses: trusting it cannot make a device accept a fake certificate for a
 real website, even if its key leaked.
 
-To trust it, sign in to the panel, open **Налаштування → HTTPS → Завантажити сертифікат** on each device
+To trust it, sign in to the panel, open **Settings → HTTPS → Download the certificate** on each device
 and check the fingerprint before installing:
 
 - **iPhone, iPad**: open the file in Safari and allow the profile, install it in *Settings → General →
@@ -223,7 +281,7 @@ and check the fingerprint before installing:
   **Firefox** keeps its own list: *Settings → Privacy & Security → Certificates → View Certificates →
   Authorities → Import*.
 
-Once every device you use opens the HTTPS address without a warning, turn on **Лише HTTPS**: plain
+Once every device you use opens the HTTPS address without a warning, turn on **HTTPS only**: plain
 HTTP then only redirects (except `/healthz`). It can be turned on only from a page opened over HTTPS, and
 the redirect stops by itself if the HTTPS server cannot start. **HSTS** makes browsers refuse plain HTTP
 for a year; turn it on only after HTTPS has worked for a while, since a browser that stops trusting the
@@ -231,15 +289,17 @@ certificate would be locked out.
 
 Locked out anyway? On the machine run `docker exec spikehog-panel /app/spikehog-panel allow-http`
 (native: `sudo -u spikehog /opt/spikehog/bin/spikehog-panel allow-http`, on a Mac with `_spikehog`): it turns
-both off. `SPIKEHOG_PANEL_TLS_LISTEN` moves HTTPS to another address (`:9443`) or turns it off (`off`). A
+both off. `SPIKEHOG_PANEL_TLS_LISTEN` moves HTTPS to another address (`:9443`) or turns it off (`off`): a line
+in `/opt/spikehog/.env` under Docker, then `docker compose up -d`; for a native install see
+[Files and commands](#files-and-commands). Updates keep it. A
 backup does not carry these two switches or the CA: each machine keeps its own.
 
 ## Passkeys
 
 Log in with Face ID, Touch ID, Windows Hello or a security key instead of typing the password: a passkey
-cannot be guessed, and a fake page cannot catch it. Add one in **Налаштування → Passkey → Додати**; the
+cannot be guessed, and a fake page cannot catch it. Add one in **Settings → Passkey → Add**; the
 panel asks for its password once more, so nobody can slip in a passkey of their own from a session left
-open. Then **Увійти з passkey** on the login page.
+open. Then **Log in with a passkey** on the login page.
 
 - A passkey belongs to the name you opened the panel by: browsers allow passkeys only for names, over HTTPS
   (see [HTTPS for the panel](#https-for-the-panel)), so open `https://<machine name>.local:8443`, not
@@ -250,7 +310,7 @@ open. Then **Увійти з passkey** on the login page.
 
 ## Local names
 
-`http://nas.lan` instead of `http://192.168.0.10`: *Налаштування → Локальні імена → Додати* gives a device on
+`http://nas.lan` instead of `http://192.168.0.10`: *Settings → Local names → Add* gives a device on
 the home network a name, and every device that uses spikehog finds it by that name a few seconds later,
 once the DNS server has restarted with it.
 
@@ -272,20 +332,20 @@ kids device can have categories and a schedule.
 
 ### Categories
 
-*Також блокувати* on a kids device's card adds lists to it:
+*Also block* on a kids device's card adds lists to it:
 
 | Category | List |
 |----------|------|
-| Соцмережі (`social`) | [HaGeZi Social Networks](https://github.com/hagezi/dns-blocklists): Facebook, Instagram, TikTok, X, Snapchat and others; not messengers |
-| Азартні ігри (`gambling`) | HaGeZi Gambling, medium: casinos, betting, lotteries |
-| Ігри (`gaming`) | spikehog's own short list ([`gaming.txt`](spikehog/panel/categories/gaming.txt)): game stores, consoles' online services, Roblox, Fortnite, Minecraft, browser game sites |
-| Відео (`video`) | spikehog's own short list ([`video.txt`](spikehog/panel/categories/video.txt)): YouTube, Twitch, Netflix, Disney+, Prime Video, Megogo and others |
+| Social networks (`social`) | [HaGeZi Social Networks](https://github.com/hagezi/dns-blocklists): Facebook, Instagram, TikTok, X, Snapchat and others; not messengers |
+| Gambling (`gambling`) | HaGeZi Gambling, medium: casinos, betting, lotteries |
+| Games (`gaming`) | spikehog's own short list ([`gaming.txt`](spikehog/panel/categories/gaming.txt)): game stores, consoles' online services, Roblox, Fortnite, Minecraft, browser game sites |
+| Video (`video`) | spikehog's own short list ([`video.txt`](spikehog/panel/categories/video.txt)): YouTube, Twitch, Netflix, Disney+, Prime Video, Megogo and others |
 
 A list is loaded only while some kids device has its category, so an unused one costs no memory. Turning
 the first device's category on (or the last one's off) restarts the DNS server, which takes a few
 seconds. All four lists together (about 135 000 entries) added about 5 MB to the DNS server
 (55 → 60 MB in Docker on amd64; Blocky stores entries as hashes). The journal names the category of
-each block (*blocked · соцмережі*). No list is complete: a site it misses can be blocked for every device
+each block (*blocked · social*). No list is complete: a site it misses can be blocked for every device
 in *Lists*, or reported as an issue. A `config.yml` that defines a list group with the same name
 (`social`, …) keeps its own lists for it.
 
@@ -295,15 +355,15 @@ A device with the kids profile can have a schedule: weekly windows without inter
 Sunday to Thursday 22:00–07:00 (a window whose end is before its start ends the next morning). Inside
 a window the device gets "does not exist" for every name except the few you allow, such as the school's
 site; outside it the kids profile applies as usual. The journal shows these answers as
-*blocked · розклад*.
+*blocked · schedule*.
 
-- **Пауза 30 хв** turns the device's internet off now; **Ще 30 хв** gives more time inside a window.
-  Both end by themselves; *Скасувати* ends them early.
+- **Pause 30 min** turns the device's internet off now; **30 more min** gives more time inside a window.
+  Both end by themselves; *Cancel* ends them early.
 - The DNS server decides, not the panel, so a schedule keeps working while the panel is down. Answers to
   a scheduled device live at most a minute, so a window starts on it within a minute.
 - Schedules run on the clock and time zone of the spikehog machine: the editor shows its time. The
   installer gives the container the machine's time zone (`TZ` in `.env`); if the time is off, fix the
-  zone there, or the machine's own zone for a native install.
+  zone there (updates keep it), or the machine's own zone for a native install.
 
 A device that finds another way out (mobile data, a VPN, a DNS server typed in by hand) is not stopped
 by a schedule: see [Bypass protection](#bypass-protection).
@@ -311,16 +371,16 @@ by a schedule: see [Bypass protection](#bypass-protection).
 ## IoT devices
 
 TVs, cameras and smart plugs ask for many trackers and for things they do not need. The *IoT* profile
-(*Devices → Профіль: IoT, лише дозволене*) lets such a device reach the domains on its own list and nothing
+(*Devices → Profile: IoT, allowed only*) lets such a device reach the domains on its own list and nothing
 else:
 
 1. Choosing the profile starts **learning**: for a week the device works as usual, and spikehog notes
    where it goes.
-2. *Переглянути список* proposes a list from what it asked for and got an answer to: a site's names one by
+2. *Review the list* proposes a list from what it asked for and got an answer to: a site's names one by
    one, or `*.site` when it used more than three of them (CDNs make up new ones). Edit it and save.
 3. From then on every other name gets "does not exist"; the network's lists still apply to the names on
-   the list. The journal shows the rest as *Поза списком IoT*, with *Дозволити для цього пристрою* for a name
-   an update needs. *Навчити знову* learns once more on top of the list.
+   the list. The journal shows the rest as *Not on the IoT list*, with *Allow for this device* for a name
+   an update needs. *Learn again* learns once more on top of the list.
 
 The network's allow rules do not widen an IoT list. A backup keeps the list; a device still learning
 starts learning again after a restore.
@@ -328,16 +388,16 @@ starts learning again after a restore.
 ## Quarantine for new devices
 
 A device nobody recognises (a guest, a neighbour with your Wi-Fi password, a new smart plug) gets the
-whole network's access by default. *Devices → Нові пристрої* changes that:
+whole network's access by default. *Devices → New devices* changes that:
 
 | | |
 |---|---|
-| Пускати | a new device gets what every device gets (the default) |
-| Карантин: фільтр | the kids lists (ads, threats, 18+, encrypted DNS bypass), without safe search |
-| Карантин: без інтернету | no answers at all |
+| Let in | a new device gets what every device gets (the default) |
+| Quarantine: filter | the kids lists (ads, threats, 18+, encrypted DNS bypass), without safe search |
+| Quarantine: no internet | no answers at all |
 
 Quarantine starts with a device's first query; the panel lists the device within about two minutes, with
-*Дозволити* on it and in the new-device banner. The devices already in the
+*Allow* on it and in the new-device banner. The devices already in the
 list when you switch it on count as yours. A quarantined device stays there until you approve it,
 name it, or give it the kids profile; its answers expire within a minute, so it is let out right away.
 Switching quarantine off lets every device out.
@@ -346,16 +406,17 @@ A phone that rotates its MAC address per network (Private Wi-Fi Address on iOS, 
 Android) comes back as a new device when it picks a new one, and lands in quarantine again: switch that
 off for your home network on the phone, or approve it once more.
 
+## Bypass protection
 
 spikehog filters only the queries that reach it. Three ways around it, and what stops each:
 
 - **Firefox's DNS-over-HTTPS and iCloud Private Relay** ask the network first: spikehog answers
   `use-application-dns.net`, `mask.icloud.com` and `mask-h2.icloud.com` with "does not exist", so
   Firefox keeps its default DoH off and Apple devices turn Private Relay off for this network. The
-  journal shows these answers as *blocked · обхід DNS*.
+  journal shows these answers as *blocked · DNS bypass*.
 - **A browser or app with its own encrypted DNS server** (DoH, DoT) is stopped by the `doh` list
   ([HaGeZi Encrypted DNS Bypass](https://github.com/hagezi/dns-blocklists)): always on kids devices, and
-  on every device with *Settings → Блокувати обхід DNS для всіх*. That switch is off by default, since it
+  on every device with *Settings → Block DNS bypass for everyone*. That switch is off by default, since it
   can break a work laptop whose VPN uses DoH. The setup check tells you when the browser you use goes
   around spikehog.
 - **A device with a DNS server typed in by hand** (`8.8.8.8`) or a VPN cannot be stopped by DNS. Only
@@ -369,17 +430,17 @@ still has the shipped kids lines. Otherwise add the group yourself, as in
 ## Newly registered domains
 
 Phishing and malware mostly run on domains registered a few days before, often before any threat list
-has them. *Settings → Блокувати нові домени* blocks domains registered in the last 7 days, for every
+has them. *Settings → Block new domains* blocks domains registered in the last 7 days, for every
 device (kids and quarantined ones too), from [hagezi's NRD lists](https://github.com/hagezi/dns-blocklists#nrd):
 
 | | |
 |---|---|
-| Ні | off (the default) |
-| Підозрілі | names that look machine-made (DGA): ~650,000 domains, about +5 MB of memory |
-| Усі | every new domain: ~4 million, +40 MB of memory (+70 MB while the list loads) and a 60 MB download each refresh |
+| No | off (the default) |
+| Suspicious | names that look machine-made (DGA): ~650,000 domains, about +5 MB of memory |
+| All | every new domain: ~4 million, +40 MB of memory (+70 MB while the list loads) and a 60 MB download each refresh |
 
-On a Raspberry Pi with 1 GB or less, prefer *Підозрілі*. A brand-new legitimate site can be blocked too:
-the journal shows it as *Заблоковано · новий домен*, and *Дозволити для всіх пристроїв* lets it through.
+On a Raspberry Pi with 1 GB or less, prefer *Suspicious*. A brand-new legitimate site can be blocked too:
+the journal shows it as *Blocked · new domain*, and *Allow for every device* lets it through.
 The DNS server restarts with the new setting, as with any other in Settings.
 
 ## Unusual behaviour
@@ -389,31 +450,37 @@ of the journal, device by device, for three signs:
 
 | | |
 |---|---|
-| Шукає сайти, яких не існує | 50 or more sites that do not exist, and a quarter of the device's queries: malware looking for its server (DGA) |
-| Передавання даних через DNS | 50 or more long random names under one site: data sent out through DNS (some antivirus and VPN apps look the same) |
-| Незвично багато запитів | 1500 or more queries, and ten times what the device usually makes in 10 minutes (learnt over at least 6 hours of the last day) |
+| Looks for sites that do not exist | 50 or more sites that do not exist, and a quarter of the device's queries: malware looking for its server (DGA) |
+| Looks like data sent through DNS | 50 or more long random names under one site: data sent out through DNS (some antivirus and VPN apps look the same) |
+| Unusually many queries | 1500 or more queries, and ten times what the device usually makes in 10 minutes (learnt over at least 6 hours of the last day) |
 
 Local names (`.lan`, `.local`, reverse lookups) and blocked queries do not count. A finding shows on the
 overview and on the device's card, with a link to the device's journal, and goes out as a notification
-(*Підозріла активність*). The thresholds are set high on purpose, and a finding is a hint rather than a
-verdict: *Приховати* hides it, *Це нормально* also stops that kind of finding for that device (and that
-site), and *Показувати знову* on the overview undoes those. The panel keeps findings for a week, in
+(*Unusual activity*). The thresholds are set high on purpose, and a finding is a hint rather than a
+verdict: *Hide* hides it, *This is normal* also stops that kind of finding for that device (and that
+site), and *Show again* on the overview undoes those. The panel keeps findings for a week, in
 `panel/anomalies.json`.
 
 ## Notifications
 
-*Settings → Сповіщення* sends a message to Telegram, to [ntfy](https://ntfy.sh), or to both:
+*Settings → Notifications* sends a message to Telegram, to [ntfy](https://ntfy.sh), or to both:
 
 - **The DNS server stopped answering**: the panel asks it every 20 seconds, and two missed answers in a
   row send one message (so a restart for new settings stays quiet); one more when it answers again.
+- **The DNS server answers slowly**: every 5 minutes the panel takes, for each server spikehog passes
+  queries to, the slowest 5% of its answers in the last 15 minutes (cached and blocked ones aside); above
+  300 ms two rounds in a row, with at least 30 answers, sends one message naming the server. The overview
+  names it too, with a link to pick another, until a round finds it fast again.
 - **A new device joined the network**, by its name or the host name the router gave it, and its address.
 - **A threat was blocked**: a device asked for a phishing or malware domain. Once per device and domain
   a day.
+- **Bedtime started on a kids device**: its schedule began a time without internet. Not sent when you
+  already gave the device more time or paused it.
 - **The weekly report**: queries and the blocked share, threats and the devices they came from, the
   domains blocked most, new devices and unusual behaviour, for the last 7 days. It goes out once a week, on
   Monday at 9:00 unless you pick another day and hour, by the clock of the spikehog machine (its `TZ`,
   which the installer sets). The overview shows the same week. Its numbers are the journal's for the last
-  7 days; when the journal keeps fewer days (*Налаштування → Журнал*), the report says it is partial. A
+  7 days; when the journal keeps fewer days (*Settings → Journal*), the report says it is partial. A
   week of a busy network (a million queries) takes about a second to count on a recent computer and a few
   seconds on a Raspberry Pi.
 
@@ -426,6 +493,22 @@ the panel looks up the channel's host name at Quad9 (`9.9.9.9`) or Cloudflare (`
 message that DNS stopped still goes out. The bot token and the topic stay on the spikehog machine
 (`panel/notify.json`, readable by the panel alone); the panel never shows them again, logs them, or puts
 them in a backup.
+
+### Buttons in Telegram
+
+Some Telegram messages ask for a decision, and carry buttons for it:
+
+- a new device in quarantine: **Allow** (lets it out) and **Keep in quarantine**;
+- bedtime on a kids device: **+30 min** (more time, from the moment you press).
+
+A press works once and for an hour; the message then says what was done ("Allowed at 21:04"). The panel
+learns about presses by asking Telegram (`getUpdates`, a long poll), so nothing from outside has to reach
+it, and it only reads presses from the chat it sends to. Anyone in that chat may press, so a private chat
+with the bot is best; for a group, list the Telegram ids of the people who may press. A bot that has a
+webhook, or that another program already reads (a second spikehog, say), cannot hand its presses to the
+panel: the settings say so, and a separate bot for spikehog fixes it. ntfy gets the same messages without
+buttons: its buttons would need the panel reachable from the internet. A standby sends no buttons and reads
+no presses: its devices are its primary's to change.
 
 If the spikehog machine itself dies, nothing is left to send a message. For that, watch it from outside:
 an uptime check on the router, or a ping monitor on another always-on machine.
@@ -459,8 +542,9 @@ On a Mac the files are the same, in `/opt/spikehog/config` (edit them with `sudo
 | `sudo -u _spikehog /opt/spikehog/bin/spikehog-panel setup-code` | show the first-run setup code again |
 | `sudo -u _spikehog /opt/spikehog/bin/spikehog-panel reset-password` | forgot the panel password |
 
-The data lives in `/opt/spikehog/data`. Extra host names for the panel (`SPIKEHOG_PANEL_HOSTS`, see below)
-go into `/Library/LaunchDaemons/io.github.appstead.spikehog.panel.plist`; a reinstall keeps them.
+The data lives in `/opt/spikehog/data`. Settings of the panel's own (`SPIKEHOG_PANEL_HOSTS`, see below, or
+`SPIKEHOG_PANEL_TLS_LISTEN`) go into the `EnvironmentVariables` of
+`/Library/LaunchDaemons/io.github.appstead.spikehog.panel.plist`; a reinstall keeps them.
 
 Installed [without Docker](#without-docker) on Linux, the files are in `/opt/spikehog/config` too (edit them
 as root), and the commands are:
@@ -510,7 +594,10 @@ other websites from reaching it through DNS rebinding. To open it by another nam
 ## Update and uninstall
 
 Update: run the installer again. It installs the release it comes with (files and image, or the native
-programs), and keeps your config, your own lines in `.env` (such as `SPIKEHOG_PANEL_HOSTS`) and the data:
+programs), and keeps your config, your own lines in `.env` (such as `TZ` and `SPIKEHOG_PANEL_HOSTS`) and the
+data. When a release needs a change in `config.yml`, the file before it stays as `config.yml.bak`. A native
+install keeps answering DNS while the files are replaced, restarts once, and gets the previous release back if
+the new one does not come up:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/appstead/spikehog/main/spikehog/install.sh | sh
@@ -520,13 +607,15 @@ curl -fsSL https://raw.githubusercontent.com/appstead/spikehog/main/spikehog/ins
 installed.
 
 The panel looks for a new release once a day (one request to GitHub's release list, nothing about your
-network; Settings → Оновлення turns it off) and says when one is out. On a native install (macOS, Linux
-without Docker) **Оновити** there installs it: `spikehog-update`, a small root job that watches for the
+network; Settings → Updates turns it off) and says when one is out. On a native install (macOS, Linux
+without Docker) **Update to …** there installs it: `spikehog-update`, a small root job that watches for the
 panel's request, downloads that release from this project's GitHub releases, checks it against the
-release's `SHA256SUMS`, swaps the programs and restarts the services. If the new release does not pass its
-health checks, the previous one is put back. The panel itself never runs as root; under Docker it shows
+release's `SHA256SUMS` and, once the project signs its releases, the signature on that file, swaps the
+programs and restarts the services. If the new release does not pass its health checks, or a power cut stops
+the update halfway, the previous one is put back. The panel itself never runs as root; under Docker it shows
 the installer command instead, since it has no access to Docker. The last outcome is in
-`/opt/spikehog/update/status.json` (and `update.log` there on macOS; `journalctl -u spikehog-update` on Linux).
+`/opt/spikehog/update/status.json` (and `update.log` there on macOS; `journalctl -u spikehog-update` on
+Linux).
 
 Uninstall (keeps `/opt/spikehog/config`; add `--purge` to delete it and the query log too; a native install
 loses its launchd or systemd services, and with `--purge` its `_spikehog` or `spikehog` account), then set
@@ -542,8 +631,8 @@ The panel speaks the [Model Context Protocol](https://modelcontextprotocol.io) a
 so Claude and other MCP clients can answer questions about the network ("why does this site not open on my
 phone?", "what did the TV talk to last night?") and, if you let them, change it.
 
-1. In the panel, **Налаштування → Доступ для AI-асистентів → Новий токен**. **Читання** lets the assistant
-   read status, the journal, devices, rules, lists and settings; **Керування** also lets it pause protection,
+1. In the panel, **Settings → Access for AI assistants → New token**. **Read** lets the assistant
+   read status, the journal, devices, rules, lists and settings; **Manage** also lets it pause protection,
    allow or block domains, change device profiles, refresh the lists and change settings. Copy the token: it
    is shown once.
 2. Connect the assistant.
@@ -575,14 +664,14 @@ optionally, a device's address) and `network-report` (24h or 7d).
 
 - `/mcp` does not exist until the first token does, and revoking a token in the panel ends its access at once;
   `reset-password` revokes them all.
-- Every change through a **Керування** token is logged with the token's name (`mcp write`). The tools that change
+- Every change through a **Manage** token is logged with the token's name (`mcp write`). The tools that change
   something are marked as such, so clients like Claude Code ask you before calling them, and allowing a domain
   from the phishing or malware lists needs an explicit confirmation on top.
 - Over plain HTTP a token crosses the network in the clear, like the password: keep tokens to devices you
-  trust, and use **Читання** unless you want the assistant to change things. With
+  trust, and use **Read** unless you want the assistant to change things. With
   [HTTPS](#https-for-the-panel), use `https://<address>:8443/mcp` and let the client trust the CA (Node.js
   clients such as `mcp-remote`: `NODE_EXTRA_CA_CERTS=/path/to/spikehog-ca.crt`, the file from the panel).
-  With **Лише HTTPS** on, the `http://` address answers only with a redirect.
+  With **HTTPS only** on, the `http://` address answers only with a redirect.
 
 ## What spikehog adds
 
@@ -596,7 +685,9 @@ exception is a single entry in Blocky's resolver chain (`server/server.go`) for 
 | [`spikehog/rulesresolver/`](spikehog/rulesresolver), [`spikehog/rulefile/`](spikehog/rulefile) | applies the rules and device profiles made in the panel inside the DNS server within a second, without reloading the blocklists; the kids profile adds the 18+ list and safe search, a kids device's categories add their lists, and its schedule turns its internet off; answers the canary domains that turn Firefox's DoH and iCloud Private Relay off |
 | [`spikehog/neigh/`](spikehog/neigh) | reads the host's neighbour table, so a device is known by its MAC address across IPv4, IPv6 and DHCP changes |
 | [`spikehog/blockyconf/`](spikehog/blockyconf), [`spikehog/cmd/spikehog-dns/`](spikehog/cmd/spikehog-dns) | starts the DNS server with `config.yml` plus the panel's settings and restarts it when they change; back on `config.yml` alone if it cannot run with them |
-| [`spikehog/Dockerfile`](spikehog/Dockerfile) | the image: the `spikehog`, `spikehog-dns` and `spikehog-panel` binaries, default config, `/app/data` for the query log, list cache and panel state |
+| [`spikehog/panel/sync.go`](spikehog/panel/sync.go), [`spikehog/panel/standby.go`](spikehog/panel/standby.go) | a standby spikehog: copies its primary's rules, devices and settings over HTTPS with the primary's CA pinned |
+| [`spikehog/dhcpd/`](spikehog/dhcpd), [`spikehog/dhcpconf/`](spikehog/dhcpconf), [`spikehog/cmd/spikehog-dhcp/`](spikehog/cmd/spikehog-dhcp) | the DHCP server for routers that lock their DNS field: off until the panel's wizard finds no other DHCP server, leases kept across restarts, fixed addresses from the devices' cards |
+| [`spikehog/Dockerfile`](spikehog/Dockerfile) | the image: the `spikehog`, `spikehog-dns`, `spikehog-dhcp` and `spikehog-panel` binaries, default config, `/app/data` for the query log, list cache and panel state |
 | [`spikehog/docker-compose.yml`](spikehog/docker-compose.yml) | DNS server and panel as two containers, host networking so the log shows each device's own address |
 | [`spikehog/install.sh`](spikehog/install.sh) | the installer |
 | [`spikehog/integrations/claude-code/`](spikehog/integrations/claude-code) | a Claude Code skill that installs spikehog on a machine over SSH |
@@ -625,8 +716,9 @@ cd spikehog/panel/web && npm ci && npm run dev
 
 Try the installer against a local image: `SPIKEHOG_SRC=$PWD/spikehog SPIKEHOG_IMAGE=spikehog:dev sh spikehog/install.sh`.
 
-Checks for spikehog's code: `golangci-lint run ./spikehog/...`, `go test -race ./spikehog/...`, `sh -n spikehog/install.sh`,
-`sh spikehog/install_test.sh`, and for the UI `npm run check` in `spikehog/panel/web`.
+Checks for spikehog's code: `golangci-lint run ./spikehog/...`, `go test -race ./spikehog/...`, `shellcheck -s sh` and
+`sh -n` on the scripts, the `*_test.sh` files, and for the UI `npm run check` in `spikehog/panel/web`. CI runs them
+(`checks` in `spikehog-image.yml`), and a release waits for them.
 Blocky's own: `make test`, `make lint` (see [README.blocky.md](README.blocky.md)). Agent rules and the full gate list: [CLAUDE.md](CLAUDE.md).
 
 ### Releases
@@ -639,6 +731,20 @@ Set `SPIKEHOG_VERSION` in `spikehog/install.sh` to the new version, merge, then 
 our tags apart from Blocky's `v*` tags. The installer fetches its files from the tag, so a version is
 installable only once its tag is pushed. The Go and Node base images are pinned by digest in
 `spikehog/Dockerfile`; CI runs `govulncheck` with that Go version.
+
+**Signing.** The updater on native installs runs as root, and checksums alone do not show who made a release.
+With a key, `SHA256SUMS` is signed, and spikehog refuses an update without that signature. To set it up once:
+
+```sh
+openssl genpkey -algorithm ed25519 -out release-signing.pem      # the private key: never commit it
+openssl pkey -in release-signing.pem -pubout -out spikehog/releasekey/release-key.pem
+gh secret set RELEASE_SIGNING_KEY --repo appstead/spikehog < release-signing.pem
+```
+
+Keep `release-signing.pem` offline (a password manager), delete it from the disk and commit
+`release-key.pem`. Set the secret before the first release that has the public key in it: from then on, installs
+accept only signed releases, and a lost key means that every native install must run the installer once.
+macOS's own `openssl` (LibreSSL) may not know ed25519; Homebrew's does.
 
 ### Keeping up with Blocky
 

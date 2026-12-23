@@ -8,6 +8,7 @@
 package blockyconf
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -34,6 +35,7 @@ const (
 	panelFile    = "zz-panel.yml"
 	settingsFile = "settings.yml"
 	markerFile   = "applied.json"
+	crashesFile  = "crashes.json"
 
 	dirMode = 0o700
 )
@@ -60,6 +62,9 @@ func (p Paths) Merged() string { return filepath.Join(p.DataDir, "blocky") }
 
 // Marker is the file that says which settings the running Blocky uses.
 func (p Paths) Marker() string { return filepath.Join(p.Merged(), markerFile) }
+
+// crashes is the file that counts Blocky's crashes; like the marker, not .yml.
+func (p Paths) crashes() string { return filepath.Join(p.Merged(), crashesFile) }
 
 // Marker says which settings Blocky was started with. Rejected settings were invalid: Blocky runs on
 // config.yml alone, and Error says why.
@@ -116,8 +121,13 @@ func WriteConfigDir(dir string, userConfig, settings []byte) error {
 	return writeFile(filepath.Join(dir, panelFile), settings)
 }
 
-// writeFile replaces path at once, so a reader never sees half a file.
+// writeFile replaces path at once, so a reader never sees half a file. A file that already holds data stays,
+// so settings in use since the last start also apply on a disk that is full or read-only now.
 func writeFile(path string, data []byte) error {
+	if old, err := os.ReadFile(path); err == nil && bytes.Equal(old, data) {
+		return nil
+	}
+
 	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*")
 	if err != nil {
 		return fmt.Errorf("create a file next to %s: %w", path, err)

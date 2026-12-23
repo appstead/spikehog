@@ -19,6 +19,9 @@ import (
 	"time"
 
 	"github.com/0xERR0R/blocky/spikehog/blockyconf"
+	"github.com/0xERR0R/blocky/spikehog/dhcpconf"
+	"github.com/0xERR0R/blocky/spikehog/dhcpd"
+	"github.com/0xERR0R/blocky/spikehog/layout"
 )
 
 const (
@@ -31,10 +34,12 @@ const (
 	retryAfter = 5 * time.Second
 	// Blocky's own graceful shutdown is shorter; past this it is killed.
 	stopTimeout = 30 * time.Second
-	// loading a config reads only local files; past this the check counts as failed
+	// loading a config reads only local files; past this Blocky starts without the check's verdict
 	validateTimeout = 15 * time.Second
 	// bytes of `spikehog validate` output kept in the error: its last lines say why the config failed
 	validateOutputTail = 512
+
+	platformMacOS = "macos"
 )
 
 func main() {
@@ -47,6 +52,10 @@ func run() int {
 	// Blocky's binary: /app/spikehog in the image, the one next to spikehog-dns in a native install
 	blockyBin := besideSelf(os.Executable, "spikehog")
 
+	if len(os.Args) == 2 && os.Args[1] == dhcpArg && layout.Platform != platformMacOS {
+		return dhcpd.Process(log)
+	}
+
 	if len(os.Args) > 1 {
 		log.Error("spikehog-dns takes no arguments; run other commands with " + blockyBin)
 
@@ -56,7 +65,7 @@ func run() int {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	blocky := &blockyRunner{command: blockyCommand(blockyBin)}
+	blocky := &blockyRunner{command: blockyCommand(blockyBin), killAfter: stopTimeout, log: log}
 
 	// uncaught, SIGUSR1 would never reach Blocky and SIGHUP would end spikehog-dns, and with it DNS
 	sigs := make(chan os.Signal, 1)
@@ -70,11 +79,14 @@ func run() int {
 		Start:      blocky.start,
 		Poll:       pollEvery,
 		QuickExit:  quickExit,
-		Validate:   validateWith(validateCommand(blockyBin)),
+		Validate:   validateWith(validateCommand(blockyBin), validateTimeout),
 		RetryAfter: retryAfter,
 		Log:        log,
 		Now:        time.Now,
 	}
+
+	stopDHCP := startDHCP(ctx, sup.Paths.DataDir, log)
+	defer stopDHCP()
 
 	if err := sup.Run(ctx); err != nil {
 		log.Error("spikehog-dns: the DNS server stopped", "error", err)
@@ -83,6 +95,32 @@ func run() int {
 	}
 
 	return 0
+}
+
+// startDHCP supervises spikehog-dhcp on Linux and in the image; macOS has no DHCP server of spikehog's. The
+// returned func stops it and waits.
+func startDHCP(ctx context.Context, dataDir string, log *slog.Logger) func() {
+	if layout.Platform == platformMacOS {
+		return func() {}
+	}
+
+	ctx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	command := dhcpCommand(besideSelf(os.Executable, "spikehog-dhcp"), besideSelf(os.Executable, "spikehog-dns"))
+	d := &dhcpSupervisor{
+		dir: dhcpconf.Dir(dataDir), command: command, log: log,
+		lookEvery: dhcpLookEvery, restartMin: dhcpRestartMin, restartMax: dhcpRestartMax, healthy: dhcpHealthy,
+	}
+
+	go func() {
+		defer close(done)
+		d.run(ctx)
+	}()
+
+	return func() {
+		cancel()
+		<-done
+	}
 }
 
 // validateCommand runs Blocky's own config check in a separate process, so spikehog-dns does not carry
@@ -94,10 +132,13 @@ func validateCommand(blockyBin string) func(ctx context.Context, configPath stri
 }
 
 // validateWith returns a check that passes when the command exits 0 for a config path (a file or a
-// directory); a failure carries the end of the command's output.
-func validateWith(command func(ctx context.Context, configPath string) *exec.Cmd) func(string) error {
+// directory); a failure carries the end of the command's output. A command that never got to a verdict (cut
+// off after timeout, killed, not started) gives blockyconf.ErrNotChecked.
+func validateWith(
+	command func(ctx context.Context, configPath string) *exec.Cmd, timeout time.Duration,
+) func(string) error {
 	return func(configPath string) error {
-		ctx, cancel := context.WithTimeout(context.Background(), validateTimeout)
+		ctx, cancel := context.WithTimeout(context.Background(), timeout)
 		defer cancel()
 
 		out, err := command(ctx, configPath).CombinedOutput()
@@ -108,6 +149,10 @@ func validateWith(command func(ctx context.Context, configPath string) *exec.Cmd
 		tail := strings.TrimSpace(string(out))
 		if len(tail) > validateOutputTail {
 			tail = "…" + strings.ToValidUTF8(tail[len(tail)-validateOutputTail:], "")
+		}
+
+		if exitErr, ok := errors.AsType[*exec.ExitError](err); !ok || !exitErr.Exited() {
+			err = fmt.Errorf("%w: %w", blockyconf.ErrNotChecked, err)
 		}
 
 		return fmt.Errorf("validate %s: %w: %s", configPath, err, tail)
@@ -137,6 +182,9 @@ func blockyCommand(blockyBin string) func(ctx context.Context) *exec.Cmd {
 // blockyRunner starts Blocky and remembers the running one, for the signals spikehog-dns passes on.
 type blockyRunner struct {
 	command func(context.Context) *exec.Cmd
+	// killAfter is how long a Blocky asked to stop may take: DNS is down meanwhile.
+	killAfter time.Duration
+	log       *slog.Logger
 
 	mu      sync.Mutex
 	current *os.Process
@@ -146,9 +194,9 @@ var errNotRunning = errors.New("the DNS server is not running")
 
 func (b *blockyRunner) start(ctx context.Context, configPath string) (blockyconf.Process, error) {
 	cmd := b.command(ctx)
-	p := &blockyProcess{cmd: cmd}
+	p := &blockyProcess{cmd: cmd, killAfter: b.killAfter, log: b.log}
 	cmd.Cancel = p.Stop
-	cmd.WaitDelay = stopTimeout
+	cmd.WaitDelay = b.killAfter
 	cmd.Env = append(os.Environ(), envBlockyConfig+"="+configPath)
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
@@ -198,14 +246,29 @@ func (b *blockyRunner) relay(ctx context.Context, sigs <-chan os.Signal, log *sl
 }
 
 type blockyProcess struct {
-	cmd      *exec.Cmd
-	stopping atomic.Bool
+	cmd       *exec.Cmd
+	killAfter time.Duration
+	log       *slog.Logger
+	stopping  atomic.Bool
 }
 
+// Stop sends SIGTERM, and SIGKILL after killAfter: exec's own WaitDelay counts only once the context has
+// ended, and a restart for new settings does not end it.
 func (p *blockyProcess) Stop() error {
-	p.stopping.Store(true)
+	if !p.stopping.Swap(true) {
+		time.AfterFunc(p.killAfter, p.kill)
+	}
 
 	return p.cmd.Process.Signal(syscall.SIGTERM)
+}
+
+func (p *blockyProcess) kill() {
+	switch err := p.cmd.Process.Kill(); {
+	case err == nil:
+		p.log.Error("spikehog-dns: the DNS server did not stop when asked; killed it", "after", p.killAfter)
+	case !errors.Is(err, os.ErrProcessDone):
+		p.log.Error("spikehog-dns: cannot kill the DNS server, which did not stop when asked", "error", err)
+	}
 }
 
 // Wait reports a Blocky that ended because it was asked to as a clean exit: exec reports the context's

@@ -1,4 +1,5 @@
 import type { Session } from '../api/session';
+import { t, tRich } from '../i18n';
 
 type HTTPS = NonNullable<Session['https']>;
 
@@ -23,7 +24,7 @@ export function SetupHttpsNote({ https }: { readonly https: HTTPS }) {
   if (onHTTPS()) {
     return (
       <p class="field-hint">
-        З’єднання зашифроване. Відбиток сертифіката spikehog (SHA-256): <Fingerprint value={https.fingerprint} />
+        {tRich('https.encrypted', { fingerprint: <Fingerprint value={https.fingerprint} /> })}
       </p>
     );
   }
@@ -31,12 +32,11 @@ export function SetupHttpsNote({ https }: { readonly https: HTTPS }) {
   return (
     <div class="https-note">
       <p>
-        <strong>Безпечніше — через HTTPS.</strong> Пароль, який ви зараз задасте, піде мережею відкрито. Відкрийте{' '}
-        <a href={httpsURL(https, location.pathname)}>{httpsURL(https)}</a>: браузер попередить про невідомий сертифікат —
-        перевірте, що відбиток збігається з показаним інсталятором, і продовжуйте.
+        <strong>{t('https.saferTitle')}</strong>{' '}
+        {tRich('https.saferText', { link: <a href={httpsURL(https, location.pathname)}>{httpsURL(https)}</a> })}
       </p>
       <Fingerprint value={https.fingerprint} />
-      <p class="muted">Щоб попередження зникло, після входу встановіть сертифікат: Налаштування → HTTPS.</p>
+      <p class="muted">{t('https.installCa')}</p>
     </div>
   );
 }

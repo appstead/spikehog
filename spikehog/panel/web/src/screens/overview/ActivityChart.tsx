@@ -1,6 +1,7 @@
 import { useState } from 'preact/hooks';
 
 import type { HourPoint } from '../../api/stats';
+import { t } from '../../i18n';
 import { compact, hourLabel, num } from '../../lib/format';
 
 const hourMs = 3_600_000;
@@ -42,8 +43,8 @@ export function ActivityChart({ points, now }: ActivityChartProps) {
   return (
     <figure class="chart">
       <div class="chart-legend" aria-hidden="true">
-        <span><i class="legend-swatch legend-allowed" />Дозволено</span>
-        <span><i class="legend-swatch legend-blocked" />Заблоковано</span>
+        <span><i class="legend-swatch legend-allowed" />{t('chart.allowed')}</span>
+        <span><i class="legend-swatch legend-blocked" />{t('chart.blocked')}</span>
       </div>
       <div class="chart-body">
         <div class="chart-y" aria-hidden="true">
@@ -86,24 +87,24 @@ export function ActivityChart({ points, now }: ActivityChartProps) {
               <strong>
                 {hourLabel(shown.hour)} – {hourLabel(shown.hour + hourMs)}
               </strong>
-              <span><i class="legend-swatch legend-allowed" />Дозволено <b>{num(shown.queries - shown.blocked)}</b></span>
-              <span><i class="legend-swatch legend-blocked" />Заблоковано <b>{num(shown.blocked)}</b></span>
+              <span><i class="legend-swatch legend-allowed" />{t('chart.allowed')} <b>{num(shown.queries - shown.blocked)}</b></span>
+              <span><i class="legend-swatch legend-blocked" />{t('chart.blocked')} <b>{num(shown.blocked)}</b></span>
             </div>
           )}
         </div>
       </div>
       <div class="chart-x" aria-hidden="true">
         {day.map((p, i) => (
-          <span key={p.hour}>{i === slots - 1 ? 'зараз' : i % 4 === 0 ? hourLabel(p.hour) : ''}</span>
+          <span key={p.hour}>{i === slots - 1 ? t('chart.now') : i % 4 === 0 ? hourLabel(p.hour) : ''}</span>
         ))}
       </div>
       <table class="sr-only">
-        <caption>Запити за кожну годину</caption>
+        <caption>{t('chart.caption')}</caption>
         <thead>
           <tr>
-            <th scope="col">Година</th>
-            <th scope="col">Дозволено</th>
-            <th scope="col">Заблоковано</th>
+            <th scope="col">{t('chart.hour')}</th>
+            <th scope="col">{t('chart.allowed')}</th>
+            <th scope="col">{t('chart.blocked')}</th>
           </tr>
         </thead>
         <tbody>

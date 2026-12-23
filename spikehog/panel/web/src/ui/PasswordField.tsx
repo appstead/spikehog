@@ -1,6 +1,8 @@
 import { Eye, EyeOff, Lock } from 'lucide-preact';
 import { useState } from 'preact/hooks';
 
+import { t } from '../i18n';
+
 export type PasswordFieldProps = {
   readonly id: string;
   readonly label: string;
@@ -44,7 +46,7 @@ export function PasswordField(props: PasswordFieldProps) {
           <button
             type="button"
             class="icon-button"
-            aria-label={shown ? 'Сховати пароль' : 'Показати пароль'}
+            aria-label={shown ? t('password.hide') : t('password.show')}
             aria-pressed={shown}
             onClick={() => {
               setShown(!shown);

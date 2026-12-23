@@ -1,6 +1,7 @@
 import { ApiError, optionalNumber } from '../api/client';
 import type { ErrorCode } from '../api/client';
-import { plural } from '../lib/plural';
+import { t } from '../i18n';
+import type { Key } from '../i18n';
 import type { PasskeyBlock } from '../lib/webauthn';
 import { errorText } from './errors';
 
@@ -8,11 +9,11 @@ import { errorText } from './errors';
 export function passkeyBlockText(block: PasskeyBlock): string {
   switch (block) {
     case 'ip_address':
-      return 'Passkey прив’язується до назви, а не до IP-адреси. Відкрийте панель за назвою машини (наприклад, nas.local) через HTTPS.';
+      return t('passkey.ipAddress');
     case 'insecure':
-      return 'Passkey працює лише через HTTPS. Відкрийте панель через HTTPS — див. Налаштування → HTTPS.';
+      return t('passkey.insecure');
     case 'unsupported':
-      return 'Цей браузер не підтримує passkey.';
+      return t('passkey.unsupported');
   }
 }
 
@@ -23,17 +24,20 @@ export function passkeyErrorText(err: unknown): string {
   }
 
   const left = optionalNumber(err.body, 'attemptsLeft');
-  const attempts = left === null || left === 0 ? '' : ` Ще ${String(left)} ${plural(left, 'спроба', 'спроби', 'спроб')}.`;
-  const texts: Partial<Record<ErrorCode, string>> = {
-    passkey_rejected: `Passkey не прийнято.${attempts}`,
-    wrong_password: `Неправильний пароль.${attempts}`,
-    no_passkey: 'Для цієї адреси ще немає passkey. Увійдіть паролем і додайте його в Налаштуваннях.',
-    passkey_expired: 'Час на підтвердження минув. Спробуйте ще раз.',
-    passkey_unavailable: passkeyBlockText(err.body.reason === 'ip_address' ? 'ip_address' : 'insecure'),
-    bad_passkey: 'Пристрій відповів не так, як очікувалося. Спробуйте ще раз або інший пристрій.',
-    too_many_passkeys: 'Це максимум passkey. Видаліть той, що вже не потрібен.',
-    bad_passkey_name: 'Назва — від 1 до 60 символів.',
+  const attempts = left === null || left === 0 ? '' : t('passkey.attempts', { count: left });
+  if (err.code === 'passkey_unavailable') {
+    return passkeyBlockText(err.body.reason === 'ip_address' ? 'ip_address' : 'insecure');
+  }
+  const keys: Partial<Record<ErrorCode, Key>> = {
+    passkey_rejected: 'passkey.rejected',
+    wrong_password: 'passkey.wrongPassword',
+    no_passkey: 'passkey.none',
+    passkey_expired: 'passkey.expired',
+    bad_passkey: 'passkey.bad',
+    too_many_passkeys: 'passkey.tooMany',
+    bad_passkey_name: 'passkey.badName',
   };
+  const key = keys[err.code];
 
-  return texts[err.code] ?? errorText(err);
+  return key === undefined ? errorText(err) : t(key, { attempts });
 }

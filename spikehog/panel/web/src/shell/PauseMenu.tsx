@@ -4,16 +4,16 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import { ApiError } from '../api/client';
 import { pause, resume } from '../api/status';
 import type { ProtectionStatus } from '../api/status';
+import { t } from '../i18n';
 import { errorText } from '../ui/errors';
 import { showToast } from '../ui/toast';
 import { refreshStatus, showStatus, useProtectionStatus } from './protectionStatus';
 
-const choices: readonly (readonly [number, string])[] = [
-  [5, '5 хвилин'],
-  [30, '30 хвилин'],
-  [60, '1 годину'],
-  [8 * 60, '8 годин'],
-];
+const choices: readonly number[] = [5, 30, 60, 8 * 60];
+
+/** A pause's length as the menu says it: "5 minutes", "1 hour". */
+const span = (minutes: number): string =>
+  minutes % 60 === 0 ? t('duration.hours', { count: minutes / 60 }) : t('duration.minutes', { count: minutes });
 
 /** The page header's status pill and pause menu; the sidebar card shows the same status. */
 export function PauseMenu() {
@@ -60,7 +60,7 @@ export function PauseMenu() {
   if (state.kind === 'loading') {
     return (
       <div class="pause-menu" aria-busy="true">
-        <span class="status-pill status-pill-idle">Перевіряємо захист…</span>
+        <span class="status-pill status-pill-idle">{t('pause.checking')}</span>
       </div>
     );
   }
@@ -69,11 +69,11 @@ export function PauseMenu() {
     return (
       <div class="pause-menu">
         <span class="status-pill status-pill-idle" title={errorText(state.error)}>
-          Стан захисту невідомий
+          {t('protection.unknown')}
         </span>
         <button type="button" class="button button-secondary" onClick={refreshStatus}>
           <RefreshCw size={16} aria-hidden="true" />
-          Перевірити
+          {t('pause.check')}
         </button>
       </div>
     );
@@ -84,10 +84,10 @@ export function PauseMenu() {
   if (!status.enabled) {
     return (
       <div class="pause-menu">
-        <span class="status-pill status-pill-paused">Захист на паузі</span>
-        <button type="button" class="button button-secondary" disabled={busy} onClick={() => void run(resume, 'Захист знову працює.')}>
+        <span class="status-pill status-pill-paused">{t('protection.paused')}</span>
+        <button type="button" class="button button-secondary" disabled={busy} onClick={() => void run(resume, t('pause.resumed'))}>
           <Play size={16} aria-hidden="true" />
-          Відновити
+          {t('pause.resume')}
         </button>
       </div>
     );
@@ -95,7 +95,7 @@ export function PauseMenu() {
 
   return (
     <div class="pause-menu" ref={root}>
-      <span class="status-pill status-pill-on">Захист активний</span>
+      <span class="status-pill status-pill-on">{t('protection.on')}</span>
       <button
         type="button"
         class="button button-secondary"
@@ -107,19 +107,19 @@ export function PauseMenu() {
         }}
       >
         <Pause size={16} aria-hidden="true" />
-        Пауза
+        {t('pause.button')}
         <ChevronDown size={16} aria-hidden="true" />
       </button>
       {open && (
-        <ul class="menu" role="menu" aria-label="Поставити захист на паузу">
-          {choices.map(([minutes, label]) => (
+        <ul class="menu" role="menu" aria-label={t('pause.menu')}>
+          {choices.map((minutes) => (
             <li key={minutes} role="none">
               <button
                 type="button"
                 role="menuitem"
-                onClick={() => void run(() => pause(minutes), `Захист на паузі на ${label}. Він увімкнеться сам.`)}
+                onClick={() => void run(() => pause(minutes), t('pause.done', { span: span(minutes) }))}
               >
-                На {label}
+                {t('pause.item', { span: span(minutes) })}
               </button>
             </li>
           ))}

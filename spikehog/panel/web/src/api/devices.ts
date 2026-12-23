@@ -2,6 +2,7 @@ import {
   asRecord, asString, field, isBool, isNumber, isRecord, isString, listField, oneOf, optionalString, optionalTime, request,
   timeField,
 } from './client';
+import { isKnownBackup } from './backup';
 
 export const deviceKinds = [
   'phone', 'tablet', 'laptop', 'desktop', 'tv', 'console', 'speaker', 'camera', 'iot', 'other',
@@ -39,6 +40,13 @@ export interface DeviceSchedule {
 }
 
 /** blocked: no internet; kids: the kids profile, whatever the schedule says. */
+/** Devices a pause would cut more than themselves off: the router, and the machine spikehog runs on. */
+export const deviceRoles = ['router', 'spikehog'] as const;
+export type DeviceRole = (typeof deviceRoles)[number];
+
+/** The pause lengths the panel offers, in minutes. */
+export const pauseMinutes = [15, 30, 60, 120] as const;
+
 export const modes = ['kids', 'blocked'] as const;
 export type Mode = (typeof modes)[number];
 
@@ -66,6 +74,10 @@ export interface Device {
   readonly profile: Profile;
   /** What the router told Blocky. */
   readonly hostname: string | null;
+  /** The brand the MAC address belongs to, when spikehog knows it. */
+  readonly vendor: string | null;
+  /** The MAC address is one the device made up (a phone's private Wi-Fi address): it names no brand. */
+  readonly privateMac: boolean;
   readonly queriesDay: number;
   readonly blockedDay: number;
   readonly firstSeen: number;
@@ -73,8 +85,9 @@ export interface Device {
   readonly online: boolean;
   readonly new: boolean;
   readonly schedule: DeviceSchedule | null;
-  /** Only while it lasts. */
+  /** A pause (blocked, any device) or a kids device's extra time (kids); only while it lasts. */
   readonly override: Override | null;
+  readonly role: DeviceRole | null;
   /** What a kids device with a timetable gets now, until modeUntil; null without a timetable. */
   readonly mode: Mode | null;
   readonly modeUntil: number | null;
@@ -85,6 +98,10 @@ export interface Device {
   readonly iotAllow: readonly string[];
   /** While an iot device's list is learned: since when; it resolves like a standard device meanwhile. */
   readonly learnSince: number | null;
+  /** The address spikehog's DHCP server keeps for the device. */
+  readonly fixedIp: string | null;
+  /** Another device uses fixedIp now: this one has a temporary address until that ends. */
+  readonly fixedIpBusy: boolean;
 }
 
 export interface DeviceList {
@@ -95,6 +112,10 @@ export interface DeviceList {
   /** The spikehog host's clock, which schedules run on: "21:40", "EET". */
   readonly clock: { readonly time: string; readonly zone: string };
   readonly quarantine: QuarantineMode;
+  /** spikehog's DHCP server is set up: a device with a MAC address can get a fixed address. */
+  readonly dhcp: boolean;
+  /** The id of the device this browser runs on, when spikehog knows it. */
+  readonly you: string | null;
 }
 
 /** What to change on a device; an absent field keeps what the panel has, which another tab may have changed. */
@@ -115,6 +136,8 @@ export interface DeviceChange {
   readonly iotAllow?: readonly string[];
   /** Starts (true) or ends learning an iot device's list. */
   readonly learn?: boolean;
+  /** An IPv4 address the DHCP server keeps for the device; empty removes it. */
+  readonly fixedIp?: string;
 }
 
 export interface DeviceUpdate {
@@ -184,6 +207,8 @@ export function parseDevice(v: unknown): Device {
     kind: kind === null ? null : field(o, 'kind', isKind),
     profile: field(o, 'profile', oneOf(profiles)),
     hostname: optionalString(o, 'hostname'),
+    vendor: optionalString(o, 'vendor'),
+    privateMac: o.privateMac === true,
     queriesDay: field(o, 'queriesDay', isNumber),
     blockedDay: field(o, 'blockedDay', isNumber),
     firstSeen: timeField(o, 'firstSeen'),
@@ -192,12 +217,15 @@ export function parseDevice(v: unknown): Device {
     new: field(o, 'new', isBool),
     schedule: parseSchedule(o.schedule),
     override: parseOverride(o.override),
+    role: o.role === undefined ? null : field(o, 'role', oneOf(deviceRoles)),
     mode: o.mode === undefined ? null : field(o, 'mode', isMode),
     modeUntil: optionalTime(o, 'modeUntil'),
     categories: listField(o, 'categories', parseCategory),
     quarantined: o.quarantined === true,
     iotAllow: o.iotAllow === undefined ? [] : listField(o, 'iotAllow', asString),
     learnSince: optionalTime(o, 'learnSince'),
+    fixedIp: optionalString(o, 'fixedIp'),
+    fixedIpBusy: o.fixedIpBusy === true,
   };
 }
 
@@ -219,7 +247,22 @@ export async function getDevices(): Promise<DeviceList> {
       return { time: field(c, 'time', isString), zone: field(c, 'zone', isString) };
     })(),
     quarantine: field(o, 'quarantine', oneOf(quarantineModes)),
+    dhcp: field(o, 'dhcp', isBool),
+    you: optionalString(o, 'you'),
   };
+}
+
+export interface KindPause {
+  /** How many devices changed. */
+  readonly devices: number;
+  readonly applied: boolean;
+}
+
+/** Pauses every device of kind for minutes, but the router and spikehog's machine; 0 resumes them all. */
+export async function pauseKind(kind: DeviceKind, minutes: number): Promise<KindPause> {
+  const o = asRecord(await request('POST', '/api/devices/pause', { kind, minutes }));
+
+  return { devices: field(o, 'devices', isNumber), applied: field(o, 'applied', isBool) };
 }
 
 /** Sets what new devices get; resolves to whether Blocky uses it already. */
@@ -239,6 +282,7 @@ export async function updateDevice(id: string, change: DeviceChange): Promise<De
       ...(change.approve === undefined ? {} : { approve: true }),
       ...(change.iotAllow === undefined ? {} : { iotAllow: change.iotAllow }),
       ...(change.learn === undefined ? {} : { learn: change.learn }),
+      ...(change.fixedIp === undefined ? {} : { fixedIp: change.fixedIp }),
       ...(change.override === undefined
         ? {}
         : { override: change.override.mode === null ? { mode: '', minutes: 0 } : change.override }),
@@ -288,7 +332,7 @@ export interface DevicesFileSummary {
 
 /** A devices file, or a full backup: an import takes its devices alone. */
 export function summarizeDevicesFile(v: unknown): DevicesFileSummary | null {
-  if (!isRecord(v) || v.version !== 1 || (v.format !== 'spikehog-devices' && v.format !== 'spikehog-backup')) {
+  if (!isRecord(v) || !((v.format === 'spikehog-devices' && v.version === 1) || isKnownBackup(v))) {
     return null;
   }
 

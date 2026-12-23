@@ -1,13 +1,16 @@
 import { RefreshCw } from 'lucide-preact';
 import type { ComponentChildren } from 'preact';
-import { useEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useState } from 'preact/hooks';
 
 import { ApiError } from '../../api/client';
 import type { ErrorCode } from '../../api/client';
 import { changePreferences } from '../../api/preferences';
 import { getUpdate, startUpdate } from '../../api/update';
 import type { UpdateInfo, UpdateResult } from '../../api/update';
+import { t, tRich } from '../../i18n';
+import type { Key } from '../../i18n';
 import { useCommands } from '../../lib/platform';
+import { sawRelease } from '../../lib/release';
 import { useLoad } from '../../lib/useLoad';
 import { Alert } from '../../ui/Alert';
 import { errorText } from '../../ui/errors';
@@ -18,22 +21,25 @@ import { showToast } from '../../ui/toast';
 // while an update runs the panel restarts with it, so the card asks again until it answers with the outcome
 const pendingPollMs = 3000;
 
-// update.sh's reasons for a failed update
-const failures: Readonly<Record<string, (version: string) => string>> = {
-  download: (v) => `Не вдалося завантажити версію ${v}. Перевірте інтернет на сервері й спробуйте пізніше.`,
-  bad_archive: (v) => `Завантажений архів версії ${v} не збігся з контрольною сумою випуску, тому його не встановлено.`,
-  rollback_failed: (v) => `Версія ${v} не запустилась, і попередня теж. Перевірте служби spikehog на сервері.`,
+// update.sh's reasons for a failed update; no_answer is the panel's own: nothing picked the request up
+const failures: Readonly<Record<string, Key>> = {
+  download: 'update.download',
+  bad_archive: 'update.badArchive',
+  bad_signature: 'update.badSignature',
+  no_space: 'update.noSpace',
+  rollback_failed: 'update.rollbackFailed',
+  no_answer: 'update.noAnswer',
 };
 
 /** What went wrong with the last update, in words; null when there is nothing to say. */
-function outcomeText(last: UpdateResult): string | null {
+function outcomeText(last: UpdateResult, command: string): string | null {
   switch (last.state) {
     case 'rolled_back':
-      return `Версія ${last.version} не запустилась, тому spikehog повернув попередню${last.from === null ? '' : ` (${last.from})`}. Налаштування й журнал на місці.`;
+      return t('update.rolledBack', { version: last.version, from: last.from === null ? '' : ` (${last.from})` });
     case 'failed': {
-      const text = failures[last.reason ?? ''];
+      const key = failures[last.reason ?? ''];
 
-      return text === undefined ? `Оновити до ${last.version} не вдалося. Нічого не змінено.` : text(last.version);
+      return t(key ?? 'update.failed', { version: last.version, command });
     }
     case 'downloading':
     case 'installing':
@@ -43,28 +49,31 @@ function outcomeText(last: UpdateResult): string | null {
   }
 }
 
-const startProblems: Partial<Record<ErrorCode, string>> = {
-  update_pending: 'Оновлення вже триває.',
-  no_updater: 'Ця установка не оновлюється з панелі: виконайте команду на сервері.',
-  bad_version: 'Ця версія не новіша за встановлену.',
+const startProblems: Partial<Record<ErrorCode, Key>> = {
+  update_pending: 'update.pending',
+  no_updater: 'update.noUpdater',
+  bad_version: 'update.badVersion',
 };
 
 function startErrorText(err: unknown): string {
-  return (err instanceof ApiError ? startProblems[err.code] : undefined) ?? errorText(err);
+  const key = err instanceof ApiError ? startProblems[err.code] : undefined;
+
+  return key === undefined ? errorText(err) : t(key);
 }
 
-/** Settings → Оновлення: the newest release, and on native installs the button that installs it. */
+/** Settings → Updates: the newest release, and on native installs the button that installs it. */
 export function UpdateCard() {
   const [polling, setPolling] = useState(false);
   const [info, reload, replace] = useLoad(getUpdate, polling ? pendingPollMs : undefined);
   const [busy, setBusy] = useState(false);
   const commands = useCommands();
-  // the release this page was loaded with: once another answers, its scripts are out of date
-  const loadedWith = useRef<string | null>(null);
-
-  if (info.kind === 'ok') {
-    loadedWith.current ??= info.data.current;
-  }
+  const current = info.kind === 'ok' ? info.data.current : null;
+  // once another release answers, the shell offers to reload the page
+  useEffect(() => {
+    if (current !== null) {
+      sawRelease(current);
+    }
+  }, [current]);
   const pending = info.kind === 'ok' && info.data.pending;
   useEffect(() => {
     setPolling(pending);
@@ -74,7 +83,7 @@ export function UpdateCard() {
     setBusy(true);
     try {
       replace(await startUpdate(version));
-      showToast({ tone: 'success', text: `Оновлення до ${version} почалося.` });
+      showToast({ tone: 'success', text: t('update.started', { version }) });
     } catch (err) {
       showToast({ tone: 'error', text: startErrorText(err) });
     } finally {
@@ -107,7 +116,6 @@ export function UpdateCard() {
         <UpdateBody
           info={info.data}
           busy={busy}
-          updated={loadedWith.current !== null && loadedWith.current !== info.data.current}
           command={commands.update}
           onUpdate={(v) => void update(v)}
           onCheck={(on) => void setCheck(on)}
@@ -119,7 +127,7 @@ export function UpdateCard() {
   return (
     <section class="card panel-card" aria-labelledby="update-title">
       <div class="card-head">
-        <h2 id="update-title">Оновлення</h2>
+        <h2 id="update-title">{t('update.title')}</h2>
       </div>
       {body}
     </section>
@@ -129,46 +137,30 @@ export function UpdateCard() {
 type UpdateBodyProps = {
   readonly info: UpdateInfo;
   readonly busy: boolean;
-  /** The panel now runs another release than the one this page came with. */
-  readonly updated: boolean;
   readonly command: string;
   readonly onUpdate: (version: string) => void;
   readonly onCheck: (on: boolean) => void;
 };
 
-function UpdateBody({ info, busy, updated, command, onUpdate, onCheck }: UpdateBodyProps) {
+function UpdateBody({ info, busy, command, onUpdate, onCheck }: UpdateBodyProps) {
   const { latest, last } = info;
-  const outcome = last !== null && last.version === latest && !info.pending ? outcomeText(last) : null;
+  const outcome = last !== null && last.version === latest && !info.pending ? outcomeText(last, command) : null;
 
   let state: string;
   if (info.pending) {
-    state = 'Оновлення встановлюється. DNS може замовкнути на кілька секунд; ця сторінка дочекається результату.';
+    state = t('update.installing');
   } else if (info.available && latest !== null) {
-    state = `Вийшла версія ${latest}. Встановлено ${info.current}.`;
+    state = t('update.available', { latest, current: info.current });
   } else if (info.checkOff) {
-    state = `Встановлено ${info.current}. Перевірку оновлень вимкнено.`;
+    state = t('update.checkOff', { current: info.current });
   } else if (latest === null) {
-    state = `Встановлено ${info.current}. Панель ще не перевіряла нові версії.`;
+    state = t('update.notChecked', { current: info.current });
   } else {
-    state = `Встановлено ${info.current} — це остання версія.`;
+    state = t('update.latest', { current: info.current });
   }
 
   return (
     <>
-      {updated && !info.pending && (
-        <Alert tone="info">
-          spikehog оновлено до {info.current}.{' '}
-          <button
-            type="button"
-            class="link-button"
-            onClick={() => {
-              location.reload();
-            }}
-          >
-            Перезавантажити сторінку
-          </button>
-        </Alert>
-      )}
       {outcome !== null && <Alert tone="error">{outcome}</Alert>}
       <p class="setting-text" role="status">
         {state}
@@ -185,20 +177,20 @@ function UpdateBody({ info, busy, updated, command, onUpdate, onCheck }: UpdateB
               }}
             >
               <RefreshCw size={16} aria-hidden="true" />
-              Оновити до {latest}
+              {t('update.to', { version: latest })}
             </button>
           </div>
         ) : (
           <p class="setting-text">
-            Щоб оновити, виконайте на сервері <code>{command}</code> — налаштування й журнал залишаться.
+            {tRich('update.command', { command: <code>{command}</code> })}
           </p>
         )
       )}
       <SettingRow
-        title="Перевіряти оновлення"
-        text="Раз на день панель питає GitHub про нові випуски spikehog. Нічого про вашу мережу не передається."
+        title={t('update.check')}
+        text={t('update.checkText')}
       >
-        <Toggle label="Перевіряти оновлення" on={!info.checkOff} disabled={busy} onChange={onCheck} />
+        <Toggle label={t('update.check')} on={!info.checkOff} disabled={busy} onChange={onCheck} />
       </SettingRow>
     </>
   );

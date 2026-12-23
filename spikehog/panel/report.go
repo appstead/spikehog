@@ -292,14 +292,7 @@ func (o *Ops) reportRound(ctx context.Context, now time.Time) {
 		return
 	}
 
-	// claimed before it is sent: a channel that fails is not tried again every minute of the hour
-	claimed, err := o.reportState.claim(slot, now)
-	if err != nil {
-		o.log.Error("Ops.reportRound: cannot record the report", "error", err)
-
-		return
-	}
-	if !claimed {
+	if last, err := o.reportState.lastSent(); err == nil && !last.Before(slot) {
 		return
 	}
 
@@ -312,70 +305,89 @@ func (o *Ops) reportRound(ctx context.Context, now time.Time) {
 		return
 	}
 
-	sent := o.notify.notify(ctx, eventReport, reportText(r, now.Location()))
-	o.log.Info("Ops.reportRound: weekly report", "sent", sent, "queries", r.Queries, "partial", r.Partial,
+	// claimed before it is sent: a channel that fails is not tried again every minute of the hour
+	claimed, err := o.reportState.claim(slot, now)
+	if err != nil {
+		o.log.Error("Ops.reportRound: cannot record the report", "error", err)
+
+		return
+	}
+	if !claimed {
+		return
+	}
+
+	sent := o.notify.notify(ctx, eventReport, reportText(r, now.Location(), o.lang()))
+	o.log.Info("Ops.reportRound: weekly report", "sent", sent == deliverySent, "queries", r.Queries, "partial", r.Partial,
 		"took", time.Since(began).Round(time.Millisecond))
 }
 
-// reportText is the weekly report as a message; dates are in loc.
-func reportText(r WeeklyReport, loc *time.Location) string {
+// reportText is the weekly report as a message in lang; dates are in loc.
+func reportText(r WeeklyReport, loc *time.Location, lang string) string {
 	var b strings.Builder
 
+	num := func(n int) string { return groupDigits(n, tr(lang, " ", ",")) }
+	date := tr(lang, "02.01", "2 Jan")
+
 	// the week it covers, even when the log reaches back less far (the last line says so)
-	fmt.Fprintf(&b, "spikehog · тиждень %s–%s\n", r.To.Add(-reportPeriod).In(loc).Format("02.01"),
-		r.To.In(loc).Format("02.01"))
+	fmt.Fprintf(&b, tr(lang, "spikehog · тиждень %s–%s\n", "spikehog · week %s–%s\n"),
+		r.To.Add(-reportPeriod).In(loc).Format(date), r.To.In(loc).Format(date))
 
 	if r.Queries == 0 {
-		b.WriteString("Запитів не було.\n")
+		b.WriteString(tr(lang, "Запитів не було.\n", "No queries.\n"))
 	} else {
-		fmt.Fprintf(&b, "Запитів: %s, заблоковано %s (%d%%).\n", groupDigits(r.Queries), groupDigits(r.Blocked),
-			int(math.Round(float64(r.Blocked)*percent/float64(r.Queries))))
+		fmt.Fprintf(&b, tr(lang, "Запитів: %s, заблоковано %s (%d%%).\n", "Queries: %s, blocked %s (%d%%).\n"),
+			num(r.Queries), num(r.Blocked), int(math.Round(float64(r.Blocked)*percent/float64(r.Queries))))
 	}
 
 	if r.Threats == 0 {
-		b.WriteString("Загроз не було.\n")
+		b.WriteString(tr(lang, "Загроз не було.\n", "No threats.\n"))
 	} else {
-		fmt.Fprintf(&b, "Зупинено загроз: %s — %s.\n", groupDigits(r.Threats), joinDevices(r.ThreatDevices, true))
+		fmt.Fprintf(&b, tr(lang, "Зупинено загроз: %s — %s.\n", "Threats stopped: %s, on %s.\n"),
+			num(r.Threats), joinDevices(r.ThreatDevices, num))
 	}
 
 	if len(r.TopBlocked) > 0 {
 		top := make([]string, 0, len(r.TopBlocked))
 		for _, d := range r.TopBlocked {
-			top = append(top, d.Domain+" ("+groupDigits(d.Queries)+")")
+			top = append(top, d.Domain+" ("+num(d.Queries)+")")
 		}
 
-		b.WriteString("Найчастіше блокувалися: " + strings.Join(top, ", ") + ".\n")
+		b.WriteString(tr(lang, "Найчастіше блокувалися: ", "Blocked most: ") + strings.Join(top, ", ") + ".\n")
 	}
 
 	if r.NewDeviceCount > 0 {
-		fmt.Fprintf(&b, "Нових пристроїв: %d — %s", r.NewDeviceCount, joinDevices(r.NewDevices, false))
+		fmt.Fprintf(&b, tr(lang, "Нових пристроїв: %d — %s", "New devices (%d): %s"), r.NewDeviceCount,
+			joinDevices(r.NewDevices, nil))
 		if more := r.NewDeviceCount - len(r.NewDevices); more > 0 {
-			fmt.Fprintf(&b, " і ще %d", more)
+			fmt.Fprintf(&b, tr(lang, " і ще %d", " and %d more"), more)
 		}
 
 		b.WriteString(".\n")
 	}
 
 	if r.Anomalies > 0 {
-		fmt.Fprintf(&b, "Незвична поведінка пристроїв: %d — подробиці на огляді в панелі.\n", r.Anomalies)
+		fmt.Fprintf(&b, tr(lang, "Незвична поведінка пристроїв: %d — подробиці на огляді в панелі.\n",
+			"Unusual device behaviour: %d; the details are on the panel's overview.\n"), r.Anomalies)
 	}
 
 	switch days := int(math.Ceil(float64(r.To.Sub(r.From)) / float64(day))); {
 	case !r.Partial:
 	case days == 0:
-		b.WriteString("Журнал поки порожній.\n")
+		b.WriteString(tr(lang, "Журнал поки порожній.\n", "The journal is empty so far.\n"))
 	default:
-		fmt.Fprintf(&b, "Звіт лише за %d дн.: журнал зберігає менше ніж тиждень.\n", days)
+		fmt.Fprintf(&b, tr(lang, "Звіт лише за %d дн.: журнал зберігає менше ніж тиждень.\n",
+			"Only %d of 7 days in the report: the journal keeps less than a week.\n"), days)
 	}
 
 	return strings.TrimSuffix(b.String(), "\n")
 }
 
-func joinDevices(devices []ReportDevice, counts bool) string {
+// joinDevices lists the devices by label, each with its count written by num when num is not nil.
+func joinDevices(devices []ReportDevice, num func(int) string) string {
 	out := make([]string, 0, len(devices))
 	for _, d := range devices {
-		if counts {
-			out = append(out, d.label()+" ("+groupDigits(d.Count)+")")
+		if num != nil {
+			out = append(out, d.label()+" ("+num(d.Count)+")")
 		} else {
 			out = append(out, d.label())
 		}
@@ -384,8 +396,8 @@ func joinDevices(devices []ReportDevice, counts bool) string {
 	return strings.Join(out, ", ")
 }
 
-// groupDigits writes n with its thousands apart, as Ukrainian text does: 123 456.
-func groupDigits(n int) string {
+// groupDigits writes n with its thousands apart by sep: 123 456 in Ukrainian, 123,456 in English.
+func groupDigits(n int, sep string) string {
 	s := strconv.Itoa(n)
 	if len(s) <= digitsPerGroup || n < 0 {
 		return s
@@ -400,7 +412,7 @@ func groupDigits(n int) string {
 
 	for i := lead; i < len(s); i += digitsPerGroup {
 		if b.Len() > 0 {
-			b.WriteString(" ")
+			b.WriteString(sep)
 		}
 
 		b.WriteString(s[i : i+digitsPerGroup])

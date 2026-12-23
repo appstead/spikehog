@@ -9,12 +9,13 @@ import { getDevices } from '../../api/devices';
 import type { Device } from '../../api/devices';
 import { getLists } from '../../api/lists';
 import { getQueryCounts } from '../../api/queries';
-import { getStats } from '../../api/stats';
+import { getSlowUpstreams, getStats } from '../../api/stats';
+import { t, tRich } from '../../i18n';
 import { compact, num, percent } from '../../lib/format';
 import { groupTitle } from '../../lib/groups';
-import { plural } from '../../lib/plural';
 import { navigate } from '../../lib/router';
 import type { Route } from '../../lib/router';
+import { nodeSuffix, useStandby } from '../../lib/standby';
 import { useInFlight } from '../../lib/useInFlight';
 import { useLoad } from '../../lib/useLoad';
 import type { Load } from '../../lib/useLoad';
@@ -26,12 +27,13 @@ import { errorText } from '../../ui/errors';
 import { LoadError, PageHeader, Skeleton } from '../../ui/Page';
 import { applyRule } from '../../ui/ruleActions';
 import { ActivityChart } from './ActivityChart';
+import { StandbysCard } from './StandbysCard';
 import { WeekCard } from './WeekCard';
 
 /** The overview refreshes itself this often; Blocky's statistics move by the minute. */
 const pollMs = 60_000;
 
-const lastDay = { status: 'all', client: null, q: '', window: '24h' } as const;
+const lastDay = { status: 'all', device: null, client: null, q: '', window: '24h' } as const;
 
 export function Overview() {
   const [stats, reloadStats] = useLoad(getStats, pollMs);
@@ -39,19 +41,39 @@ export function Overview() {
   const [devices] = useLoad(getDevices, pollMs);
   const [lists] = useLoad(getLists);
   const [anomalies, reloadAnomalies] = useLoad(getAnomalies, pollMs);
+  const [slow] = useLoad(getSlowUpstreams, pollMs);
+  const standby = useStandby(pollMs);
 
   return (
     <>
-      <PageHeader title="Огляд" subtitle="Домашня мережа · останні 24 години">
+      <PageHeader title={t('overview.title')} subtitle={t('overview.subtitle')}>
         <PauseMenu />
       </PageHeader>
 
-      {anomalies.kind === 'ok' && anomalies.data.items.length > 0 && (
+      {slow.kind === 'ok' && slow.data[0] !== undefined && (
+        <div class="slow-dns">
+          <Alert tone="info">
+            {tRich('overview.slowDns', { upstream: <span class="mono">{slow.data[0].upstream}</span>, ms: num(slow.data[0].p95Ms) })}
+          </Alert>
+          <button
+            type="button"
+            class="link-button"
+            onClick={() => {
+              navigate('settings');
+            }}
+          >
+            {t('overview.slowDnsAction')}
+            <ChevronRight size={16} aria-hidden="true" />
+          </button>
+        </div>
+      )}
+
+      {anomalies.kind === 'ok' && (anomalies.data.items.length > 0 || anomalies.data.muted > 0) && (
         <section class="card panel-card" aria-labelledby="anomalies-title">
           <div class="card-head">
             <div>
-              <h2 id="anomalies-title">Підозріла активність</h2>
-              <p>Пристрої, що поводилися незвично за останній тиждень. Це підказка, а не вирок.</p>
+              <h2 id="anomalies-title">{t('overview.anomalies')}</h2>
+              <p>{t('overview.anomaliesText')}</p>
             </div>
           </div>
           <AnomalyList data={anomalies.data} onChanged={reloadAnomalies} showDevice />
@@ -60,43 +82,43 @@ export function Overview() {
 
       {/* the counters come from the query log, which outlives a restart; Blocky's statistics start over */}
       <div class="stat-grid">
-        <StatCard title="Запити за добу" icon={Globe} tone="brand" load={counts}>
+        <StatCard title={t('overview.queriesDay')} icon={Globe} tone="brand" load={counts}>
           {(c) => (
             <>
               <strong class="stat-value">{num(c.all)}</strong>
               <span class="stat-note">
-                ≈ {num(Math.round(c.all / 24))} на годину
-                {stats.kind === 'ok' && ` · ${percent(stats.data.cacheHitRate, 1)} з кешу`}
+                {t('overview.perHour', { n: num(Math.round(c.all / 24)) })}
+                {stats.kind === 'ok' && t('overview.fromCache', { percent: percent(stats.data.cacheHitRate, 1) })}
               </span>
             </>
           )}
         </StatCard>
-        <StatCard title="Заблоковано" icon={Ban} tone="blocked" load={counts}>
+        <StatCard title={t('overview.blocked')} icon={Ban} tone="blocked" load={counts}>
           {(c) => (
             <>
               <strong class="stat-value">{num(c.blocked)}</strong>
               <span class="stat-note">
-                <span class="badge badge-blocked">{percent(c.blocked, c.all)}</span> усіх запитів
+                {tRich('overview.ofAll', { percent: <span class="badge badge-blocked">{percent(c.blocked, c.all)}</span> })}
               </span>
             </>
           )}
         </StatCard>
-        <StatCard title="Зупинено загроз" icon={ShieldAlert} tone="warning" load={counts}>
+        <StatCard title={t('overview.threats')} icon={ShieldAlert} tone="warning" load={counts}>
           {(c) => (
             <>
               <strong class="stat-value">{num(c.threats)}</strong>
-              <span class="stat-note">{c.threats === 0 ? 'За добу загроз не було' : 'фішинг, шкідливе ПЗ, шахрайство'}</span>
+              <span class="stat-note">{c.threats === 0 ? t('overview.noThreats') : t('overview.threatKinds')}</span>
             </>
           )}
         </StatCard>
-        <StatCard title="Активні пристрої" icon={MonitorSmartphone} tone="cached" load={devices}>
+        <StatCard title={t('overview.activeDevices')} icon={MonitorSmartphone} tone="cached" load={devices}>
           {(d) => (
             <>
               <strong class="stat-value">{num(d.counts.online)}</strong>
               <span class="stat-note">
                 {d.counts.new === 0
-                  ? `усього ${num(d.counts.all)}`
-                  : `${num(d.counts.new)} ${plural(d.counts.new, 'новий', 'нові', 'нових')} за добу`}
+                  ? t('overview.allDevices', { n: num(d.counts.all) })
+                  : t('overview.newDevices', { count: d.counts.new, n: num(d.counts.new) })}
               </span>
             </>
           )}
@@ -104,19 +126,17 @@ export function Overview() {
       </div>
 
       {stats.kind === 'error' && stats.error instanceof ApiError && stats.error.code === 'stats_disabled' ? (
-        <Alert tone="info">
-          Статистику вимкнено в config.yml (розділ statistics), тому графіка й топу блокувань немає. Журнал працює.
-        </Alert>
+        <Alert tone="info">{t('overview.statsOff')}</Alert>
       ) : (
         <div class="overview-grid">
           <section class="card panel-card">
-            <CardHead title="Активність мережі" subtitle="Запити за кожну годину" />
+            <CardHead title={t('overview.activity')} subtitle={t('overview.activityText')} />
             {stats.kind === 'loading' && <Skeleton height={240} />}
             {stats.kind === 'error' && <LoadError text={errorText(stats.error)} onRetry={reloadStats} />}
             {stats.kind === 'ok' && <ActivityChart points={stats.data.perHour} now={Date.now()} />}
           </section>
           <section class="card panel-card">
-            <CardHead title="Найчастіше блокується" subtitle="За добу" more={['journal', 'Усі', { status: 'blocked' }]} />
+            <CardHead title={t('overview.topBlocked')} subtitle={t('overview.lastDay')} more={['journal', t('overview.all'), { status: 'blocked' }]} />
             {stats.kind === 'loading' && <Skeleton height={240} />}
             {stats.kind === 'ok' && <TopBlocked items={stats.data.topBlocked} onChanged={reloadStats} />}
           </section>
@@ -125,18 +145,18 @@ export function Overview() {
 
       <div class="overview-grid">
         <section class="card panel-card">
-          <CardHead title="Пристрої" subtitle="Хто найбільше звертається до мережі" more={['devices', 'Усі пристрої']} />
+          <CardHead title={t('overview.devices')} subtitle={t('overview.devicesText')} more={['devices', t('overview.everyDevice')]} />
           {devices.kind === 'loading' && <Skeleton height={180} />}
           {devices.kind === 'error' && <Alert tone="error">{errorText(devices.error)}</Alert>}
           {devices.kind === 'ok' && <TopDevices devices={devices.data.devices} />}
         </section>
         <section class="card panel-card">
           <CardHead
-            title="Списки блокування"
+            title={t('overview.lists')}
             subtitle={lists.kind === 'ok' && lists.data.refreshPeriodSec > 0
-              ? `Оновлюються кожні ${num(Math.round(lists.data.refreshPeriodSec / 3600))} год`
-              : 'Що блокує spikehog'}
-            more={['lists', 'Керувати']}
+              ? t('overview.listsRefresh', { hours: num(Math.round(lists.data.refreshPeriodSec / 3600)) })
+              : t('overview.listsText')}
+            more={['lists', t('overview.manage')]}
           />
           {lists.kind === 'loading' && <Skeleton height={180} />}
           {lists.kind === 'error' && <Alert tone="error">{errorText(lists.error)}</Alert>}
@@ -149,7 +169,7 @@ export function Overview() {
                   </span>
                   <span class="mini-main">
                     <strong>{groupTitle(g.name)}</strong>
-                    <span class="muted">{g.everyone ? 'Усі пристрої' : 'Лише дитячі пристрої'}</span>
+                    <span class="muted">{t(g.everyone ? 'overview.everyDevice' : g.kids ? 'overview.kidsOnly' : 'lists.unused')}</span>
                   </span>
                   <span class="mini-count">{g.entries === null ? '—' : compact(g.entries)}</span>
                 </li>
@@ -159,7 +179,9 @@ export function Overview() {
         </section>
       </div>
 
-      <WeekCard />
+      {standby !== null && standby.standbys.length > 0 && <StandbysCard standbys={standby.standbys} />}
+
+      <WeekCard node={nodeSuffix(standby)} />
     </>
   );
 }
@@ -222,7 +244,7 @@ function TopBlocked({ items, onChanged }: { readonly items: readonly { name: str
   const allowing = useInFlight();
 
   if (items.length === 0) {
-    return <p class="empty-note">За добу нічого не заблоковано.</p>;
+    return <p class="empty-note">{t('overview.nothingBlocked')}</p>;
   }
 
   return (
@@ -237,12 +259,12 @@ function TopBlocked({ items, onChanged }: { readonly items: readonly { name: str
           </span>
           <span class="mini-count">{num(it.count)}</span>
           {allowed.has(it.name) ? (
-            <span class="badge badge-allowed">Дозволено</span>
+            <span class="badge badge-allowed">{t('overview.allowed')}</span>
           ) : (
             <button
               type="button"
               class="button button-secondary button-small row-action"
-              aria-label={`Дозволити ${it.name}`}
+              aria-label={t('overview.allowName', { name: it.name })}
               disabled={allowing.has(it.name)}
               onClick={() => {
                 void allowing.run(it.name, async () => {
@@ -253,7 +275,7 @@ function TopBlocked({ items, onChanged }: { readonly items: readonly { name: str
               }}
             >
               <Check size={14} aria-hidden="true" />
-              Дозволити
+              {t('overview.allow')}
             </button>
           )}
         </li>
@@ -265,7 +287,7 @@ function TopBlocked({ items, onChanged }: { readonly items: readonly { name: str
 function TopDevices({ devices }: { readonly devices: readonly Device[] }) {
   const top = devices.slice(0, 4);
   if (top.length === 0) {
-    return <p class="empty-note">Пристрої з’являться, щойно вони почнуть ходити в інтернет через spikehog.</p>;
+    return <p class="empty-note">{t('overview.noDevices')}</p>;
   }
   const busiest = Math.max(...top.map((d) => d.queriesDay), 1);
 
@@ -280,9 +302,9 @@ function TopDevices({ devices }: { readonly devices: readonly Device[] }) {
           </span>
           <span class="device-bar">
             <span class="device-bar-text">
-              <span>{num(d.queriesDay)} {plural(d.queriesDay, 'запит', 'запити', 'запитів')}</span>
+              <span>{t('overview.queries', { count: d.queriesDay, n: num(d.queriesDay) })}</span>
               <span class={d.blockedDay / Math.max(d.queriesDay, 1) >= 0.3 ? 'text-blocked' : ''}>
-                {percent(d.blockedDay, d.queriesDay)} заблоковано
+                {t('overview.blockedShare', { percent: percent(d.blockedDay, d.queriesDay) })}
               </span>
             </span>
             <span class="meter" aria-hidden="true">

@@ -12,7 +12,8 @@ ExecStart=/opt/spikehog/bin/spikehog-update
 TimeoutStartSec=20min
 NoNewPrivileges=yes
 ProtectSystem=strict
-ReadWritePaths=/opt/spikehog
+# /etc/systemd/system: a release can bring changed units
+ReadWritePaths=/opt/spikehog /etc/systemd/system
 ProtectHome=yes
 PrivateTmp=yes
 PrivateDevices=yes

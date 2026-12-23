@@ -57,7 +57,7 @@ func (o *Ops) ExplainDomain(ctx context.Context, input string) (domainExplanatio
 		return domainExplanation{}, err
 	}
 
-	res, err := o.blocky.Query(ctx, domain)
+	res, err := o.blocky.Query(ctx, domain, "")
 	if err != nil {
 		return domainExplanation{}, &BlockyError{Op: "query", Err: err}
 	}

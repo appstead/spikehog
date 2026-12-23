@@ -109,8 +109,8 @@ func TestSchedulesAndOverridesAreValidated(t *testing.T) {
 	}
 
 	standard := ProfileStandard
-	if _, err := d.Update(id, DeviceChange{Profile: &standard, Override: &OverrideChange{Mode: "blocked", Minutes: 30}}); !errors.Is(err, ErrBadOverride) {
-		t.Errorf("an override for a standard device: %v", err)
+	if _, err := d.Update(id, DeviceChange{Profile: &standard, Override: &OverrideChange{Mode: "kids", Minutes: 30}}); !errors.Is(err, ErrBadOverride) {
+		t.Errorf("more time for a standard device: %v", err)
 	}
 
 	if s := only(t, d).Schedule; s == nil || len(s.Blocked) != 1 {

@@ -1,6 +1,7 @@
 package panel
 
 import (
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -278,4 +279,36 @@ func TestAnUpdateUnderWayBlocksAnother(t *testing.T) {
 
 	res, _ = h.do(http.MethodPost, "/api/update", `{"version":"0.9.0"}`)
 	expectStatus(t, res, http.StatusAccepted)
+}
+
+func TestARequestTheUpdaterNeverTookIsWithdrawn(t *testing.T) {
+	h := withUpdater(t)
+	h.releasesFor("0.3.0")
+
+	res, _ := h.do(http.MethodPost, "/api/update", `{"version":"0.4.0"}`)
+	expectStatus(t, res, http.StatusAccepted)
+
+	path := h.ops.updateRequestPath()
+	old := time.Now().Add(-updateAnswerWithin - time.Minute)
+
+	if err := os.Chtimes(path, old, old); err != nil {
+		t.Fatal(err)
+	}
+
+	_, body := h.do(http.MethodGet, "/api/update", "")
+
+	last, _ := body["last"].(map[string]any)
+	if body["pending"] != false || last["state"] != "failed" || last["reason"] != "no_answer" || last["version"] != "0.4.0" {
+		t.Errorf("update info: %v", body)
+	}
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the old request is still there: %v", err)
+	}
+
+	res, body = h.do(http.MethodPost, "/api/update", `{"version":"0.4.0"}`)
+	expectStatus(t, res, http.StatusAccepted)
+
+	if body["pending"] != true || body["last"] != nil {
+		t.Errorf("after asking again: %v", body)
+	}
 }

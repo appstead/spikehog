@@ -57,3 +57,10 @@ func parseRIB(msgs []route.Message) Table {
 
 	return out
 }
+
+// ReadLive is Read here: only spikehog-dhcp tells live entries apart, and it runs on Linux.
+func ReadLive() (all, live Table, err error) {
+	all, err = Read()
+
+	return all, Table{}, err
+}

@@ -7,14 +7,17 @@ import type { Device } from '../../api/devices';
 import { getPreferences } from '../../api/preferences';
 import { getQueries, getQueryCounts, statusFilters, windows } from '../../api/queries';
 import type { QueryCounts, QueryEntry, QueryFilter, QueryPage, StatusFilter, Window } from '../../api/queries';
+import { t, tRich } from '../../i18n';
+import type { Key } from '../../i18n';
 import { eventTime, num } from '../../lib/format';
 import { groupTitle, outcome, outcomeLabel } from '../../lib/groups';
 import type { Outcome } from '../../lib/groups';
-import { queryParam, replaceQuery } from '../../lib/router';
+import { navigate, queryParam, replaceQuery } from '../../lib/router';
+import { nodeSuffix, useStandby } from '../../lib/standby';
 import { Alert } from '../../ui/Alert';
 import { Badge } from '../../ui/Badge';
 import type { Tone } from '../../ui/Badge';
-import { DeviceIcon } from '../../ui/DeviceIcon';
+import { DeviceIcon, autoName } from '../../ui/DeviceIcon';
 import { errorText } from '../../ui/errors';
 import { LoadError, PageHeader, Skeleton } from '../../ui/Page';
 import { applyRule } from '../../ui/ruleActions';
@@ -29,20 +32,20 @@ const maxLiveRows = 500;
 /** The panel's limit on the search text, in bytes (the longest DNS name). */
 const maxSearchBytes = 253;
 
-const statusLabels: Readonly<Record<StatusFilter, string>> = {
-  all: 'Усі',
-  blocked: 'Заблоковані',
-  threats: 'Загрози',
-  allowed: 'Дозволені',
+const statusLabels: Readonly<Record<StatusFilter, Key>> = {
+  all: 'journal.statusAll',
+  blocked: 'journal.statusBlocked',
+  threats: 'journal.statusThreats',
+  allowed: 'journal.statusAllowed',
 };
 
-const windowLabels: Readonly<Record<Window, string>> = { '1h': 'Остання година', '24h': 'Остання доба', '7d': '7 днів' };
-const windowShort: Readonly<Record<Window, string>> = { '1h': 'за годину', '24h': 'за добу', '7d': 'за 7 днів' };
+const windowLabels: Readonly<Record<Window, Key>> = { '1h': 'journal.window1h', '24h': 'journal.window24h', '7d': 'journal.window7d' };
+const windowShort: Readonly<Record<Window, Key>> = { '1h': 'journal.short1h', '24h': 'journal.short24h', '7d': 'journal.short7d' };
 
 const pick = <T extends string>(values: readonly T[], v: string | null, fallback: T): T =>
   values.find((x) => x === v) ?? fallback;
 
-const allQueries: QueryFilter = { status: 'all', client: null, q: '', window: '24h' };
+const allQueries: QueryFilter = { status: 'all', device: null, client: null, q: '', window: '24h' };
 
 const ipv4 = /^\d{1,3}(\.\d{1,3}){3}$/;
 const ipv6 = /^[\da-f:.]+(%[\w.-]+)?$/i;
@@ -58,12 +61,14 @@ function isAddress(s: string): boolean {
 
 /** The filter a link asks for; a part the panel would refuse falls back to showing everything. */
 function filterFromURL(): QueryFilter {
+  const device = queryParam('device')?.trim() ?? '';
   const client = queryParam('client')?.trim() ?? '';
   const q = queryParam('q') ?? '';
 
   return {
     status: pick(statusFilters, queryParam('status'), 'all'),
-    client: isAddress(client) ? client : null,
+    device: device === '' ? null : device,
+    client: device === '' && isAddress(client) ? client : null,
     q: new TextEncoder().encode(q.trim().toLowerCase()).length <= maxSearchBytes ? q : '',
     window: pick(windows, queryParam('window'), '24h'),
   };
@@ -100,6 +105,7 @@ function mergeLive(prev: Shown, page: QueryPage): Shown {
 }
 
 export function Journal() {
+  const standby = useStandby();
   const [filter, setFilter] = useState<QueryFilter>(filterFromURL);
   const [search, setSearch] = useState(filter.q);
   const [list, setList] = useState<List>({ kind: 'loading' });
@@ -109,9 +115,12 @@ export function Journal() {
   const [open, setOpen] = useState<number | null>(null);
   // addresses stay hidden until the preference says otherwise, so a shared screen never flashes them
   const [hide, setHide] = useState(true);
-  const seq = useRef(0);
-  // every replace starts a new list; an older page asked for under another one is dropped
-  const generation = useRef(0);
+  // every replace starts a new list and gives up the requests of the one before it
+  const current = useRef(new AbortController());
+  const loading = useRef(false);
+  // an undo in a toast outlives the filter it was offered under
+  const filterNow = useRef(filter);
+  filterNow.current = filter;
 
   useEffect(() => {
     getDevices().then((d) => {
@@ -135,15 +144,20 @@ export function Journal() {
   }, [devices]);
 
   const load = useCallback(async (f: QueryFilter, mode: 'replace' | 'live') => {
-    const mine = ++seq.current;
     if (mode === 'replace') {
-      ++generation.current;
+      current.current.abort();
+      current.current = new AbortController();
+    } else if (loading.current) {
+      return; // on a slow server a tick that replaced the request before it would leave no answer to show
     }
+    const { signal } = current.current;
+    loading.current = true;
     try {
-      const [page, c] = await Promise.all([getQueries(f), getQueryCounts(f)]);
-      if (mine !== seq.current) {
+      const [page, c] = await Promise.all([getQueries(f, { signal }), getQueryCounts(f, { signal })]);
+      if (signal.aborted) {
         return;
       }
+      loading.current = false;
       setCounts(c);
       setList((prev) =>
         mode === 'live' && prev.kind === 'ok'
@@ -151,15 +165,27 @@ export function Journal() {
           : { kind: 'ok', items: page.items, next: page.nextCursor, more: false },
       );
     } catch (error) {
-      if (mine === seq.current && mode === 'replace') {
+      if (signal.aborted) {
+        return;
+      }
+      loading.current = false;
+      if (mode === 'replace') {
         setList({ kind: 'error', error });
       }
     }
   }, []);
 
+  useEffect(
+    () => () => {
+      current.current.abort();
+    },
+    [],
+  );
+
   useEffect(() => {
     replaceQuery({
       status: filter.status === 'all' ? null : filter.status,
+      device: filter.device,
       client: filter.client,
       q: filter.q,
       window: filter.window === '24h' ? null : filter.window,
@@ -168,6 +194,13 @@ export function Journal() {
     setOpen(null);
     void load(filter, 'replace');
   }, [filter, load]);
+
+  // a reload may leave the open row out; live mode must not wait for a row nobody sees
+  useEffect(() => {
+    if (open !== null && list.kind === 'ok' && !list.items.some((e) => e.id === open)) {
+      setOpen(null);
+    }
+  }, [open, list]);
 
   // an open row holds the list still: new entries would push it, and its buttons, down the page
   const following = live && open === null;
@@ -202,14 +235,14 @@ export function Journal() {
       return;
     }
     const cursor = list.next;
-    const mine = generation.current;
+    const { signal } = current.current;
     setList({ ...list, more: true });
-    const ours = (prev: List): prev is Shown => mine === generation.current && prev.kind === 'ok' && prev.next === cursor;
+    const ours = (prev: List): prev is Shown => !signal.aborted && prev.kind === 'ok' && prev.next === cursor;
     try {
-      const page = await getQueries(filter, cursor);
+      const page = await getQueries(filter, { cursor, signal });
       setList((prev) => (ours(prev) ? { ...prev, items: [...prev.items, ...page.items], next: page.nextCursor, more: false } : prev));
     } catch (error) {
-      if (mine === generation.current) {
+      if (!signal.aborted) {
         setList((prev) => (ours(prev) ? { ...prev, more: false } : prev));
         showToast({ tone: 'error', text: errorText(error) });
       }
@@ -228,19 +261,28 @@ export function Journal() {
   const total = counts === null ? null : counts[filter.status];
   // rows re-render with every live tick, which keeps "today" and "вчора" current
   const now = Date.now();
-  const deviceOptions = devices.filter((d) => d.queriesDay > 0 || d.name !== null);
+  const deviceOptions = devices.filter((d) => d.queriesDay > 0 || d.name !== null || d.id === filter.device);
+  const label = (d: Device) => d.name ?? autoName(d) ?? (hide ? t('journal.unnamed') : d.ip);
+  const clientLabel = (ip: string) => {
+    const d = byIP.get(ip);
+    if (hide) {
+      return d === undefined ? t('journal.chosenDevice') : label(d);
+    }
+
+    return d === undefined || label(d) === ip ? ip : `${label(d)} · ${ip}`;
+  };
 
   return (
     <>
-      <PageHeader title="Журнал" subtitle="Запити з усіх пристроїв мережі" />
+      <PageHeader title={t('journal.title')} subtitle={t('journal.subtitle', { node: nodeSuffix(standby) })} />
 
       <div class="filters">
         <label class="input search-input">
           <Search size={16} aria-hidden="true" />
           <input
             type="search"
-            placeholder="Домен, наприклад doubleclick"
-            aria-label="Пошук за доменом"
+            placeholder={t('journal.searchPlaceholder')}
+            aria-label={t('journal.search')}
             value={search}
             maxLength={253}
             onInput={(e) => {
@@ -249,35 +291,38 @@ export function Journal() {
           />
         </label>
         <Segmented
-          label="Результат"
+          label={t('journal.result')}
           value={filter.status}
-          options={statusFilters.map((s) => ({ value: s, label: statusLabels[s], count: counts?.[s] ?? null }))}
+          options={statusFilters.map((s) => ({ value: s, label: t(statusLabels[s]), count: counts?.[s] ?? null }))}
           onChange={(status) => {
             update({ status });
           }}
         />
         <label class="select">
-          <span class="sr-only">Пристрій</span>
+          <span class="sr-only">{t('journal.device')}</span>
           <select
-            value={filter.client ?? ''}
+            value={filter.device ?? filter.client ?? ''}
             onChange={(e) => {
-              update({ client: e.currentTarget.value === '' ? null : e.currentTarget.value });
+              const v = e.currentTarget.value;
+              // the one option that is an address is the client the link came with
+              update(v === filter.client ? { client: v } : { device: v === '' ? null : v, client: null });
             }}
           >
-            <option value="">Усі пристрої</option>
-            {filter.client !== null && !deviceOptions.some((d) => d.ip === filter.client) && (
-              <option value={filter.client}>{byIP.get(filter.client)?.name ?? (hide ? 'Вибраний пристрій' : filter.client)}</option>
+            <option value="">{t('journal.allDevices')}</option>
+            {filter.client !== null && <option value={filter.client}>{clientLabel(filter.client)}</option>}
+            {filter.device !== null && !deviceOptions.some((d) => d.id === filter.device) && (
+              <option value={filter.device}>{t('journal.chosenDevice')}</option>
             )}
             {deviceOptions.map((d) => (
-              <option key={d.id} value={d.ip}>
-                {d.name ?? d.hostname ?? (hide ? unnamedDevice : d.ip)}
+              <option key={d.id} value={d.id}>
+                {label(d)}
               </option>
             ))}
           </select>
           <ChevronDown size={16} aria-hidden="true" />
         </label>
         <label class="select">
-          <span class="sr-only">Період</span>
+          <span class="sr-only">{t('journal.window')}</span>
           <select
             value={filter.window}
             onChange={(e) => {
@@ -286,7 +331,7 @@ export function Journal() {
           >
             {windows.map((w) => (
               <option key={w} value={w}>
-                {windowLabels[w]}
+                {t(windowLabels[w])}
               </option>
             ))}
           </select>
@@ -294,12 +339,12 @@ export function Journal() {
         </label>
         <span class="filters-end">
           <span class={following ? 'status-pill status-pill-on' : 'status-pill status-pill-idle'}>
-            {following ? 'Наживо' : live ? 'Чекає, поки рядок відкрито' : 'Зупинено'}
+            {following ? t('journal.live') : live ? t('journal.waiting') : t('journal.stopped')}
           </span>
           <button
             type="button"
             class="icon-button icon-button-bordered"
-            aria-label={live ? 'Зупинити оновлення' : 'Оновлювати наживо'}
+            aria-label={live ? t('journal.stopLive') : t('journal.startLive')}
             aria-pressed={!live}
             onClick={() => {
               setLive(!live);
@@ -319,13 +364,13 @@ export function Journal() {
         {list.kind === 'error' && (
           <div class="journal-pad">
             {list.error instanceof ApiError && list.error.code === 'querylog_unavailable' ? (
-              <Alert tone="error">Журнал зараз не читається. Перевірте, що DNS-сервер spikehog працює, і оновіть сторінку.</Alert>
+              <Alert tone="error">{t('journal.unreadable')}</Alert>
             ) : list.error instanceof ApiError && list.error.code === 'bad_filter' ? (
               <div class="load-error">
-                <Alert tone="error">Цей фільтр журнал не приймає — можливо, посилання застаріло.</Alert>
+                <Alert tone="error">{t('journal.badFilter')}</Alert>
                 <button type="button" class="button button-secondary" onClick={resetFilter}>
                   <RotateCcw size={16} aria-hidden="true" />
-                  Скинути фільтри
+                  {t('journal.resetFilters')}
                 </button>
               </div>
             ) : (
@@ -339,12 +384,12 @@ export function Journal() {
             <table class="journal-table">
               <thead>
                 <tr>
-                  <th scope="col">Час</th>
-                  <th scope="col">Пристрій</th>
-                  <th scope="col">Домен</th>
-                  <th scope="col" class="col-type">Тип</th>
-                  <th scope="col">Результат</th>
-                  <th scope="col" class="col-ms"><span class="sr-only">Час відповіді</span></th>
+                  <th scope="col">{t('journal.time')}</th>
+                  <th scope="col">{t('journal.device')}</th>
+                  <th scope="col">{t('journal.domain')}</th>
+                  <th scope="col" class="col-type">{t('journal.type')}</th>
+                  <th scope="col">{t('journal.result')}</th>
+                  <th scope="col" class="col-ms"><span class="sr-only">{t('journal.responseTime')}</span></th>
                 </tr>
               </thead>
               <tbody>
@@ -359,19 +404,20 @@ export function Journal() {
                     onToggle={() => {
                       setOpen(open === e.id ? null : e.id);
                     }}
-                    onChanged={() => void load(filter, 'replace')}
+                    onChanged={() => void load(filterNow.current, 'replace')}
                   />
                 ))}
               </tbody>
             </table>
             <div class="journal-foot">
               <span class="muted">
-                Показано {num(list.items.length)}
-                {total === null ? '' : ` найновіших із ${num(total)}`} {windowShort[filter.window]}
+                {total === null
+                  ? t('journal.shown', { n: num(list.items.length), window: t(windowShort[filter.window]) })
+                  : t('journal.shownOf', { n: num(list.items.length), total: num(total), window: t(windowShort[filter.window]) })}
               </span>
               {list.next !== null && (
                 <button type="button" class="button button-secondary button-small" disabled={list.more} onClick={() => void loadMore()}>
-                  Завантажити ще
+                  {t('journal.more')}
                 </button>
               )}
             </div>
@@ -390,16 +436,14 @@ const tones: Readonly<Record<Outcome['kind'], Tone>> = {
   blocked: 'blocked',
 };
 
-const unnamedDevice = 'Пристрій без назви';
-
 /** Blocky names a client by its address when it knows no other name, so that name hides too. */
 function deviceName(e: QueryEntry, device: Device | null, hide: boolean): string {
-  const name = e.deviceName ?? device?.hostname ?? e.clientName;
+  const name = e.deviceName ?? (device === null ? null : autoName(device)) ?? e.clientName;
   if (!hide) {
     return name ?? e.clientIp;
   }
 
-  return name !== null && name !== e.clientIp ? name : unnamedDevice;
+  return name !== null && name !== e.clientIp ? name : t('journal.unnamed');
 }
 
 type RowProps = {
@@ -407,7 +451,7 @@ type RowProps = {
   /** Epoch ms, to tell today's rows from older ones. */
   readonly now: number;
   readonly device: Device | null;
-  /** Show no IP address: the name, or unnamedDevice. */
+  /** Show no IP address: the name, or "unnamed device". */
   readonly hide: boolean;
   readonly open: boolean;
   readonly onToggle: () => void;
@@ -456,7 +500,7 @@ function Row({ entry: e, now, device, hide, open, onToggle, onChanged }: RowProp
             {outcomeLabel(o)}
           </Badge>
         </td>
-        <td class="mono muted col-ms">{blocked ? '—' : `${num(e.durationMs)} мс`}</td>
+        <td class="mono muted col-ms">{blocked ? '—' : t('journal.ms', { n: num(e.durationMs) })}</td>
       </tr>
       {open && (
         <tr class="journal-details" id={detailsId}>
@@ -477,7 +521,7 @@ type DetailsProps = {
 };
 
 function Details({ entry: e, deviceName, hide, onChanged }: DetailsProps) {
-  const who = hide ? `«${deviceName}»` : `«${deviceName}» (${e.clientIp})`;
+  const who = hide ? t('journal.who', { name: deviceName }) : t('journal.whoIp', { name: deviceName, ip: e.clientIp });
   const [busy, setBusy] = useState(false);
   const blocked = e.status === 'blocked';
   const threat = outcome(e).kind === 'threat';
@@ -497,7 +541,7 @@ function Details({ entry: e, deviceName, hide, onChanged }: DetailsProps) {
       const applied = await allowForIoT(e.clientIp, e.domain);
       showToast({
         tone: 'success',
-        text: applied ? `${e.domain} додано до списку ${who}.` : 'Збережено. Застосується, щойно spikehog відповість.',
+        text: applied ? t('journal.addedToList', { domain: e.domain, who }) : t('journal.savedPending'),
       });
       onChanged();
     } catch (err) {
@@ -510,7 +554,7 @@ function Details({ entry: e, deviceName, hide, onChanged }: DetailsProps) {
   return (
     <div class="details">
       <div class="details-why">
-        <h3 class="overline">{blocked ? 'Чому заблоковано' : 'Відповідь'}</h3>
+        <h3 class="overline">{blocked ? t('journal.whyBlocked') : t('journal.answer')}</h3>
         {blocked && e.blockedBy.length > 0 ? (
           e.blockedBy.map((m) => (
             <div key={`${m.list}:${m.rule ?? ''}`} class="why-card">
@@ -518,8 +562,8 @@ function Details({ entry: e, deviceName, hide, onChanged }: DetailsProps) {
                 <ListChecks size={16} />
               </span>
               <span>
-                Правило <strong class="mono">{m.rule ?? e.domain}</strong>
-                <span class="muted"> · список «{groupTitle(m.list)}»</span>
+                {tRich('journal.rule', { rule: <strong class="mono">{m.rule ?? e.domain}</strong> })}
+                <span class="muted">{t('journal.fromList', { list: groupTitle(m.list) })}</span>
               </span>
             </div>
           ))
@@ -528,22 +572,22 @@ function Details({ entry: e, deviceName, hide, onChanged }: DetailsProps) {
         )}
         <p class="muted">
           {iot
-            ? `${who} має профіль IoT: він отримує лише домени зі свого списку. Якщо через це щось не працює (оновлення, застосунок) — додайте домен до списку.`
+            ? t('journal.iotHint', { who })
             : threat
-            ? 'Це домен зі списку загроз: фішинг, шкідливе ПЗ або шахрайство. Дозволяйте його, лише якщо точно знаєте, що сайт безпечний.'
+            ? t('journal.threatHint')
             : nrd
-            ? 'Цей домен зареєстрували менше ніж тиждень тому: на таких часто запускають фішинг. Якщо це справжній новий сайт, якому ви довіряєте, — дозвольте його.'
+            ? t('journal.nrdHint')
             : blocked
-            ? 'Якщо через блокування не працює потрібний сайт чи застосунок — дозвольте домен, і зміна діятиме за секунду.'
-            : `Запит від ${who} пройшов. Якщо це реклама чи стеження — заблокуйте домен для всієї мережі.`}
+            ? t('journal.blockedHint')
+            : t('journal.allowedHint', { who })}
         </p>
       </div>
       <div class="details-actions">
-        <h3 class="overline">Що зробити</h3>
+        <h3 class="overline">{t('journal.whatToDo')}</h3>
         {iot ? (
           <button type="button" class="button button-primary" disabled={busy} onClick={() => void allowHere()}>
             <Check size={16} aria-hidden="true" />
-            Дозволити для цього пристрою
+            {t('journal.allowHere')}
           </button>
         ) : (
           <button
@@ -553,7 +597,19 @@ function Details({ entry: e, deviceName, hide, onChanged }: DetailsProps) {
             onClick={() => void act()}
           >
             {blocked ? <Check size={16} aria-hidden="true" /> : <Ban size={16} aria-hidden="true" />}
-            {blocked ? 'Дозволити для всіх пристроїв' : 'Заблокувати для всіх пристроїв'}
+            {blocked ? t('journal.allowAll') : t('journal.blockAll')}
+          </button>
+        )}
+        {blocked && (
+          <button
+            type="button"
+            class="button button-ghost"
+            onClick={() => {
+              navigate('lists', { check: e.domain, ip: e.clientIp });
+            }}
+          >
+            <Search size={16} aria-hidden="true" />
+            {t('journal.checkNow')}
           </button>
         )}
       </div>
@@ -562,15 +618,15 @@ function Details({ entry: e, deviceName, hide, onChanged }: DetailsProps) {
 }
 
 function EmptyJournal({ filter }: { readonly filter: QueryFilter }) {
-  const filtered = filter.status !== 'all' || filter.client !== null || filter.q.trim() !== '';
+  const filtered = filter.status !== 'all' || filter.device !== null || filter.client !== null || filter.q.trim() !== '';
 
   return (
     <div class="empty">
-      <strong>{filtered ? 'Нічого не знайдено' : 'Запитів ще немає'}</strong>
+      <strong>{filtered ? t('journal.nothingFound') : t('journal.empty')}</strong>
       <p>
         {filtered
-          ? 'Спробуйте інший фільтр або довший період.'
-          : 'Щойно пристрої почнуть ходити в інтернет через spikehog, запити з’являться тут за кілька секунд.'}
+          ? t('journal.nothingFoundText')
+          : t('journal.emptyText')}
       </p>
     </div>
   );
