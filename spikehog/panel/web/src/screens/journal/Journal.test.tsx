@@ -124,6 +124,15 @@ describe('Journal', () => {
     expect(screen.getByRole('button', { name: 'Скасувати' })).toBeTruthy();
   });
 
+  it('tells the type and the response time in the details, for screens too narrow for their columns', async () => {
+    fakeApi({ ...routes(), 'GET /api/queries': ok({ items: [{ ...allowedEntry, type: 'HTTPS', durationMs: 28 }], nextCursor: null }) });
+    page();
+
+    fireEvent.click(await screen.findByRole('button', { name: allowedEntry.domain }));
+
+    expect(screen.getByText('Тип: HTTPS · Час відповіді: 28 мс')).toBeTruthy();
+  });
+
   it('opens the site check for a blocked row, with its domain and device address', async () => {
     fakeApi(routes());
     page();

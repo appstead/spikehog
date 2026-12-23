@@ -58,6 +58,7 @@
 
 .page-actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--space-md);
 }
@@ -187,6 +188,9 @@
 
 .segmented {
   display: inline-flex;
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
   gap: 2px;
   padding: 3px;
   border: 1px solid var(--color-neutral-border);
@@ -196,6 +200,7 @@
 
 .segment {
   display: inline-flex;
+  flex: none;
   align-items: center;
   gap: 6px;
   height: 32px;
@@ -224,6 +229,7 @@
 .select {
   position: relative;
   display: inline-flex;
+  min-width: 0;
   align-items: center;
   gap: var(--space-sm);
   height: 40px;
@@ -240,7 +246,9 @@
 }
 
 .select select {
+  min-width: 0;
   max-width: 220px;
+  text-overflow: ellipsis;
   padding-right: var(--space-xl);
   border: 0;
   outline: 0;
@@ -286,6 +294,7 @@
 
 .filters-end {
   display: inline-flex;
+  max-width: 100%;
   align-items: center;
   gap: var(--space-sm);
   margin-left: auto;
@@ -927,6 +936,10 @@
   gap: var(--space-xl);
 }
 
+.details-extra {
+  display: none;
+}
+
 .details-why,
 .details-actions {
   display: flex;
@@ -999,7 +1012,8 @@
 
 .lists-grid {
   display: grid;
-  grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
+  /* 400px: the two rule tabs with their counts, in Ukrainian */
+  grid-template-columns: minmax(0, 1.5fr) minmax(400px, 1fr);
   align-items: start;
   gap: var(--space-lg);
 }
@@ -1046,7 +1060,12 @@
 }
 
 .rule-form .input {
+  min-width: 0;
   flex: 1;
+}
+
+.rule-form .input input {
+  min-width: 0;
 }
 
 .rule-row {
@@ -1095,7 +1114,7 @@
 
 .device-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr));
   gap: var(--space-lg);
 }
 
@@ -1138,7 +1157,6 @@
 
 .device-address {
   font-size: 12px;
-  white-space: nowrap;
 }
 
 .device-fixed-busy {
@@ -1200,6 +1218,12 @@
   align-items: center;
   justify-content: space-between;
   gap: var(--space-sm);
+  margin-top: auto;
+}
+
+.device-foot .link-button {
+  margin-left: auto;
+  white-space: nowrap;
 }
 
 .device-edit {
@@ -1258,6 +1282,7 @@
 
 .device-schedule-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: var(--space-xs);
 }
 
@@ -1283,6 +1308,8 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-sm);
+  /* a fieldset is as wide as its content unless told otherwise */
+  min-width: 0;
   margin: 0;
   padding: var(--space-sm);
   border: 1px solid var(--color-neutral-border);
@@ -1315,6 +1342,7 @@
 
 .schedule-times {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--space-sm);
 }
@@ -1338,6 +1366,30 @@
 
 .device-categories .day-toggle {
   padding: 0 var(--space-sm);
+}
+
+/* a card at its narrowest */
+.device-grid .device-card {
+  container-type: inline-size;
+}
+
+@container (max-width: 300px) {
+  .device-schedule-actions .button {
+    padding: 0 var(--space-xs);
+  }
+
+  .device-foot {
+    flex-wrap: wrap;
+  }
+
+  .device-foot .select {
+    width: 100%;
+  }
+
+  .device-foot .select select {
+    max-width: none;
+    width: 100%;
+  }
 }
 
 /* ---- iot */
@@ -1395,6 +1447,28 @@
   }
 }
 
+/* beside the sidebar the six columns need more room than this, so a query's details show these two */
+@media (max-width: 1180px) {
+  .details-extra {
+    display: block;
+  }
+
+  .journal-table .col-type,
+  .journal-table .col-ms {
+    display: none;
+  }
+
+  .journal-table th,
+  .journal-table td {
+    padding-right: var(--space-md);
+    padding-left: var(--space-md);
+  }
+
+  .journal-device {
+    max-width: 150px;
+  }
+}
+
 @media (max-width: 860px) {
   .details {
     grid-template-columns: minmax(0, 1fr);
@@ -1420,7 +1494,7 @@
 
   .journal-row {
     display: grid;
-    grid-template-columns: auto 1fr auto;
+    grid-template-columns: minmax(0, 1fr) auto auto;
     gap: var(--space-xs) var(--space-md);
     padding: var(--space-md) var(--space-lg);
     border-top: 1px solid var(--color-neutral-border);
@@ -1431,14 +1505,28 @@
     border: 0;
   }
 
+  /* the domain ends where the time begins, not where the wider result does */
   .journal-row .col-domain {
-    grid-column: 1 / -1;
+    grid-column: 1 / 3;
     grid-row: 1;
   }
 
-  .journal-row .col-type,
-  .journal-row .col-ms {
-    display: none;
+  .journal-row .col-time {
+    grid-column: 3;
+    grid-row: 1;
+  }
+
+  .journal-row .col-result {
+    grid-column: 2 / 4;
+  }
+
+  .journal-row .col-time,
+  .journal-row .col-result {
+    text-align: right;
+  }
+
+  .journal-device {
+    max-width: 100%;
   }
 
   .journal-details {
@@ -1477,11 +1565,8 @@
     visibility: hidden;
   }
 
-  /* four tabs with counts are wider than a phone: they scroll */
-  .filters .segmented {
-    max-width: 100%;
-    overflow-x: auto;
-    scrollbar-width: none;
+  .segment {
+    padding: 0 var(--space-sm);
   }
 
   .device-row {
