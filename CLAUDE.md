@@ -87,7 +87,7 @@ spikehog/
   cmd/spikehog-dhcp/   the DHCP server process (dhcpd); serves only while the panel's settings say so
   dhcpd/               DHCP server: pool, handler, socket (IP_PKTINFO, no raw sockets), probe for other servers
   dhcpconf/            files in data/dhcp shared by the panel (config, probe requests) and spikehog-dhcp (leases, status)
-  releasekey/          the project's public release key (release-key.pem, empty until there is one) and the check of
+  releasekey/          the project's public release key (release-key.pem) and the check of
                        a release's signature, for spikehog-update
   atomicfile/          durable file write (temp file, fsync, rename) shared by the panel and dhcpconf
   blockyconf/          the panel's settings.yml on top of config.yml: format, paths, marker, crash record,
